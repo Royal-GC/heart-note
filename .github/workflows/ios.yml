@@ -15,7 +15,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Compile iPhoneOS bundle
         shell: bash
         run: |
@@ -33,7 +35,7 @@ jobs:
           xcrun vtool -show-build "$bundle/HeartNote"
           (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -q -r "$GITHUB_WORKSPACE/ios-artifact/HeartNote-unsigned.ipa" Payload)
           /usr/bin/unzip -tq ios-artifact/HeartNote-unsigned.ipa
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: HeartNote-unsigned-IPA
           path: ios-artifact/HeartNote-unsigned.ipa
@@ -43,13 +45,14 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Launch Heart Note on an iPhone simulator
         shell: bash
         run: |
           set -euo pipefail
           device=$(xcrun simctl list devices available --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime in reversed(sorted(devices)) for device in devices[runtime] if device["name"].startswith("iPhone")))')
-          xcrun simctl boot "$device"
           bundle="$RUNNER_TEMP/HeartNote.app"
           mkdir -p "$bundle" "$RUNNER_TEMP/ios-smoke"
           cp ios/Info.plist ios/AppIcon*.png "$bundle/"
@@ -60,7 +63,6 @@ jobs:
             ios/App.swift -o "$bundle/HeartNote"
           codesign --force --sign - "$bundle"
           xcrun simctl bootstatus "$device" -b
-          xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
           xcrun simctl install "$device" "$bundle"
           launch=$(xcrun simctl launch "$device" fun.royalgc.heartnote)
           echo "$launch"
@@ -68,7 +70,7 @@ jobs:
           sleep 8
           kill -0 "$pid"
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/ios-smoke/heart-note.png"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: HeartNote-iPhone-smoke
           path: ${{ runner.temp }}/ios-smoke/heart-note.png
