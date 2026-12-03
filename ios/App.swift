@@ -15,14 +15,35 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.makeKeyAndVisible()
         self.window = window
     }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        (window?.rootViewController as? InboxController)?.resumeChat()
+    }
 }
 
-private final class InboxController: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
+private final class ChatScriptBridge: NSObject, WKScriptMessageHandler {
+    weak var inbox: InboxController?
+
+    init(inbox: InboxController) {
+        self.inbox = inbox
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        inbox?.receive(message)
+    }
+}
+
+private final class InboxController: UIViewController, WKNavigationDelegate {
     private let inbox = URL(string: "https://royalgc.fun/heart-note/")!
     private let paper = UIColor(red: 1, green: 0.966, blue: 0.946, alpha: 1)
     private let ink = UIColor(red: 0.28, green: 0.14, blue: 0.19, alpha: 1)
     private var browser: WKWebView!
     private var offline: UIStackView!
+    private let loading = UIActivityIndicatorView(style: .medium)
+    private let sendFeedback = UIImpactFeedbackGenerator(style: .soft)
+    private let reactionFeedback = UIImpactFeedbackGenerator(style: .medium)
+    private let selectionFeedback = UISelectionFeedbackGenerator()
+    private var lastFeedback = -1.0
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
 
@@ -31,7 +52,9 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
         view.backgroundColor = paper
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = "HeartNote/iOS"
-        configuration.userContentController.add(self, name: "heartShare")
+        let bridge = ChatScriptBridge(inbox: self)
+        configuration.userContentController.add(bridge, name: "heartShare")
+        configuration.userContentController.add(bridge, name: "heartFeedback")
         browser = WKWebView(frame: .zero, configuration: configuration)
         browser.isOpaque = false
         browser.backgroundColor = paper
@@ -39,6 +62,7 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
         browser.scrollView.contentInsetAdjustmentBehavior = .never
         browser.navigationDelegate = self
         attachBrowser()
+        attachLoading()
         attachOfflineView()
         reloadInbox()
     }
@@ -52,6 +76,18 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
             browser.bottomAnchor.constraint(equalTo: edges.bottomAnchor),
             browser.leadingAnchor.constraint(equalTo: edges.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: edges.trailingAnchor),
+        ])
+    }
+
+    private func attachLoading() {
+        loading.color = ink
+        loading.hidesWhenStopped = true
+        loading.accessibilityLabel = "正在打开信箱"
+        loading.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(loading)
+        NSLayoutConstraint.activate([
+            loading.centerXAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerXAnchor),
+            loading.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
         ])
     }
 
@@ -81,7 +117,12 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
     @objc private func reloadInbox() {
         offline.isHidden = true
         browser.isHidden = false
+        loading.startAnimating()
         browser.load(URLRequest(url: inbox, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 15))
+    }
+
+    func resumeChat() {
+        browser?.evaluateJavaScript("window.dispatchEvent(new Event('heart-note-resume'))", completionHandler: nil)
     }
 
     private func isInbox(_ url: URL) -> Bool {
@@ -104,8 +145,7 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
         if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
-            browser.isHidden = true
-            offline.isHidden = false
+            showOffline()
             decisionHandler(.cancel)
             return
         }
@@ -114,8 +154,17 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
 
     private func showError(_ error: Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
+        showOffline()
+    }
+
+    private func showOffline() {
+        loading.stopAnimating()
         browser.isHidden = true
         offline.isHidden = false
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        loading.stopAnimating()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -130,10 +179,30 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
         reloadInbox()
     }
 
-    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    func receive(_ message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
-              let page = message.frameInfo.request.url, isInbox(page),
-              let data = message.body as? [String: Any],
+              let page = message.frameInfo.request.url, isInbox(page) else { return }
+        if message.name == "heartFeedback", let kind = message.body as? String {
+            playFeedback(kind)
+        } else if message.name == "heartShare" {
+            shareInvite(message.body)
+        }
+    }
+
+    private func playFeedback(_ kind: String) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastFeedback >= 0.15, view.window != nil else { return }
+        switch kind {
+        case "send": sendFeedback.impactOccurred()
+        case "reaction": reactionFeedback.impactOccurred()
+        case "select": selectionFeedback.selectionChanged()
+        default: return
+        }
+        lastFeedback = now
+    }
+
+    private func shareInvite(_ payload: Any) {
+        guard let data = payload as? [String: Any],
               let text = data["text"] as? String, text.count <= 600,
               let urlText = data["url"] as? String, let url = URL(string: urlText), isInbox(url),
               presentedViewController == nil else { return }
