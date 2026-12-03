@@ -8,7 +8,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Condition
@@ -17,7 +17,12 @@ from urllib.parse import parse_qs, urlsplit
 
 API_ROOT = "/heart-note/api"
 MESSAGE_LIMIT = 100
-BODY_LIMIT = 4096
+MESSAGE_PAGE_MAX_BYTES = 235 * 1024
+MESSAGE_PAGE_ENVELOPE_BYTES = 256
+BODY_LIMIT = 16 * 1024
+SQLITE_MAX_INTEGER = (1 << 63) - 1
+TYPING_TTL = 5.5
+SHANGHAI_TIME = timezone(timedelta(hours=8))
 INVITE_LIFETIME = 48 * 60 * 60
 INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 INVITE_PATTERN = re.compile(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}")
@@ -50,6 +55,19 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 """
 
+CHAT_COLUMNS = {
+    "rooms": {"state_version": "INTEGER NOT NULL DEFAULT 0", "anniversary": "TEXT"},
+    "members": {"read_seq": "INTEGER NOT NULL DEFAULT 0", "typing_until": "REAL NOT NULL DEFAULT 0"},
+    "messages": {"reply_to": "INTEGER"},
+}
+
+MESSAGE_QUERY = """
+SELECT message.*, original.seq AS reply_seq, original.kind AS reply_kind,
+       original.text AS reply_text, original.sender_id AS reply_sender_id
+FROM messages AS message
+LEFT JOIN messages AS original ON original.room_id = message.room_id AND original.seq = message.reply_to
+"""
+
 
 class ApiError(Exception):
     def __init__(self, status, code):
@@ -62,8 +80,12 @@ def token_hash(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
 
+def encode_json(data):
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
 def serialize_message(row, member_id):
-    return {
+    message = {
         "id": row["client_id"],
         "seq": row["seq"],
         "kind": row["kind"],
@@ -71,6 +93,14 @@ def serialize_message(row, member_id):
         "at": row["at"],
         "mine": row["sender_id"] == member_id,
     }
+    if row["reply_seq"] is not None:
+        message["reply"] = {
+            "seq": row["reply_seq"],
+            "kind": row["reply_kind"],
+            "text": row["reply_text"],
+            "mine": row["reply_sender_id"] == member_id,
+        }
+    return message
 
 
 def message_fields(body):
@@ -85,7 +115,8 @@ def message_fields(body):
         raise ApiError(400, "invalid_message") from exc
     if value.lower() != client_id or not isinstance(kind, str) or kind not in MESSAGE_KINDS:
         raise ApiError(400, "invalid_message")
-    if not isinstance(text, str) or len(text) > 160:
+    limit = 1000 if kind == "note" else 160
+    if not isinstance(text, str) or len(text) > limit:
         raise ApiError(400, "invalid_message")
     try:
         text.encode("utf-8")
@@ -94,16 +125,45 @@ def message_fields(body):
     text = text.strip()
     if kind == "note" and not text:
         raise ApiError(400, "invalid_message")
-    return client_id, kind, text
+    reply_to = body.get("replyTo")
+    if reply_to is not None and (type(reply_to) is not int or not 1 <= reply_to <= SQLITE_MAX_INTEGER):
+        raise ApiError(400, "invalid_reply")
+    return client_id, kind, text, reply_to
+
+
+def state_fields(body):
+    read = body.get("read")
+    typing = body.get("typing")
+    anniversary = body.get("anniversary")
+    if "read" in body and (type(read) is not int or not 0 <= read <= SQLITE_MAX_INTEGER):
+        raise ApiError(400, "invalid_state")
+    if "typing" in body and type(typing) is not bool:
+        raise ApiError(400, "invalid_state")
+    if anniversary is not None:
+        if not isinstance(anniversary, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", anniversary):
+            raise ApiError(400, "invalid_state")
+        try:
+            value = date.fromisoformat(anniversary)
+        except ValueError as exc:
+            raise ApiError(400, "invalid_state") from exc
+        if value > datetime.now(SHANGHAI_TIME).date():
+            raise ApiError(400, "invalid_state")
+    return read, typing, anniversary
 
 
 class Store:
     def __init__(self, path):
         self.path = path
         self.updated = Condition()
-        with closing(self.connect()) as db:
+        with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            for table, definitions in CHAT_COLUMNS.items():
+                existing = {column["name"] for column in db.execute(f"PRAGMA table_info({table})")}
+                for column, definition in definitions.items():
+                    if column not in existing:
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -192,58 +252,182 @@ class Store:
         return {"invite": invite, "paired": False}
 
     def post_message(self, member, body):
-        client_id, kind, text = message_fields(body)
+        client_id, kind, text, reply_to = message_fields(body)
         room_id = member["room_id"]
         member_id = member["id"]
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             previous = db.execute(
-                "SELECT * FROM messages WHERE room_id = ? AND sender_id = ? AND client_id = ?",
+                MESSAGE_QUERY + " WHERE message.room_id = ? AND message.sender_id = ? AND message.client_id = ?",
                 (room_id, member_id, client_id),
             ).fetchone()
             if previous is not None:
-                if previous["kind"] != kind or previous["text"] != text:
+                if (previous["kind"], previous["text"], previous["reply_to"]) != (kind, text, reply_to):
                     raise ApiError(409, "message_conflict")
                 return {"message": serialize_message(previous, member_id)}
+            if reply_to is not None and db.execute(
+                "SELECT 1 FROM messages WHERE room_id = ? AND seq = ?", (room_id, reply_to)
+            ).fetchone() is None:
+                raise ApiError(400, "invalid_reply")
             seq = db.execute(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE room_id = ?", (room_id,)
             ).fetchone()[0]
             at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
             db.execute(
-                "INSERT INTO messages (room_id, seq, sender_id, client_id, kind, text, at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (room_id, seq, member_id, client_id, kind, text, at),
+                "INSERT INTO messages (room_id, seq, sender_id, client_id, kind, text, at, reply_to) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (room_id, seq, member_id, client_id, kind, text, at, reply_to),
             )
-        with self.updated:
-            self.updated.notify_all()
-        return {"message": {"id": client_id, "seq": seq, "kind": kind, "text": text, "at": at, "mine": True}}
+            published = db.execute(
+                MESSAGE_QUERY + " WHERE message.room_id = ? AND message.seq = ?", (room_id, seq)
+            ).fetchone()
+        self.notify_update()
+        return {"message": serialize_message(published, member_id)}
 
-    def read_messages(self, member, after):
+    def read_messages(self, member, after, before=None):
         room_id = member["room_id"]
         with closing(self.connect()) as db:
             if after is None:
+                where = "WHERE message.room_id = ?"
+                params = (room_id,)
+                if before is not None:
+                    where += " AND message.seq < ?"
+                    params += (before,)
                 rows = db.execute(
-                    "SELECT * FROM messages WHERE room_id = ? ORDER BY seq DESC LIMIT ?",
-                    (room_id, MESSAGE_LIMIT),
+                    MESSAGE_QUERY + where + " ORDER BY message.seq DESC LIMIT ?",
+                    (*params, MESSAGE_LIMIT + 1),
                 ).fetchall()
-                rows.reverse()
             else:
                 rows = db.execute(
-                    "SELECT * FROM messages WHERE room_id = ? AND seq > ? ORDER BY seq LIMIT ?",
+                    MESSAGE_QUERY + " WHERE message.room_id = ? AND message.seq > ? ORDER BY message.seq LIMIT ?",
                     (room_id, after, MESSAGE_LIMIT),
                 ).fetchall()
-        return [serialize_message(row, member["id"]) for row in rows]
+        messages = []
+        # Reserve response bytes for brackets, room state and older-page metadata.
+        used_bytes = MESSAGE_PAGE_ENVELOPE_BYTES
+        for row in rows[:MESSAGE_LIMIT]:
+            message = serialize_message(row, member["id"])
+            used_bytes += len(encode_json(message)) + 1  # Includes the list separator.
+            if used_bytes > MESSAGE_PAGE_MAX_BYTES:
+                break
+            messages.append(message)
+        has_older = after is None and len(messages) < len(rows)
+        if after is None:
+            messages.reverse()
+        return messages, has_older
 
-    def messages(self, member, after, wait):
+    def notify_update(self):
+        with self.updated:
+            self.updated.notify_all()
+
+    def room_state_row(self, db, member):
+        row = db.execute(
+            """
+            SELECT room.state_version, room.anniversary, COALESCE(peer.read_seq, 0) AS peer_read,
+                   COALESCE(peer.typing_until, 0) AS peer_typing_until,
+                   (SELECT MIN(typing_until) FROM members
+                    WHERE room_id = room.id AND typing_until > 0) AS next_expiry
+            FROM rooms AS room
+            LEFT JOIN members AS peer ON peer.room_id = room.id AND peer.id <> ?
+            WHERE room.id = ?
+            """,
+            (member["id"], member["room_id"]),
+        ).fetchone()
+        if row is None:
+            raise ApiError(401, "unauthorized")
+        return row
+
+    def serialize_state(self, row, now):
+        return {
+            "version": row["state_version"],
+            "peerRead": row["peer_read"],
+            "peerTyping": row["peer_typing_until"] > now,
+            "anniversary": row["anniversary"],
+        }
+
+    def expire_typing(self, db, room_id, now):
+        changed = db.execute(
+            "UPDATE members SET typing_until = 0 WHERE room_id = ? AND typing_until > 0 AND typing_until <= ?",
+            (room_id, now),
+        )
+        return changed.rowcount > 0
+
+    def bump_state_version(self, db, room_id):
+        db.execute("UPDATE rooms SET state_version = state_version + 1 WHERE id = ?", (room_id,))
+
+    def read_state(self, member):
+        room_id = member["room_id"]
+        changed = False
+        with closing(self.connect()) as db, db:
+            row = self.room_state_row(db, member)
+            now = time.time()
+            if row["next_expiry"] is not None and row["next_expiry"] <= now:
+                db.execute("BEGIN IMMEDIATE")
+                now = time.time()
+                changed = self.expire_typing(db, room_id, now)
+                if changed:
+                    self.bump_state_version(db, room_id)
+                row = self.room_state_row(db, member)
+        if changed:
+            self.notify_update()
+        return self.serialize_state(row, now), row["next_expiry"]
+
+    def post_state(self, member, body):
+        read, typing, anniversary = state_fields(body)
+        room_id = member["room_id"]
+        member_id = member["id"]
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = time.time()
+            changed = self.expire_typing(db, room_id, now)
+            if read is not None:
+                latest = db.execute(
+                    "SELECT COALESCE(MAX(seq), 0) FROM messages WHERE room_id = ?", (room_id,)
+                ).fetchone()[0]
+                if read > latest:
+                    raise ApiError(400, "invalid_state")
+                updated = db.execute(
+                    "UPDATE members SET read_seq = ? WHERE id = ? AND read_seq < ?", (read, member_id, read)
+                )
+                changed = changed or updated.rowcount > 0
+            if typing is not None:
+                old_expiry = db.execute("SELECT typing_until FROM members WHERE id = ?", (member_id,)).fetchone()[0]
+                expires_at = now + TYPING_TTL if typing else 0
+                if expires_at != old_expiry:
+                    db.execute("UPDATE members SET typing_until = ? WHERE id = ?", (expires_at, member_id))
+                changed = changed or typing != (old_expiry > now)
+            if "anniversary" in body:
+                updated = db.execute(
+                    "UPDATE rooms SET anniversary = ? WHERE id = ? AND anniversary IS NOT ?",
+                    (anniversary, room_id, anniversary),
+                )
+                changed = changed or updated.rowcount > 0
+            if changed:
+                self.bump_state_version(db, room_id)
+            row = self.room_state_row(db, member)
+        if changed:
+            self.notify_update()
+        return self.serialize_state(row, now)
+
+    def messages(self, member, after, wait, before=None, known_version=None):
         if after is None or not wait:
-            return {"messages": self.read_messages(member, after)}
+            messages, has_older = self.read_messages(member, after, before)
+            state, _ = self.read_state(member)
+            result = {"messages": messages, "state": state}
+            if after is None:
+                result["hasOlder"] = has_older
+            return result
         deadline = time.monotonic() + wait
         with self.updated:
             while True:
-                messages = self.read_messages(member, after)
+                messages, _ = self.read_messages(member, after)
                 remaining = deadline - time.monotonic()
-                if messages or remaining <= 0:
-                    return {"messages": messages}
+                if messages or remaining <= 0 or known_version is not None:
+                    state, expires_at = self.read_state(member)
+                    if messages or remaining <= 0 or state["version"] != known_version:
+                        return {"messages": messages, "state": state}
+                    if expires_at is not None:
+                        remaining = min(remaining, max(0, expires_at - time.time()))
                 self.updated.wait(remaining)
 
 
@@ -307,16 +491,24 @@ class Handler(BaseHTTPRequestHandler):
                 return store.join_room(self.read_json().get("invite"))
             if path == "/messages":
                 return store.post_message(self.member(), self.read_json())
+            if path == "/state":
+                return store.post_state(self.member(), self.read_json())
         if self.command == "GET":
             if path == "/room":
                 return store.room(self.member())
+            if path == "/state":
+                return store.read_state(self.member())[0]
             if path == "/messages":
                 member = self.member()
                 query = parse_qs(route.query, keep_blank_values=True, max_num_fields=8)
-                after = self.query_integer(query, "after", None, (1 << 63) - 1)
+                after = self.query_integer(query, "after", None, SQLITE_MAX_INTEGER)
+                before = self.query_integer(query, "before", None, SQLITE_MAX_INTEGER)
+                if before is not None and (before < 1 or after is not None):
+                    raise ApiError(400, "invalid_request")
                 wait = self.query_integer(query, "wait", 0, 25, clamp=True) if after is not None else 0
-                return store.messages(member, after, wait)
-        if path in {"/rooms", "/join", "/room", "/messages", "/healthz"}:
+                known_version = self.query_integer(query, "state", None, SQLITE_MAX_INTEGER)
+                return store.messages(member, after, wait, before, known_version)
+        if path in {"/rooms", "/join", "/room", "/messages", "/state", "/healthz"}:
             raise ApiError(405, "method_not_allowed")
         raise ApiError(404, "not_found")
 
@@ -355,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def send_json(self, status, data):
-        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        payload = encode_json(data)
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))

@@ -3,6 +3,7 @@ package fun.royalgc.heartnote;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.DatePickerDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -15,9 +16,11 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
@@ -26,18 +29,17 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
+import java.time.LocalDate;
 import java.util.Locale;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
-public final class MainActivity extends Activity {
+public final class MainActivity extends Activity implements ChatView.Actions {
     static volatile boolean visible;
     private static final int PAPER = 0xFFFFF6F0;
     private static final int INK = 0xFF4B2935;
@@ -45,12 +47,14 @@ public final class MainActivity extends Activity {
     private static final int WINE = 0xFF942F51;
     private static final int LINE = 0xFFEBCFD0;
     private static final int CARD = 0xFFFFFBF7;
-    private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("MM月dd日 HH:mm")
-            .withZone(ZoneId.systemDefault());
+    private static final String DRAFT = "chat-draft";
+    private static final String DRAFT_QUOTE = "chat-draft-quote";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ExecutorService writes = Executors.newSingleThreadExecutor();
+    private final ExecutorService pages = Executors.newSingleThreadExecutor();
+    private final ExecutorService states = Executors.newSingleThreadExecutor();
     private final TreeMap<Long, JSONObject> history = new TreeMap<>();
     private SharedPreferences prefs;
     private String token = "";
@@ -66,9 +70,27 @@ public final class MainActivity extends Activity {
     private String pendingKind;
     private String pendingText;
     private TextView status;
-    private TextView inviteLabel;
-    private TextView notificationButton;
-    private LinearLayout timeline;
+    private long pendingReply;
+    private ChatView chat;
+    private JSONObject quote;
+    private String draft = "";
+    private boolean moreHistory;
+    private boolean loadingOlder;
+    private boolean sending;
+    private long roomVersion = -1;
+    private long peerRead;
+    private boolean peerTyping;
+    private LocalDate anniversary;
+    private long readSaved;
+    private long nextRead;
+    private boolean savingRead;
+    private boolean readQueued;
+    private boolean typingSent;
+    private long lastTyping;
+    private long lastEdit;
+    private final Runnable submitRead = this::saveRead;
+    private final Runnable stopTyping = this::stopTypingNow;
+    private final Runnable sendTyping = this::updateTyping;
     private final Runnable refresh = this::poll;
 
     @Override public void onCreate(Bundle state) {
@@ -76,6 +98,12 @@ public final class MainActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         prefs = HeartApi.settings(this);
         token = prefs.getString(HeartApi.TOKEN, "");
+        draft = prefs.getString(DRAFT, "");
+        try {
+            quote = new JSONObject(prefs.getString(DRAFT_QUOTE, ""));
+        } catch (JSONException empty) {
+            quote = null;
+        }
         BellService.channels(this);
         render();
     }
@@ -86,6 +114,7 @@ public final class MainActivity extends Activity {
         resumed = true;
         if (canNotify() && prefs.getBoolean(HeartApi.BACKGROUND, false) && !token.isEmpty()) startBell();
         poll();
+        if (chat != null) chat.queueRead();
     }
 
     @Override protected void onPause() {
@@ -93,20 +122,30 @@ public final class MainActivity extends Activity {
         resumed = false;
         screenGeneration++;
         main.removeCallbacks(refresh);
+        stopTypingNow();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
         main.removeCallbacksAndMessages(null);
         reads.shutdownNow();
+        pages.shutdownNow();
+        states.shutdown();
         writes.shutdown();
         super.onDestroy();
     }
 
     private void render() {
-        timeline = null;
-        inviteLabel = null;
-        notificationButton = null;
+        if (paired) {
+            if (chat == null) {
+                chat = new ChatView(this, this, draft, quote);
+                setContentView(chat);
+                showState();
+                renderMessages(true, false);
+            }
+            return;
+        }
+        chat = null;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(PAPER);
@@ -121,7 +160,7 @@ public final class MainActivity extends Activity {
         TextView brand = label("心上铃", 24, INK);
         brand.setTypeface(Typeface.create("serif", Typeface.BOLD));
         top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView state = label(paired ? "●  已配对" : "双人信箱", 13, WINE);
+        TextView state = label("双人信箱", 13, WINE);
         state.setPadding(dp(11), dp(6), dp(11), dp(6));
         state.setBackground(surface(0xFFFCE7E4, 20, 0));
         top.addView(state);
@@ -129,7 +168,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout hero = column();
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
-        hero.setPadding(dp(20), dp(paired ? 13 : 21), dp(20), dp(20));
+        hero.setPadding(dp(20), dp(21), dp(20), dp(20));
         GradientDrawable gradient = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xFFFFE9DE, 0xFFF4CDD1});
         gradient.setCornerRadius(dp(28));
@@ -138,68 +177,36 @@ public final class MainActivity extends Activity {
         ImageView illustration = new ImageView(this);
         illustration.setImageResource(R.drawable.icon);
         illustration.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        int size = dp(paired ? 77 : 108);
-        hero.addView(illustration, new LinearLayout.LayoutParams(size, size));
-        TextView heroTitle = label(paired ? "想你了" : "两个人的信箱", paired ? 34 : 30, INK);
-        heroTitle.setGravity(Gravity.CENTER);
-        heroTitle.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        add(hero, heroTitle, 10);
-        TextView heroSub = label(paired ? "想见你的时候，按一下。" : "想念、晚安，还有平常的小事。", 14, MUTED);
-        heroSub.setGravity(Gravity.CENTER);
-        add(hero, heroSub, 7);
-        if (paired) {
-            TextView send = button("♥   送一声想你", true, () -> send("miss", ""));
-            add(hero, send, 16);
-        }
+        hero.addView(illustration, new LinearLayout.LayoutParams(dp(108), dp(108)));
+        TextView title = label("两个人的信箱", 30, INK);
+        title.setGravity(Gravity.CENTER);
+        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        add(hero, title, 10);
+        TextView description = label("想念、晚安，还有平常的小事。", 14, MUTED);
+        description.setGravity(Gravity.CENTER);
+        add(hero, description, 7);
         add(content, hero, 20);
 
         if (token.isEmpty()) {
             add(content, button("创建双人信箱", true, () -> pair("")), 17);
             add(content, button("输入配对码", false, this::joinDialog), 10);
-        } else if (!paired) {
-            if (!loading) {
-                LinearLayout panel = column();
-                panel.setPadding(dp(17), dp(16), dp(17), dp(16));
-                panel.setBackground(surface(CARD, 21, LINE));
-                add(panel, label("把配对码给对方", 17, INK), 0);
-                inviteLabel = label(displayInvite(), 26, WINE);
-                inviteLabel.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-                inviteLabel.setTextIsSelectable(true);
-                add(panel, inviteLabel, 9);
-                if (!invite.isEmpty()) add(panel, button("分享配对码", false, this::share), 11);
-                add(content, panel, 16);
-            }
-        } else {
-            LinearLayout row = new LinearLayout(this);
-            row.addView(button("抱抱你", false, () -> send("hug", "")), weighted(false));
-            row.addView(button("晚安", false, () -> send("goodnight", "")), weighted(true));
-            row.addView(button("我到家啦", false, () -> send("home", "")), weighted(true));
-            add(content, row, 12);
-            add(content, button("＋  写一封短笺", false, this::noteDialog), 10);
+        } else if (!invite.isEmpty()) {
+            LinearLayout panel = column();
+            panel.setPadding(dp(17), dp(16), dp(17), dp(16));
+            panel.setBackground(surface(CARD, 21, LINE));
+            add(panel, label("把配对码给对方", 17, INK), 0);
+            TextView code = label(displayInvite(), 26, WINE);
+            code.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+            code.setTextIsSelectable(true);
+            add(panel, code, 9);
+            add(panel, button("分享配对码", false, this::share), 11);
+            add(content, panel, 16);
         }
 
-        status = label(token.isEmpty() ? "" : (loading ? "正在打开信箱…" : paired ? "" : "等对方完成配对"), 13, MUTED);
+        status = label(token.isEmpty() ? "" : loading ? "正在打开信箱…" : "等对方完成配对", 13, MUTED);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setGravity(Gravity.CENTER);
         add(content, status, 8);
-
-        if (paired) {
-            add(content, label("来往的信", 20, INK), 14);
-            timeline = column();
-            timeline.setBackground(surface(CARD, 21, LINE));
-            timeline.setPadding(dp(14), dp(6), dp(14), dp(8));
-            add(content, timeline, 11);
-            notificationButton = button(canNotify() && prefs.getBoolean(HeartApi.BACKGROUND, false)
-                    ? "后台提醒已开 · 管理" : "开启后台提醒", false, this::notificationDialog);
-            add(content, notificationButton, 15);
-            updateTimeline();
-        }
-    }
-
-    private LinearLayout.LayoutParams weighted(boolean margin) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
-        if (margin) params.leftMargin = dp(7);
-        return params;
     }
 
     private void poll() {
@@ -210,15 +217,14 @@ public final class MainActivity extends Activity {
         boolean checkRoom = !paired;
         boolean needSnapshot = initialHistory;
         long after = cursor;
+        long version = roomVersion;
         reads.execute(() -> {
             try {
                 JSONObject room = checkRoom ? HeartApi.request("/room", credential, null) : null;
-                JSONArray messages = null;
-                if (room == null || room.optBoolean("paired")) {
-                    String path = needSnapshot ? "/messages" : "/messages?after=" + after;
-                    messages = HeartApi.request(path, credential, null).getJSONArray("messages");
-                }
-                JSONArray result = messages;
+                boolean open = room == null || room.optBoolean("paired");
+                String path = needSnapshot ? "/messages" : "/messages?after=" + after + "&wait=5"
+                        + (version >= 0 ? "&state=" + version : "");
+                JSONObject page = open ? HeartApi.request(path, credential, null) : null;
                 main.post(() -> {
                     if (!current(generation)) return;
                     boolean redraw = loading;
@@ -231,27 +237,95 @@ public final class MainActivity extends Activity {
                         invite = code;
                     }
                     if (redraw) render();
-                    if (result != null) {
+                    if (page != null) {
+                        JSONArray items = page.optJSONArray("messages");
+                        boolean changed = merge(items, true);
+                        boolean firstPage = initialHistory;
+                        if (firstPage) moreHistory = page.optBoolean("hasOlder", items != null && items.length() == 100);
                         initialHistory = false;
-                        for (int i = 0; i < result.length(); i++) {
-                            JSONObject message = result.optJSONObject(i);
-                            if (message == null) continue;
-                            cursor = Math.max(cursor, message.optLong("seq"));
-                            append(message);
-                        }
-                        if (result.length() > 0 || redraw) updateTimeline();
+                        boolean stateChanged = applyState(page.optJSONObject("state"));
+                        if (changed || firstPage || stateChanged) renderMessages(firstPage, changed);
+                        showState();
+                        if (nextRead > readSaved) scheduleRead();
                     }
-                    if (paired && status.getText().toString().startsWith("连接")) status.setText("");
-                    main.postDelayed(refresh, result != null && result.length() == 100 ? 0 : paired ? 2500 : 4200);
+                    main.postDelayed(refresh, paired ? (needSnapshot || version >= 0 ? 10 : 700) : 4000);
                 });
             } catch (Exception error) {
                 main.post(() -> {
                     if (!current(generation)) return;
-                    status.setText(HeartApi.explain(error, "连接暂时中断，正在重试…"));
-                    main.postDelayed(refresh, 5500);
+                    if (unauthorized(error)) {
+                        expireSession();
+                        return;
+                    }
+                    if (chat == null) status.setText("连接暂时中断，正在重试…");
+                    else chat.showConnection("正在重连…", false);
+                    main.postDelayed(refresh, 4200);
                 });
             }
         });
+    }
+
+    private boolean merge(JSONArray items, boolean advance) {
+        if (items == null) return false;
+        boolean changed = false;
+        for (int i = 0; i < items.length(); i++) {
+            JSONObject message = items.optJSONObject(i);
+            if (message == null) continue;
+            long seq = message.optLong("seq");
+            if (seq <= 0) continue;
+            changed |= history.put(seq, message) == null;
+            if (advance) cursor = Math.max(cursor, seq);
+        }
+        return changed;
+    }
+
+    private void renderMessages(boolean bottom, boolean added) {
+        if (chat != null) chat.renderMessages(history.values(), moreHistory, !initialHistory, bottom, added, peerRead);
+    }
+
+    private boolean applyState(JSONObject state) {
+        if (state == null || state.optLong("version") < roomVersion) return false;
+        roomVersion = state.optLong("version");
+        long updatedRead = state.optLong("peerRead");
+        boolean readChanged = peerRead != updatedRead;
+        peerRead = updatedRead;
+        peerTyping = state.optBoolean("peerTyping");
+        String date = state.isNull("anniversary") ? "" : state.optString("anniversary");
+        anniversary = date.isEmpty() ? null : LocalDate.parse(date);
+        return readChanged;
+    }
+
+    private void showState() {
+        if (chat == null) return;
+        chat.showConnection("已配对", peerTyping);
+        chat.showAnniversary(anniversary);
+    }
+
+    private static boolean unauthorized(Exception error) {
+        return error instanceof HeartApi.ApiException && ((HeartApi.ApiException) error).status == 401;
+    }
+
+    private void expireSession() {
+        stopTypingNow();
+        stopService(new Intent(this, BellService.class));
+        prefs.edit().remove(HeartApi.TOKEN).remove(HeartApi.NOTIFIED).remove(DRAFT).remove(DRAFT_QUOTE).apply();
+        token = "";
+        invite = "";
+        draft = "";
+        quote = null;
+        pendingId = null;
+        paired = false;
+        loading = true;
+        initialHistory = true;
+        moreHistory = false;
+        cursor = 0;
+        roomVersion = -1;
+        peerRead = 0;
+        nextRead = 0;
+        readSaved = 0;
+        history.clear();
+        render();
+        status.setText("信箱凭证已失效，请重新配对。");
     }
 
     private boolean current(int generation) {
@@ -285,35 +359,247 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private void send(String kind, String text) {
-        if (busy) return;
-        busy = true;
-        if (pendingId == null || !kind.equals(pendingKind) || !text.equals(pendingText)) {
+    @Override public void send(String kind) {
+        if (chat == null || sending) return;
+        boolean note = "note".equals(kind);
+        String text = note ? chat.draft().trim() : "";
+        long replyTo = note && quote != null ? quote.optLong("seq") : 0;
+        if (note && text.isEmpty()) return;
+        if (text.codePointCount(0, text.length()) > 1000) {
+            chat.showFeedback("每条消息最多写 1000 个字");
+            return;
+        }
+        if (pendingId == null || !kind.equals(pendingKind) || !text.equals(pendingText) || pendingReply != replyTo) {
             pendingId = UUID.randomUUID().toString();
             pendingKind = kind;
             pendingText = text;
+            pendingReply = replyTo;
         }
+        sending = true;
+        chat.setSending(true);
+        chat.showFeedback("发送中…");
         String id = pendingId;
         String credential = token;
-        status.setText("寄出中…");
         writes.execute(() -> {
             try {
                 JSONObject body = new JSONObject().put("id", id).put("kind", kind);
-                if (kind.equals("note")) body.put("text", text);
+                if (note) body.put("text", text);
+                if (replyTo > 0) body.put("replyTo", replyTo);
                 JSONObject message = HeartApi.request("/messages", credential, body).getJSONObject("message");
                 main.post(() -> {
-                    if (isDestroyed()) return;
-                    busy = false;
+                    sending = false;
+                    if (!activeSession(credential)) return;
                     pendingId = null;
-                    append(message);
-                    updateTimeline();
-                    status.setText("♡  已寄出");
-                    poll();
+                    if (note) {
+                        if (chat.draft().trim().equals(text)) {
+                            chat.clearDraft();
+                            draft = "";
+                            stopTypingNow();
+                        }
+                        if (quote != null && quote.optLong("seq") == replyTo) clearQuote();
+                        persistDraft();
+                    }
+                    history.put(message.optLong("seq"), message);
+                    chat.setSending(false);
+                    chat.showFeedback("");
+                    chat.performHapticFeedback("miss".equals(kind) ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.CLOCK_TICK);
+                    renderMessages(true, true);
                 });
             } catch (Exception error) {
-                error(error, "还没确认寄出。用一样的内容再试一次即可。");
+                main.post(() -> {
+                    sending = false;
+                    if (!activeSession(credential)) return;
+                    if (unauthorized(error)) {
+                        expireSession();
+                        return;
+                    }
+                    chat.setSending(false);
+                    chat.showFeedback(HeartApi.explain(error, "发送未确认，保留内容再试一次"));
+                });
             }
         });
+    }
+
+    private boolean activeSession(String credential) {
+        return !isDestroyed() && chat != null && credential.equals(token);
+    }
+
+    @Override public void loadOlder() {
+        if (loadingOlder || !moreHistory || history.isEmpty()) return;
+        loadingOlder = true;
+        chat.setOlderLoading(true);
+        long first = history.firstKey();
+        String credential = token;
+        pages.execute(() -> {
+            try {
+                JSONObject page = HeartApi.request("/messages?before=" + first, credential, null);
+                main.post(() -> {
+                    loadingOlder = false;
+                    if (!activeSession(credential)) return;
+                    chat.setOlderLoading(false);
+                    JSONArray items = page.optJSONArray("messages");
+                    merge(items, false);
+                    moreHistory = page.optBoolean("hasOlder", items != null && items.length() == 100);
+                    applyState(page.optJSONObject("state"));
+                    showState();
+                    renderMessages(false, false);
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    loadingOlder = false;
+                    if (!activeSession(credential)) return;
+                    chat.setOlderLoading(false);
+                    chat.showFeedback("暂时读不到更早的消息，点一下再试");
+                });
+            }
+        });
+    }
+
+    @Override public void showMenu(View anchor) {
+        String status = canNotify() && prefs.getBoolean(HeartApi.BACKGROUND, false) ? "管理后台提醒" : "开启后台提醒";
+        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
+        menu.getMenu().add(status);
+        menu.setOnMenuItemClickListener(item -> {
+            notificationDialog();
+            return true;
+        });
+        menu.show();
+    }
+
+    @Override public void editAnniversary() {
+        LocalDate today = LocalDate.now(ChatView.ANNIVERSARY_ZONE);
+        LocalDate initial = anniversary == null ? today : anniversary;
+        DatePickerDialog dialog = new DatePickerDialog(this, (picker, year, month, day) -> {
+            LocalDate selected = LocalDate.of(year, month + 1, day);
+            if (selected.isAfter(today)) {
+                chat.showFeedback("纪念日不能晚于今天");
+                return;
+            }
+            sendStateNow(json("anniversary", selected.toString()), true);
+        }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
+        dialog.setTitle("我们的纪念日");
+        dialog.getDatePicker().setMaxDate(today.atStartOfDay(java.time.ZoneId.systemDefault()).plusDays(1).toInstant().toEpochMilli() - 1);
+        dialog.show();
+    }
+
+    @Override public void quote(JSONObject message) {
+        quote = message;
+        chat.showReply(quote);
+        persistDraft();
+    }
+
+    @Override public void clearQuote() {
+        quote = null;
+        chat.showReply(null);
+        persistDraft();
+    }
+
+    @Override public void draftChanged(String value) {
+        draft = value;
+        persistDraft();
+        if (draft.trim().isEmpty()) stopTypingNow();
+        else if (resumed) {
+            lastEdit = SystemClock.uptimeMillis();
+            main.removeCallbacks(stopTyping);
+            main.postDelayed(stopTyping, 3500);
+            updateTyping();
+        }
+    }
+
+    @Override public void editorFocusChanged(boolean focused) {
+        if (!focused) stopTypingNow();
+    }
+
+    private void persistDraft() {
+        SharedPreferences.Editor editor = prefs.edit().putString(DRAFT, draft);
+        if (quote == null) editor.remove(DRAFT_QUOTE);
+        else editor.putString(DRAFT_QUOTE, quote.toString());
+        editor.apply();
+    }
+
+    private void updateTyping() {
+        main.removeCallbacks(sendTyping);
+        long now = SystemClock.uptimeMillis();
+        if (!resumed || chat == null || draft.trim().isEmpty() || now - lastEdit > 2300) return;
+        long remaining = 2000 - (now - lastTyping);
+        if (typingSent && remaining > 0) {
+            main.postDelayed(sendTyping, remaining);
+            return;
+        }
+        typingSent = true;
+        lastTyping = now;
+        sendStateNow(json("typing", true), false);
+    }
+
+    private void stopTypingNow() {
+        main.removeCallbacks(stopTyping);
+        main.removeCallbacks(sendTyping);
+        if (!typingSent) return;
+        typingSent = false;
+        sendStateNow(json("typing", false), false);
+    }
+
+    @Override public void read(long seq) {
+        nextRead = Math.max(nextRead, seq);
+        scheduleRead();
+    }
+
+    private void scheduleRead() {
+        if (!resumed || savingRead || nextRead <= readSaved || readQueued) return;
+        readQueued = true;
+        main.postDelayed(submitRead, 200);
+    }
+
+    private void saveRead() {
+        readQueued = false;
+        if (!resumed || savingRead || nextRead <= readSaved || chat == null) return;
+        String credential = token;
+        long seq = nextRead;
+        savingRead = true;
+        states.execute(() -> {
+            try {
+                JSONObject state = HeartApi.request("/state", credential, json("read", seq));
+                main.post(() -> {
+                    savingRead = false;
+                    if (!activeSession(credential)) return;
+                    readSaved = Math.max(readSaved, seq);
+                    receiveState(state);
+                    scheduleRead();
+                });
+            } catch (Exception error) {
+                main.post(() -> savingRead = false);
+            }
+        });
+    }
+
+    private void sendStateNow(JSONObject body, boolean showFailure) {
+        String credential = token;
+        if (credential.isEmpty()) return;
+        states.execute(() -> {
+            try {
+                JSONObject state = HeartApi.request("/state", credential, body);
+                main.post(() -> {
+                    if (activeSession(credential)) receiveState(state);
+                });
+            } catch (Exception error) {
+                if (showFailure) main.post(() -> {
+                    if (activeSession(credential)) chat.showFeedback("纪念日暂时保存不了");
+                });
+            }
+        });
+    }
+
+    private void receiveState(JSONObject state) {
+        if (applyState(state)) renderMessages(false, false);
+        showState();
+    }
+
+    private static JSONObject json(String key, Object value) {
+        try {
+            return new JSONObject().put(key, value);
+        } catch (JSONException invalid) {
+            throw new IllegalArgumentException(invalid);
+        }
     }
 
     private void error(Exception error, String fallback) {
@@ -333,24 +619,6 @@ public final class MainActivity extends Activity {
         editor("加入双人信箱", "配对", input, value -> {
             if (value.isEmpty()) return "请输入配对码";
             pair(value.toUpperCase(Locale.ROOT));
-            return null;
-        });
-    }
-
-    private void noteDialog() {
-        if (busy) return;
-        EditText input = new EditText(this);
-        input.setMinLines(3);
-        input.setMaxLines(6);
-        input.setGravity(Gravity.TOP | Gravity.START);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(320)});
-        input.setHint("写一点只想让对方知道的话…");
-        if ("note".equals(pendingKind) && pendingId != null) input.setText(pendingText);
-        editor("写一封短笺", "寄出", input, value -> {
-            if (value.isEmpty()) return "先写几句话吧";
-            if (value.codePointCount(0, value.length()) > 160) return "短笺最多 160 字";
-            send("note", value);
             return null;
         });
     }
@@ -384,45 +652,6 @@ public final class MainActivity extends Activity {
         return invite.replaceFirst("^([A-Z0-9]{5})([A-Z0-9]{5})$", "$1-$2");
     }
 
-    private void append(JSONObject message) {
-        long seq = message.optLong("seq");
-        if (seq > 0) history.put(seq, message);
-        while (history.size() > 100) history.pollFirstEntry();
-    }
-
-    private void updateTimeline() {
-        if (timeline == null) return;
-        timeline.removeAllViews();
-        if (history.isEmpty()) {
-            TextView empty = label("第一封信，等你们来写。", 14, MUTED);
-            empty.setPadding(0, dp(13), 0, dp(14));
-            add(timeline, empty, 0);
-            return;
-        }
-        for (JSONObject message : history.descendingMap().values()) {
-            boolean mine = message.optBoolean("mine");
-            LinearLayout entry = column();
-            entry.setPadding(dp(11), dp(9), dp(11), dp(10));
-            entry.setBackground(surface(mine ? 0xFFF8ECE7 : 0xFFF8E4E7, 13, 0));
-            String time = messageDate(message);
-            TextView meta = label((mine ? "我寄的" : "对方寄来的") + (time.isEmpty() ? "" : "  ·  " + time), 12, MUTED);
-            add(entry, meta, 0);
-            TextView body = label(HeartApi.caption(message), 16, INK);
-            body.setTextIsSelectable(true);
-            add(entry, body, 4);
-            add(timeline, entry, 6);
-        }
-    }
-
-    private static String messageDate(JSONObject message) {
-        try {
-            Object at = message.opt("at");
-            return DATE.format(at instanceof Number ? Instant.ofEpochMilli(((Number) at).longValue()) : Instant.parse(String.valueOf(at)));
-        } catch (RuntimeException invalid) {
-            return "";
-        }
-    }
-
     private boolean canNotify() {
         return (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
                 && getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
@@ -435,7 +664,6 @@ public final class MainActivity extends Activity {
                     .setNegativeButton("继续开启", null).setPositiveButton("关闭提醒", (dialog, which) -> {
                         prefs.edit().putBoolean(HeartApi.BACKGROUND, false).apply();
                         stopService(new Intent(this, BellService.class));
-                        notificationButton.setText("开启后台提醒");
                     }).show();
             return;
         }
@@ -468,7 +696,6 @@ public final class MainActivity extends Activity {
     private void startBell() {
         try {
             startForegroundService(new Intent(this, BellService.class));
-            if (notificationButton != null) notificationButton.setText("后台提醒已开 · 管理");
         } catch (RuntimeException unavailable) {
             prefs.edit().putBoolean(HeartApi.BACKGROUND, false).apply();
             Toast.makeText(this, "手机暂时无法开启后台提醒", Toast.LENGTH_SHORT).show();

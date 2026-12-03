@@ -81,6 +81,7 @@ final class HeartApi {
                 case "invalid_invite": return "配对码似乎输错了，再核对一下。";
                 case "invite_expired": return "配对码已过期，请对方打开信箱查看新码。";
                 case "room_full": return "这个配对码已经用过了。";
+                case "invalid_reply": return "找不到引用的消息，请取消引用后再试。";
                 case "not_paired": return "先等对方完成配对。";
                 case "unauthorized": return "信箱凭证已失效。";
                 case "rate_limited": return "操作有点频繁，稍等一下再试。";

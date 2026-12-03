@@ -14,7 +14,7 @@
   <main class="shell">
     <header class="topbar">
       <div class="wordmark"><span class="mark" aria-hidden="true">♡</span><span>心上铃</span></div>
-      <span class="room-state" id="room-state" hidden></span>
+      <span class="room-state" id="room-state" aria-live="polite" hidden></span>
     </header>
 
     <section id="welcome">
@@ -37,45 +37,70 @@
             <input id="invite-input" type="text" maxlength="16" autocapitalize="characters" spellcheck="false" autocomplete="off" placeholder="输入配对码" required>
             <button class="secondary" type="submit" id="join">加入</button>
           </div>
+          <p id="invite-hint" class="invite-hint" hidden>想用手机 App 收消息？请把此码填在 App 里。</p>
         </form>
       </div>
     </section>
 
     <section id="inbox" hidden>
-      <section class="paper invitation" id="invitation" hidden>
-        <div class="invite-copy">
+      <section class="postcard invitation" id="invitation" hidden>
+        <div class="invite-copy intro-copy">
           <h2>等对方来</h2>
           <p>把配对码或链接发给对方。</p>
         </div>
         <output id="invite-code" aria-label="配对码"></output>
         <button class="secondary" type="button" id="share">分享邀请</button>
       </section>
+      <p class="room-loading" id="room-loading" aria-live="polite"></p>
 
-      <div class="postcard send-card">
-        <div class="intro-copy">
-          <h1>想你了。</h1>
-          <button class="send-heart" type="button" data-send="miss" disabled><span aria-hidden="true">♡</span> 轻轻按一下</button>
-        </div>
-        <div class="art" aria-hidden="true">
-          <span class="orbit"></span><span class="spark spark-a">✦</span><span class="spark spark-b">✧</span>
-          <span class="envelope"><i></i><b>♥</b></span>
-        </div>
-      </div>
-      <div class="quick" aria-label="快捷消息">
-        <button type="button" data-send="hug" disabled><span aria-hidden="true">◎</span> 抱抱</button>
-        <button type="button" data-send="goodnight" disabled><span aria-hidden="true">☾</span> 晚安</button>
-        <button type="button" data-send="home" disabled><span aria-hidden="true">⌂</span> 到家啦</button>
-      </div>
+      <section class="chat" id="chat" aria-label="两人的聊天" hidden>
+        <section class="anniversary">
+          <button id="date-toggle" class="date-toggle" type="button" aria-controls="date-form" aria-expanded="false">
+            <span class="date-icon" aria-hidden="true">♡</span>
+            <span class="date-copy"><span id="date-title">你们的纪念日</span><span id="date-caption">记下一个特别的日子</span></span>
+            <span class="date-edit" id="date-edit">设定</span>
+          </button>
+          <form id="date-form" class="date-form" hidden>
+            <label for="date-input" class="sr-only">纪念日</label>
+            <input type="date" id="date-input" required>
+            <button type="submit" id="date-save" class="secondary">保存</button>
+          </form>
+        </section>
 
-      <section class="paper letters" aria-labelledby="letters-title">
-        <div class="letter-head"><h2 id="letters-title">来往信笺</h2><span id="connection" aria-live="polite"></span></div>
-        <p class="empty" id="empty">还没有信笺。</p>
-        <ol class="messages" id="messages" aria-label="消息记录" hidden></ol>
-        <form id="note-form" class="note-form">
-          <label class="sr-only" for="note">写一句话</label>
-          <textarea id="note" rows="2" maxlength="320" placeholder="写一句话…" disabled></textarea>
-          <button type="submit" id="send-note" class="secondary" disabled>寄出</button>
-        </form>
+        <div class="quick" aria-label="快捷消息">
+          <button class="quick-miss" type="button" data-send="miss" disabled><span aria-hidden="true">♡</span> 想你了</button>
+          <button type="button" data-send="hug" disabled><span aria-hidden="true">✿</span> 抱抱</button>
+          <button type="button" data-send="goodnight" disabled><span aria-hidden="true">☾</span> 晚安</button>
+          <button type="button" data-send="home" disabled><span aria-hidden="true">⌂</span> 到家啦</button>
+        </div>
+
+        <div class="thread">
+          <div class="messages" id="messages" role="region" aria-label="聊天记录" tabindex="0">
+            <button type="button" class="older" id="older" hidden>更早的消息</button>
+            <p class="empty" id="empty"><span aria-hidden="true">♡</span> 发一句「想你了」，打个招呼。</p>
+            <ol class="message-list" id="message-list"></ol>
+          </div>
+          <button type="button" class="latest" id="latest" hidden><span aria-hidden="true">↓</span> 回到最新</button>
+          <span class="heart-ripple" id="heart-ripple" aria-hidden="true">♡</span>
+        </div>
+
+        <div class="composer">
+          <div class="typing" id="typing" aria-live="polite" hidden><span aria-hidden="true"><i></i><i></i><i></i></span> 对方正在输入</div>
+          <div class="reply-preview" id="reply-preview" hidden>
+            <div><span id="reply-caption"></span><p id="reply-text"></p></div>
+            <button type="button" id="reply-close" class="icon-button" aria-label="取消引用">×</button>
+          </div>
+          <div class="emoji-picker" id="emoji-picker" role="group" aria-label="表情" hidden></div>
+          <form id="note-form" class="note-form">
+            <button type="button" id="emoji-toggle" class="icon-button emoji-toggle" aria-label="表情" aria-controls="emoji-picker" aria-expanded="false" disabled>☺</button>
+            <div class="input-wrap">
+              <label class="sr-only" for="note">聊天消息</label>
+              <textarea id="note" rows="1" maxlength="2000" placeholder="说点什么…" disabled></textarea>
+              <span id="note-limit" class="note-limit" hidden></span>
+            </div>
+            <button type="submit" id="send-note" class="send-note" aria-keyshortcuts="Control+Enter Meta+Enter" disabled>发送 <span aria-hidden="true">↗</span></button>
+          </form>
+        </div>
       </section>
     </section>
 

@@ -1,0 +1,85 @@
+package fun.royalgc.heartnote;
+
+import android.content.Context;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+final class HeartStyle {
+    static final int PAPER = 0xFFFFF6EF;
+    static final int CARD = 0xFFFFFCF8;
+    static final int INK = 0xFF4B2935;
+    static final int MUTED = 0xFF77525E;
+    static final int WINE = 0xFF8B3150;
+    static final int WINE_INK = 0xFF6C233D;
+    static final int LINE = 0xFFEBD5D3;
+    static final int BLUSH = 0xFFF8E2E4;
+    private final Context context;
+
+    HeartStyle(Context context) { this.context = context; }
+
+    int dp(int amount) {
+        return Math.round(amount * context.getResources().getDisplayMetrics().density);
+    }
+
+    TextView label(CharSequence text, int size, int color) {
+        TextView label = new TextView(context);
+        label.setText(text);
+        label.setTextColor(color);
+        label.setTextSize(size);
+        return label;
+    }
+
+    TextView button(String text, boolean primary, Runnable action) {
+        TextView button = label(text, 14, primary ? Color.WHITE : WINE);
+        button.setGravity(Gravity.CENTER);
+        button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        button.setPadding(dp(8), dp(5), dp(8), dp(5));
+        button.setMinHeight(dp(48));
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x30FFFFFF : 0x22943150),
+                surface(primary ? WINE : CARD, 16, primary ? 0 : LINE), null));
+        button.setOnClickListener(view -> action.run());
+        button.setFocusable(true);
+        button.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+            @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host, info);
+                info.setClassName(Button.class.getName());
+            }
+        });
+        return button;
+    }
+
+    LinearLayout column() {
+        LinearLayout layout = new LinearLayout(context);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        return layout;
+    }
+
+    GradientDrawable surface(int color, int radius, int stroke) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        if (stroke != 0) drawable.setStroke(dp(1), stroke);
+        return drawable;
+    }
+
+    GradientDrawable ribbon(int first, int second, int radius) {
+        GradientDrawable drawable = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{first, second});
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    void add(LinearLayout group, View view, int topMargin) {
+        LinearLayout.LayoutParams parameters = new LinearLayout.LayoutParams(-1, -2);
+        parameters.topMargin = dp(topMargin);
+        group.addView(view, parameters);
+    }
+}
