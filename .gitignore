@@ -1,0 +1,7 @@
+output/
+**/__pycache__/
+*.sqlite3*
+*.jks
+*.keystore
+android/.build/
+.DS_Store
