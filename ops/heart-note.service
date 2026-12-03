@@ -1,0 +1,27 @@
+[Unit]
+Description=Heart Note private message relay
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=heart-note
+StateDirectoryMode=0700
+WorkingDirectory=/opt/heart-note/current
+ExecStart=/usr/bin/python3 -I -B /opt/heart-note/current/app.py --host 127.0.0.1 --port 8317 --db /var/lib/heart-note/heart-note.sqlite3
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+NoNewPrivileges=true
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

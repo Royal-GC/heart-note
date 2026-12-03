@@ -98,6 +98,20 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
         decisionHandler(allowed && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
     }
 
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor response: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
+            browser.isHidden = true
+            offline.isHidden = false
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+
     private func showError(_ error: Error) {
         guard (error as NSError).code != NSURLErrorCancelled else { return }
         browser.isHidden = true
@@ -123,7 +137,7 @@ private final class InboxController: UIViewController, WKNavigationDelegate, WKS
               let text = data["text"] as? String, text.count <= 600,
               let urlText = data["url"] as? String, let url = URL(string: urlText), isInbox(url),
               presentedViewController == nil else { return }
-        let share = UIActivityViewController(activityItems: [text, url], applicationActivities: nil)
+        let share = UIActivityViewController(activityItems: [text + "\n在心上铃 App 里输入配对码。"], applicationActivities: nil)
         share.popoverPresentationController?.sourceView = view
         share.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         present(share, animated: true)

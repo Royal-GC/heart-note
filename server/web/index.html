@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#fff8f3">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <title>心上铃</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="wordmark"><span class="mark" aria-hidden="true">♡</span><span>心上铃</span></div>
+      <span class="room-state" id="room-state" hidden></span>
+    </header>
+
+    <section id="welcome">
+      <div class="postcard intro-card">
+        <div class="intro-copy">
+          <h1>想你了，<br>说一声。</h1>
+          <p>给你们俩的小信箱</p>
+        </div>
+        <div class="art" aria-hidden="true">
+          <span class="orbit"></span><span class="spark spark-a">✦</span><span class="spark spark-b">✧</span>
+          <span class="envelope"><i></i><b>♥</b></span>
+        </div>
+      </div>
+      <div class="paper onboarding">
+        <h2>打开信箱</h2>
+        <button type="button" class="primary" id="create">创建两人的信箱</button>
+        <form id="join-form">
+          <label for="invite-input">有对方的配对码？</label>
+          <div class="join-row">
+            <input id="invite-input" type="text" maxlength="16" autocapitalize="characters" spellcheck="false" autocomplete="off" placeholder="输入配对码" required>
+            <button class="secondary" type="submit" id="join">加入</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="inbox" hidden>
+      <section class="paper invitation" id="invitation" hidden>
+        <div class="invite-copy">
+          <h2>等对方来</h2>
+          <p>把配对码或链接发给对方。</p>
+        </div>
+        <output id="invite-code" aria-label="配对码"></output>
+        <button class="secondary" type="button" id="share">分享邀请</button>
+      </section>
+
+      <div class="postcard send-card">
+        <div class="intro-copy">
+          <h1>想你了。</h1>
+          <button class="send-heart" type="button" data-send="miss" disabled><span aria-hidden="true">♡</span> 轻轻按一下</button>
+        </div>
+        <div class="art" aria-hidden="true">
+          <span class="orbit"></span><span class="spark spark-a">✦</span><span class="spark spark-b">✧</span>
+          <span class="envelope"><i></i><b>♥</b></span>
+        </div>
+      </div>
+      <div class="quick" aria-label="快捷消息">
+        <button type="button" data-send="hug" disabled><span aria-hidden="true">◎</span> 抱抱</button>
+        <button type="button" data-send="goodnight" disabled><span aria-hidden="true">☾</span> 晚安</button>
+        <button type="button" data-send="home" disabled><span aria-hidden="true">⌂</span> 到家啦</button>
+      </div>
+
+      <section class="paper letters" aria-labelledby="letters-title">
+        <div class="letter-head"><h2 id="letters-title">来往信笺</h2><span id="connection" aria-live="polite"></span></div>
+        <p class="empty" id="empty">还没有信笺。</p>
+        <ol class="messages" id="messages" aria-label="消息记录" hidden></ol>
+        <form id="note-form" class="note-form">
+          <label class="sr-only" for="note">写一句话</label>
+          <textarea id="note" rows="2" maxlength="320" placeholder="写一句话…" disabled></textarea>
+          <button type="submit" id="send-note" class="secondary" disabled>寄出</button>
+        </form>
+      </section>
+    </section>
+
+    <p class="feedback" id="feedback" aria-live="polite" hidden></p>
+  </main>
+</body>
+</html>
