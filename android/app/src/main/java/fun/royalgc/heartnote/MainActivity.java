@@ -321,6 +321,8 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         cursor = 0;
         roomVersion = -1;
         peerRead = 0;
+        peerTyping = false;
+        anniversary = null;
         nextRead = 0;
         readSaved = 0;
         history.clear();

@@ -63,6 +63,7 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .invite-copy p { color: var(--muted); margin-top: 5px; font-size: 13px; }
 .invitation output { display: flex; align-items: center; min-height: 44px; padding: 7px 9px; background: #fff5f2; color: var(--berry); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: clamp(14px, 4.3vw, 19px); letter-spacing: .11em; border-radius: 10px; user-select: all; }
 .room-loading { margin: 17px 4px; color: var(--muted); font-size: 13px; }
+.room-loading:empty { display: none; }
 .room-active { overflow: hidden; }
 .room-active .shell { height: var(--app-height, 100vh); height: var(--app-height, 100dvh); width: min(100%, 600px); display: flex; flex-direction: column; padding: max(12px, env(safe-area-inset-top)) max(13px, env(safe-area-inset-right)) max(9px, env(safe-area-inset-bottom)) max(13px, env(safe-area-inset-left)); }
 .room-active .topbar { margin: 0 2px 11px; flex: 0 0 auto; }
