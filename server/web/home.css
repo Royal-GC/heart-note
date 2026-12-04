@@ -32,8 +32,8 @@ html[data-heart-home-standalone] { height:100%; }
 .house-picks.wardrobe { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .house-picks button { width:100%; min-width:0; line-height:1.25; }
 .house-thumb { display:block; width:100%; aspect-ratio:1; max-width:49px; margin:0 auto 2px; background-repeat:no-repeat; }
-.house-thumb.furniture { background-image:url('/heart-note/home-props.webp'); }
-.house-thumb.person { background-image:url('/heart-note/home-people.webp'); }
+.house-thumb.furniture { background-image:url('home-props.webp'); }
+.house-thumb.person { background-image:url('home-people.webp'); }
 .house-arrangement { display:grid; grid-template-columns:1fr auto auto; align-items:center; gap:7px; margin-top:7px; }
 .house-arrangement p { margin:0; color:var(--house-muted); font-size:10px; }
 .house-grid { display:grid; grid-template-columns:repeat(3,25px); gap:2px; }
@@ -100,7 +100,7 @@ html[data-heart-home-standalone] { height:100%; }
 @media(min-aspect-ratio:1/1){.house-controls{max-width:555px;margin-inline:auto}.house-head{max-width:740px;margin-inline:auto;}}
 
 .house-stage,.is-overview .house-stage {background:#b99c73;overflow:hidden;}
-.house-stage:before {display:none;}
+.house-stage:before {display:block;inset:-12px;background:linear-gradient(#f4ead755,#fae6ce55),url('home-shell.webp') center/cover;filter:blur(12px);opacity:.76;}
 .is-overview .house-controls {background:#fff8e9e8;}
 .is-overview .house-rooms button {min-height:38px;}
 
@@ -109,6 +109,11 @@ html[data-heart-home-standalone] { height:100%; }
 .house-stage canvas {touch-action:none;}
 .house-strip {display:flex;gap:5px;overflow-x:auto;padding:2px 0 5px;}
 .house-strip button {flex:none;}
+.house-tools {flex-wrap:wrap;}
+.house-tools [data-command='join-seat'],.house-tools [data-command='accept-invite'] {flex-basis:100%;color:#335243;background:#eaf0e2;border-color:#c5d2bb;}
+.house-layout-actions [data-command='save'] {background:#526e5d;color:white;border-color:#526e5d;}
+.house-layout-actions [data-command='undo']:disabled {opacity:.5;}
+.house-drawer .house-placement-hint {margin:7px 0 0;color:#706655;font-size:12px;}
 .house-opening {position:absolute;inset:0;z-index:5;display:grid;place-items:center;text-align:center;color:#574433;background:radial-gradient(ellipse at 45% 35%,#fff9e8,#efe1c8 77%,#ddc9ad);transition:opacity .29s ease,visibility .29s;}
 .house-opening.entered {opacity:0;visibility:hidden;pointer-events:none;}
 .opening-card {width:min(74%,245px);padding:28px 12px;}

@@ -68,14 +68,15 @@ class ApiTests(unittest.TestCase):
         first, second, _ = self.create_pair()
         outsider, _, _ = self.create_pair()
         fix = {"lat": 30.123, "lon": 120.235, "accuracy": 31.5}
-        empty = {"mine": None, "peer": None}
+        empty = {"peer": None}
         self.assertEqual(self.request("GET", "/location")[0], 401)
         self.assertEqual(self.request("GET", "/location", token=second), (200, empty))
         code, state = self.request("POST", "/location", token=first, body=fix)
         self.assertEqual(code, 200)
-        self.assertIsNone(state["peer"])
-        self.assertRegex(state["mine"]["at"], r"Z$")
-        self.assertEqual(self.request("GET", "/location", token=second)[1]["peer"], state["mine"])
+        self.assertEqual(state, empty)
+        peer = self.request("GET", "/location", token=second)[1]["peer"]
+        self.assertRegex(peer.pop("at"), r"Z$")
+        self.assertEqual(peer, fix)
         self.assertEqual(self.request("GET", "/location", token=outsider), (200, empty))
         for invalid in ({**fix, "lat": 91}, {**fix, "lon": False}, {**fix, "accuracy": -1},
                         {**fix, "member_id": 2}, {"sharing": 0}):
@@ -520,6 +521,23 @@ class ApiTests(unittest.TestCase):
         with patch("app.meal_now", return_value=datetime(2026, 12, 4, 16, 30, tzinfo=timezone.utc)):
             self.assertEqual(self.request("POST", "/meals", body=checkin, token=first), (200, result))
         self.assertEqual(self.request("GET", "/messages", token=first)[1]["messages"], [])
+
+    def test_android_motion_meal_keeps_primary_photo_and_drops_appended_video(self):
+        primary = base64.b64decode(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIx"
+            "wcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy"
+            "MjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAEAAQDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAf/xA"
+            "AUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFQEBAQAAAAAAAAAAAAAAAAAABAb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oA"
+            "DAMBAAIRAxEAPwCfAEL1/9k=")
+        # An APP segment can contain its own thumbnail end marker.
+        primary = primary[:2] + b"\xff\xe1\x00\x08abc\xff\xd9x" + primary[2:]
+        first, second, _ = self.create_pair()
+        body = self.make_photo(primary + b"\x00\x00\x00\x18ftypmp42video", "image/jpeg", meal="lunch")
+        code, result = self.request("POST", "/meals", token=second, body=body)
+        self.assertEqual(code, 200)
+        self.assertEqual(result["meal"]["photo"]["bytes"], len(primary))
+        self.assertEqual(self.request("GET", "/meals/photos/" + body["id"], token=first), (200, primary))
+        self.assertEqual(self.request("POST", "/meals", token=second, body=body), (200, result))
 
     def test_meal_replace_is_explicit_concurrent_safe_and_retryable(self):
         first, second, _ = self.create_pair()

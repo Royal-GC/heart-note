@@ -62,6 +62,12 @@ try {
         Invoke-Tool $Aapt @('compile', '--dir', $resources, '-o', $compiledResources)
         $link += $compiledResources
     }
+    $sharedDrawables = Join-Path $working 'shared-res/drawable-nodpi'
+    New-Item -ItemType Directory -Path $sharedDrawables -Force | Out-Null
+    Copy-Item -Path (Join-Path $PSScriptRoot '../shared/icons/hn_*.png') -Destination $sharedDrawables
+    $compiledIcons = Join-Path $working 'shared-icons.zip'
+    Invoke-Tool $Aapt @('compile', '--dir', (Split-Path $sharedDrawables), '-o', $compiledIcons)
+    $link += $compiledIcons
     $assets = Join-Path $working 'assets'
     $houseAssets = Join-Path $assets 'home'
     New-Item -ItemType Directory -Path $assets, $houseAssets -Force | Out-Null

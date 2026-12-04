@@ -28,7 +28,7 @@ struct NativeGame: UIViewRepresentable {
         view.scrollView.bounces = false
         view.scrollView.pinchGestureRecognizer?.isEnabled = false
         if let page = Self.page { view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
-        else { DispatchQueue.main.async { didLoad(false) } }
+        else { DispatchQueue.main.async { self.didLoad(false) } }
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {
@@ -37,6 +37,7 @@ struct NativeGame: UIViewRepresentable {
     }
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         coordinator.cancel()
+        coordinator.session.invalidateAndCancel()
         view.configuration.userContentController.removeScriptMessageHandler(forName: handler, contentWorld: .page)
         view.navigationDelegate = nil
         view.stopLoading()
@@ -67,15 +68,14 @@ struct NativeGame: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
         var owner: NativeGame
         private var pending: [String: Task<Void, Never>] = [:]
-        private let session = URLSession(configuration: .ephemeral, delegate: HeartNoRedirect(), delegateQueue: nil)
+        fileprivate let session = URLSession(configuration: .ephemeral, delegate: HeartNoRedirect(), delegateQueue: nil)
         init(_ owner: NativeGame) { self.owner = owner }
         func cancel() {
             for task in pending.values { task.cancel() }
             pending.removeAll()
         }
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-            // The scene expects a 43-character activity marker. Authentication stays in native code.
-            let activate = "typeof window.heartHomeNative === 'function' && (window.heartHomeNative('local_heart_scene_v1_0000000000000000000000', 'ios'),true)"
+            let activate = "typeof window.heartHomeNative === 'function' && (window.heartHomeNative(true,'ios'),true)"
             view.evaluateJavaScript(activate) { [weak self] value, _ in self?.owner.didLoad(value as? Bool == true) }
         }
         func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

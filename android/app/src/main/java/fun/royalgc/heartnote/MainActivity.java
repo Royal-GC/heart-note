@@ -93,7 +93,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private static final int TAB_CHAT = 0;
     private static final int TAB_PHOTOS = 1;
     private static final int TAB_HOME = 2;
-    private static final int TAB_SETTINGS = 3;
+    private static final int TAB_LOCATION = 3;
+    private static final int TAB_SETTINGS = 4;
     private static final int[] WALL_COLORS = {PAPER, 0xFFFFE9EE, 0xFFF2ECFA, 0xFFE9F4ED, 0xFFEBF4FF, 0xFFF8ECDD};
     private static final String[] WALL_NAMES = {"奶油白", "莓果粉", "浅薰衣草", "薄荷绿", "晴空蓝", "暖杏色"};
     static final String OPEN_CHAT = "open-chat";
@@ -166,11 +167,12 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private View settingsPage;
     private AlbumsPage albums;
     private HomePage homePage;
-    private int albumSection;
+    private LocationPage locationPage;
+    private int albumSection = AlbumsPage.MEALS;
     private TextView anniversaryDays;
     private TextView anniversaryValue;
     private TextView anniversaryEdit;
-    private final TextView[] tabs = new TextView[4];
+    private final TextView[] tabs = new TextView[5];
     private int selectedTab;
     private Bitmap customWallpaper;
     private File privatePhotoToSave;
@@ -214,7 +216,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         BellService.channels(this);
         if (state != null) {
             selectedTab = state.getInt("selected-tab", TAB_CHAT);
-            albumSection = state.getInt("album-section", AlbumsPage.PRIVATE);
+            albumSection = state.getInt("album-section", AlbumsPage.MEALS);
             String privateFile = state.getString("private-photo-to-save");
             if (privateFile != null && privateFile.matches("[0-9a-f-]{36}\\.[a-z]+")) {
                 privatePhotoToSave = new File(privateAlbumDir(token), privateFile);
@@ -268,6 +270,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         refreshSettings();
         if (selectedTab == TAB_PHOTOS) albums.refresh();
         homePage.setOpen(paired && selectedTab == TAB_HOME);
+        updateLocationActivity();
     }
 
     @Override protected void onPause() {
@@ -277,6 +280,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         main.removeCallbacks(refresh);
         main.removeCallbacks(refreshMeals);
         homePage.setOpen(false);
+        updateLocationActivity();
         stopTypingNow();
         discardVoice();
         stopVoice();
@@ -292,6 +296,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         photos.shutdownNow();
         vault.shutdown();
         homePage.destroy();
+        locationPage.destroy();
         states.shutdown();
         writes.shutdown();
         super.onDestroy();
@@ -380,8 +385,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         LinearLayout navigation = new LinearLayout(this);
         navigation.setBackgroundColor(CARD);
         navigation.setPadding(dp(12), dp(5), dp(12), dp(5));
-        String[] labels = {"聊天", "照片", "小家", "设置"};
-        int[] icons = {R.drawable.nav_chat, R.drawable.nav_photos, R.drawable.nav_home, R.drawable.nav_settings};
+        String[] labels = {"聊天", "照片", "小家", "位置", "设置"};
+        int[] icons = {R.drawable.hn_chat, R.drawable.hn_photos, R.drawable.hn_home, R.drawable.hn_location, R.drawable.hn_settings};
         for (int index = 0; index < labels.length; index++) {
             final int tab = index;
             TextView item = button(labels[index], false, () -> {
@@ -393,11 +398,11 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             item.setTextSize(12);
             item.setMaxLines(1);
             item.setPadding(dp(3), dp(5), dp(3), dp(5));
-            item.setCompoundDrawablesWithIntrinsicBounds(0, icons[index], 0, 0);
+            item.setCompoundDrawables(null, style.icon(icons[index], 24, MUTED), null, null);
             item.setCompoundDrawablePadding(dp(2));
-            item.setMinHeight(dp(53));
+            item.setMinHeight(dp(50));
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
-            if (index > 0) cell.leftMargin = dp(7);
+            if (index > 0) cell.leftMargin = dp(5);
             navigation.addView(item, cell);
             tabs[index] = item;
         }
@@ -409,9 +414,27 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             albums.openMeals();
         });
         pagesHost.addView(homePage, new FrameLayout.LayoutParams(-1, -1));
+        locationPage = new LocationPage(this);
+        pagesHost.addView(locationPage, new FrameLayout.LayoutParams(-1, -1));
         settingsPage = makeSettingsPage();
         pagesHost.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
         setContentView(shell);
+        android.graphics.Rect visibleWindow = new android.graphics.Rect();
+        shell.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            boolean typing;
+            if (Build.VERSION.SDK_INT >= 30 && shell.getRootWindowInsets() != null) {
+                typing = shell.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime());
+            } else {
+                shell.getWindowVisibleDisplayFrame(visibleWindow);
+                typing = shell.getRootView().getHeight() - visibleWindow.bottom > dp(120);
+            }
+            int visibility = typing && selectedTab == TAB_CHAT ? View.GONE : View.VISIBLE;
+            if (navigation.getVisibility() != visibility) {
+                navigation.setVisibility(visibility);
+                separator.setVisibility(visibility);
+            }
+            if (chat != null) chat.keyboardVisible(typing && selectedTab == TAB_CHAT);
+        });
     }
 
     private void setConversationPage(View page) {
@@ -436,6 +459,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         albums.setVisibility(tab == TAB_PHOTOS ? View.VISIBLE : View.GONE);
         homePage.setVisibility(tab == TAB_HOME ? View.VISIBLE : View.GONE);
         homePage.setOpen(tab == TAB_HOME && resumed && paired);
+        locationPage.setVisibility(tab == TAB_LOCATION ? View.VISIBLE : View.GONE);
+        updateLocationActivity();
         settingsPage.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
         for (int index = 0; index < tabs.length; index++) {
             TextView item = tabs[index];
@@ -444,7 +469,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             int tone = isSelected ? WINE : MUTED;
             item.setTextColor(tone);
             item.setCompoundDrawableTintList(ColorStateList.valueOf(tone));
-            item.setBackground(style.selection(isSelected ? BLUSH : CARD, 16, 0));
+            item.setBackground(style.selection(isSelected ? BLUSH : CARD, 15, 0));
         }
         visible = resumed && tab == TAB_CHAT && paired;
         if (tab == TAB_CHAT && chat != null) chat.queueRead();
@@ -456,6 +481,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     @Override public void onBackPressed() {
         if (selectedTab == TAB_CHAT) super.onBackPressed();
         else selectTab(TAB_CHAT);
+    }
+
+    private void updateLocationActivity() {
+        locationPage.updateSession(paired ? token : "", resumed, selectedTab == TAB_LOCATION);
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -629,6 +658,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         albums.setRole(memberRole);
         if (albums.setPaired(paired) && paired && selectedTab == TAB_PHOTOS) albums.refresh();
         homePage.setOpen(paired && resumed && selectedTab == TAB_HOME);
+        updateLocationActivity();
         if (chat == null) return;
         chat.showConnection("", peerTyping);
     }
@@ -737,7 +767,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
         sending = true;
         chat.setSending(true);
-        chat.showFeedback("发送中…");
+        if (!note) chat.sendingMiss();
+        chat.showFeedback(note ? "发送中…" : "");
         String id = pendingId;
         String credential = token;
         writes.execute(() -> {
@@ -761,6 +792,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     }
                     merge(new JSONArray().put(message), false);
                     chat.setSending(false);
+                    if (!note) chat.finishMiss(true);
                     chat.showFeedback("");
                     feedbackOnSend("miss".equals(kind));
                     renderMessages(true, true);
@@ -774,6 +806,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                         return;
                     }
                     chat.setSending(false);
+                    if (!note) chat.finishMiss(false);
                     chat.showFeedback(HeartApi.explain(error, "发送未确认，保留内容再试一次"));
                 });
             }
@@ -851,6 +884,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         scroll.addView(options);
 
         add(options, style.pageTitle("设置"), 0);
+        add(options, label("当前身份 · " + SELF_NAME, 13, MUTED), 2);
         add(options, makeAnniversaryCard(), 14);
 
         LinearLayout appearance = settingsGroup("聊天外观");
@@ -874,6 +908,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         add(reminders, button("管理后台提醒", false, this::notificationDialog), 6);
         add(reminders, button("Android 通知设置", false, this::openNotificationSettings), 7);
         add(options, reminders, 12);
+        add(options, locationPage.settings(), 12);
         return scroll;
     }
 
@@ -1670,7 +1705,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         albums.mealFeedback("正在保存打卡…");
         writes.execute(() -> {
             try {
-                HeartPhotos.Image image = HeartPhotos.prepare(getContentResolver(), photo);
+                HeartPhotos.Image image = HeartPhotos.prepareJpeg(getContentResolver(), photo);
                 JSONObject body = new JSONObject().put("id", UUID.randomUUID().toString()).put("meal", slot)
                         .put("mime", image.mime).put("data", android.util.Base64.encodeToString(image.bytes, android.util.Base64.NO_WRAP));
                 if (replaced != null && !replaced.isEmpty()) body.put("replaceId", replaced);
@@ -2547,6 +2582,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
+        if (request == LocationPage.REQUEST_PERMISSION) locationPage.permissionResult();
         if (request == 22 && canNotify()) enableBell();
         if (request == REQUEST_MIC && chat != null) {
             if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) main.post(this::startRecording);

@@ -1,8 +1,11 @@
 [CmdletBinding()]
-param([string]$Server = '60.205.208.74')
+param(
+    [string]$Server = '60.205.208.74',
+    [string]$OperationsDirectory = (Join-Path $PSScriptRoot '../../_ops')
+)
 
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../../_ops/Sync.Common.ps1')
+. (Join-Path $OperationsDirectory 'Sync.Common.ps1')
 
 $ssh = (Get-Command ssh.exe -ErrorAction Stop).Source
 $scp = (Get-Command scp.exe -ErrorAction Stop).Source
@@ -69,7 +72,7 @@ trap 'rm -f -- "$bundle"; rm -rf -- "$stage"' EXIT
 tar -xzf "$bundle" --no-same-owner --no-same-permissions -C "$stage"
 bash "$stage/ops/deploy-remote.sh" "$stage" __RELEASE__
 '@
-    $command = $command.Replace('__BUNDLE__', (ConvertTo-BashLiteral $remoteBundle)).Replace('__RELEASE__', (ConvertTo-BashLiteral $releaseId))
+    $command = $command.Replace("`r", "").Replace('__BUNDLE__', (ConvertTo-BashLiteral $remoteBundle)).Replace('__RELEASE__', (ConvertTo-BashLiteral $releaseId))
     Invoke-SshCommand -Ssh $ssh -ConnectionArguments $connectionArguments -Server $Server -User 'root' -RemoteCommand $command
 }
 finally {

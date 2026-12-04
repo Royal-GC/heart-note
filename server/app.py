@@ -298,6 +298,39 @@ def photo_fields(body):
     return client_id, Attachment(mime, data), reply_target(body)
 
 
+def meal_jpeg_still(data):
+    """Extract the primary JPEG from an Android motion photo with an appended video."""
+    if not data.startswith(b"\xff\xd8\xff") or data.endswith(b"\xff\xd9"):
+        return data
+    offset = 2
+    scanned = False
+    while offset + 1 < len(data) and data[offset] == 0xff:
+        marker = data[offset + 1]
+        offset += 2
+        if marker == 0xff:  # Marker fill byte
+            offset -= 1
+            continue
+        if marker == 0xd9:
+            return data[:offset] if scanned else data
+        if marker in (0x00, 0xd8) or offset + 2 > len(data):
+            break
+        length = int.from_bytes(data[offset:offset + 2], "big")
+        if length < 2 or offset + length > len(data):
+            break
+        offset += length  # Skip the entire segment, including any embedded EXIF thumbnail.
+        if marker == 0xda:
+            scanned = True
+            # Entropy-coded scans escape FF as FF00 and may contain restart markers.
+            end = JPEG_SCAN_BOUNDARY.search(data, offset)
+            if end is None:
+                break
+            offset = end.start()
+    return data
+
+
+JPEG_SCAN_BOUNDARY = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+
+
 def meal_fields(body):
     slot = body.get("meal")
     replaced_id = body.get("replaceId")
@@ -310,6 +343,8 @@ def meal_fields(body):
     client_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
     if replaced_id == client_id:
         raise ApiError(400, "invalid_meal")
+    if mime == "image/jpeg":
+        data = meal_jpeg_still(data)
     if not matches_photo_type(mime, data):
         raise ApiError(400, "invalid_photo")
     return client_id, slot, mime, data, replaced_id
@@ -398,16 +433,12 @@ class Store:
 
     def locations(self, member):
         with closing(self.connect()) as db:
-            rows = db.execute(
-                """SELECT l.member_id, l.lat, l.lon, l.accuracy, l.at
+            row = db.execute(
+                """SELECT l.lat, l.lon, l.accuracy, l.at
                    FROM members AS m JOIN member_locations AS l ON l.member_id = m.id
-                   WHERE m.room_id = ?""", (member["room_id"],)
-            ).fetchall()
-        result = {"mine": None, "peer": None}
-        for row in rows:
-            key = "mine" if row["member_id"] == member["id"] else "peer"
-            result[key] = {field: row[field] for field in ("lat", "lon", "accuracy", "at")}
-        return result
+                   WHERE m.room_id = ? AND m.id <> ?""", (member["room_id"], member["id"])
+            ).fetchone()
+        return {"peer": dict(row) if row is not None else None}
 
     def update_location(self, member, body):
         with closing(self.connect()) as db, db:

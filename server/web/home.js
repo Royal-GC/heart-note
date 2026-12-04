@@ -16,16 +16,17 @@
   };
   const styles = ['雾蓝毛衣','杏桃背带裙','奶油连帽衫','淡紫开衫','杏色夹克','紫贝雷帽'];
   const furnitureIds = Object.values(categories).flatMap(({items}) => items.map(([id]) => id));
+  const pieceMasks=new Map();
   const standalone = document.documentElement.hasAttribute('data-heart-home-standalone');
   const furniture = new Image();
   const people = new Image();
-  furniture.src = '/heart-note/home-props.webp';
-  people.src = '/heart-note/home-people.webp';
+  furniture.src = 'home-props.webp';
+  people.src = 'home-people.webp';
 
   const sitting = new Image();
-  sitting.src = '/heart-note/home-seated.webp';
+  sitting.src = 'home-seated.webp';
   const cottage=new Image();
-  cottage.src='/heart-note/home-shell.webp';
+  cottage.src='home-shell.webp';
   // Floor footprints, entrances and overview hit polygons use the original 500 × 750 concept coordinates.
   const rooms = {
     bedroom:{tile:[0,1],level:'二楼',mark:[183,204],focus:[190,204,242],floor:[112,222,45,-4,-6,11],
@@ -116,6 +117,28 @@
     ctx.drawImage(atlas,fromX,fromY,width,height,x-size/2,y-size,size,size);
     return true;
   }
+  // Sample once at thumbnail resolution. Touches through a transparent corner reach the floor or the piece behind.
+  function buildPieceMasks(){
+    const tile=40, atlas=document.createElement('canvas');
+    atlas.width=tile*4;atlas.height=tile*3;
+    const c=atlas.getContext('2d',{willReadFrequently:true});
+    if(!c)return;
+    c.drawImage(furniture,0,0,atlas.width,atlas.height);
+    try{
+      for(const [i,id] of furnitureIds.entries()){
+        const data=c.getImageData(i%4*tile,Math.floor(i/4)*tile,tile,tile).data;
+        // A small halo keeps thin lamp stems and flowers comfortable to tap.
+        const mask=new Uint8Array(tile*tile);
+        for(let y=0;y<tile;y++)for(let x=0;x<tile;x++){
+          if(data[(y*tile+x)*4+3]<65)continue;
+          for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
+            if(x+dx>=0 && x+dx<tile && y+dy>=0 && y+dy<tile)mask[(y+dy)*tile+x+dx]=1;
+          }
+        }
+        pieceMasks.set(id,{mask,tile});
+      }
+    }catch{pieceMasks.clear();} // Some local-file engines disallow pixel reads.
+  }
 
   function rectangleLabel(text,x,y,color = '#5a3d53') {
     ctx.font='bold 15px sans-serif';
@@ -126,6 +149,12 @@
     else ctx.rect(x-width/2,y-14,width,22);
     ctx.fill();
     ctx.fillStyle=color; ctx.textAlign='center'; ctx.fillText(text,x,y+2);
+  }
+  function drawHeart(x,y,size){
+    ctx.save();ctx.translate(x,y);ctx.scale(size,size);
+    ctx.beginPath();ctx.moveTo(0,1);ctx.bezierCurveTo(-1.65,-.05,-.82,-1.36,0,-.62);
+    ctx.bezierCurveTo(.82,-1.36,1.65,-.05,0,1);ctx.fillStyle='#db7883';ctx.fill();
+    ctx.lineWidth=.19;ctx.strokeStyle='#fff0db';ctx.stroke();ctx.restore();
   }
 
   function memberName(role) {
@@ -143,7 +172,7 @@
     const items=preview && draft?.place===place?draft.items:furnishings(place,state);
     return Object.entries(items).map(([key,[id,x,y,flip]])=>({key,id,slot:category(id),x:x/100,y:y/100,flip,radius:nav.footprint(id)}));
   }
-  function makeDraft(){return {place:currentRoom,items:JSON.parse(JSON.stringify(furnishings(currentRoom))),version:model.layoutVersions?.[currentRoom]||0};}
+  function makeDraft(){return {place:currentRoom,items:JSON.parse(JSON.stringify(furnishings(currentRoom))),version:model.layoutVersions?.[currentRoom]||0,catalog:false,history:[]};}
   function anchor(role, state=model) {
     const actor=state.actors?.[role];
     return actor ? [nav.center(actor.x),nav.center(actor.y)] : role==='1'?[2.875,3.375]:[3.375,3.125];
@@ -163,16 +192,19 @@
   const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
   function cameraTarget(w,h) {
     const [cx,cy,span]=overview?[250,375,500]:rooms[currentRoom].focus;
-    const scale=Math.max(w/500,h/750,w/span)*zoom;
-    const bottom=Math.min(h*.33,target.querySelector('.house-controls').offsetHeight);
+    const bottom=Math.min(h*.48,target.querySelector('.house-controls').offsetHeight+10);
     const top=target.querySelector('.house-head').offsetHeight;
-    const bx=w/2-cx*scale,by=(h+top-bottom)/2-cy*scale;
-    const x=clamp(bx+panX,w-500*scale,0),y=clamp(by+panY,h-750*scale,0);
+    const sceneHeight=Math.max(h*.35,h-top-bottom);
+    const scale=(overview?Math.min(w/500,sceneHeight/750):Math.max(w/500,h/750,w/span))*zoom;
+    const bx=w/2-cx*scale,by=top+sceneHeight/2-cy*scale;
+    const leftEdge=w-500*scale, upper=overview?top:0, lower=(overview?h-bottom:h)-750*scale;
+    const x=leftEdge>=0?leftEdge/2:clamp(bx+panX,leftEdge,0);
+    const y=lower>=upper?(lower+upper)/2:clamp(by+panY,lower,upper);
     panX=x-bx;panY=y-by;
-    return {scale,x,y};
+    return {scale,x,y,overviewMix:overview?1:0};
   }
   function animateCamera() {
-    transition=camera && !reduced.matches?{from:{...camera},start:performance.now(),duration:780}:null;
+    transition=camera && !reduced.matches?{from:{...camera},start:performance.now(),duration:820}:null;
     draw();
   }
   function worldPoint(event) {
@@ -215,13 +247,21 @@
     const local=(x,y,z=0)=>floorPixel(place,x,y,z);
     wallObject(place);
     const objects=pieces(place).map(p=>({...p,type:'piece',depth:local(p.x,p.y)[1]}));
+    const seats=objects.filter(p=>p.slot==='seat');
     if(model) for(const [role,roomId] of Object.entries(model.positions)) {
       if(roomId!==place || (role!==model.role && !model.paired)) continue;
       const pos=sample(role,now), [x,y]=pos.point;
-      objects.push({role,...pos,x,y,type:'actor',depth:local(x,y)[1]+.3});
+      const actor=model.actors?.[role];
+      let seat=null;
+      if(!pos.moving && ['sit','sleep'].includes(actor?.pose)){
+        seat=actor.seat?seats.find(p=>p.key===actor.seat):
+          [...seats].sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0];
+      }
+      objects.push({role,...pos,x,y,type:'actor',seat,depth:(seat?seat.depth:local(x,y)[1])+.3});
     }
     objects.sort((a,b)=>a.depth-b.depth);
     let moving=false;
+    const actorPoints={};
     for(const obj of objects) {
       const [x,y]=local(obj.x,obj.y);
       if(obj.type==='piece') {
@@ -230,7 +270,10 @@
         const size=pieceSize(obj.id)*(1+growth*.26);
         const flip=obj.flip;
         ctx.save();ctx.translate(x,y);ctx.fillStyle='#62422932';ctx.beginPath();ctx.ellipse(0,0,size*.32,size*.08,-.12,0,Math.PI*2);ctx.fill();
-        if((panel==='decorate'||drag) && draft?.place===place && obj.key===selected){ctx.strokeStyle='#f8f0b7';ctx.lineWidth=2;ctx.stroke();}
+        if((panel==='decorate'||drag) && draft?.place===place && obj.key===selected){
+          ctx.strokeStyle='#fff7cf';ctx.lineWidth=3;ctx.stroke();
+          ctx.strokeStyle='#597f70';ctx.lineWidth=1.2;ctx.stroke();
+        }
         ctx.restore();
         ctx.save();ctx.translate(x,y);if(flip)ctx.scale(-1,1);if(plant && !reduced.matches)ctx.rotate(Math.sin(now/870+x)*.023);
         sprite(furniture,furnitureIds.indexOf(obj.id),4,3,0,3,size);
@@ -245,7 +288,8 @@
         const action=obj.slot==='seat' ? (['bed','daybed'].includes(obj.id)?'sleep':'sit')
           : obj.slot==='table' ? (place==='kitchen'?'cook':'notes')
           : obj.id==='lamp'?'light':['flowers','plant'].includes(obj.id)?'water':'notes';
-        zone(action,x-size*.42,y-size*.83,size*.84,size*.89,[obj.x,obj.y],obj.key);
+        zone(action,x-size/2,y+3-size,size,size,[obj.x,obj.y],obj.key);
+        Object.assign(hits[hits.length-1],{asset:obj.id,flipped:flip});
         if(action==='water' && now-waterAt<1300) {
           ctx.fillStyle='#75afd1';
           for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(x-8+i*4,y-35+(now-waterAt)/55+i%2*4,1.9,0,2*Math.PI);ctx.fill();}
@@ -257,11 +301,12 @@
       } else {
         const pose=obj.moving?'walk':model.actors?.[obj.role]?.pose || 'idle';
         moving ||= obj.moving;
-        const seat=objects.filter(p=>p.slot==='seat').sort((a,b)=>Math.hypot(a.x-obj.x,a.y-obj.y)-Math.hypot(b.x-obj.x,b.y-obj.y))[0];
-        const seated=(pose==='sit' || pose==='sleep') && seat;
-        const seatBase=seated?local(seat.x,seat.y):[x,y];
-        const px=seated?seatBase[0]+(obj.role==='1'?-11:11):x;
+        const seated=obj.seat;
+        const seatBase=seated?local(seated.x,seated.y):[x,y];
+        const offset=seated?.id==='armchair'?0:obj.role==='1'?-11:11;
+        const px=seated?seatBase[0]+offset:x;
         const py=seated?seatBase[1]-3:y;
+        actorPoints[obj.role]=[px,py];
         ctx.save();ctx.translate(px,py);
         const away=obj.role!==model.role && !model.online?.includes(obj.role);
         if(away) ctx.globalAlpha=.64;
@@ -273,18 +318,30 @@
         if(!sprite(seated?sitting:people,model.avatars[obj.role],3,2,0,2+bob,size))
           sprite(people,model.avatars[obj.role],3,2,0,2+bob,size);
         ctx.restore();
-        if(!overview && currentRoom===place) {
+        if(camera.overviewMix<1 && currentRoom===place) {
+          ctx.globalAlpha*=1-camera.overviewMix;
           const label=pose==='sleep'?' · zZ':pose==='wave'?' · ♡':'';
           ctx.translate(seated?(obj.role==='1'?-5:5):0,seated?-42:-49);ctx.scale(.54,.54);rectangleLabel(memberName(obj.role)+label,0,0);
         }
         ctx.restore();
       }
     }
-    if(!overview && currentRoom===place && panel!=='decorate')for(const [to,label,point] of rooms[place].exits){
+    for(const [role,wave] of Object.entries(model?.waves || {})){
+      const age=(Date.now()-Date.parse(wave.at))/1000,from=actorPoints[role];
+      if(!from || wave.place!==place || age<-.5 || age>=3.2)continue;
+      const other=actorPoints[role==='1'?'2':'1'];
+      const to=other || [from[0]+8,from[1]-8];
+      const t=reduced.matches?0:clamp(age/2.3,0,1);
+      ctx.save();
+      ctx.globalAlpha=clamp((3.2-age)/.6,0,1);
+      drawHeart(from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t-58-Math.sin(t*Math.PI)*12,5.2);
+      ctx.restore();moving||=!reduced.matches;
+    }
+    if(camera.overviewMix<1 && currentRoom===place && panel!=='decorate')for(const [to,label,point] of rooms[place].exits){
       const [x,y]=local(...point);
       const edge=28,visibleX=clamp(x,(-camera.x)/camera.scale+edge,(canvas.clientWidth-camera.x)/camera.scale-edge);
       if(Math.abs(visibleX-x)>44)continue;
-      ctx.save();ctx.translate(visibleX,y);ctx.scale(.49,.49);rectangleLabel('↗ '+label,0,0,'#315348');ctx.restore();
+      ctx.save();ctx.globalAlpha=1-camera.overviewMix;ctx.translate(visibleX,y);ctx.scale(.49,.49);rectangleLabel('↗ '+label,0,0,'#315348');ctx.restore();
       zone('exit',visibleX-18,y-8,36,14,point);hits[hits.length-1].to=to;
     }
     if(place==='bedroom' && model?.bouquet?.step==='leave'){
@@ -334,7 +391,8 @@
       // Interpolate the viewport center in world coordinates and zoom on a logarithmic scale.
       const scale=from.scale*Math.pow(end.scale/from.scale,ease);
       const center=(size,k)=>((size/2-from[k])/from.scale)*(1-ease)+((size/2-end[k])/end.scale)*ease;
-      camera={scale,x:clamp(w/2-center(w,'x')*scale,w-500*scale,0),y:clamp(h/2-center(h,'y')*scale,h-750*scale,0)};
+      camera={scale,x:w/2-center(w,'x')*scale,y:h/2-center(h,'y')*scale,
+        overviewMix:from.overviewMix+(end.overviewMix-from.overviewMix)*ease};
       if(t>=1)transition=null;
     }
     ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
@@ -344,18 +402,23 @@
       const first=hits.length;moving=drawRoom(place,now)||moving;
       for(let n=first;n<hits.length;n++)hits[n].place=place;
     }
-    if(overview && model && !transition)for(const [place,room] of Object.entries(rooms)){
-      const [x,y]=room.mark;ctx.save();ctx.translate(x,y-37);ctx.scale(.85,.85);rectangleLabel(places[place].name,0,0,'#3e4e40');ctx.restore();
+    if(camera.overviewMix>0 && model)for(const [place,room] of Object.entries(rooms)){
+      const [x,y]=room.mark;ctx.save();ctx.globalAlpha=camera.overviewMix;ctx.translate(x,y-37);
+      ctx.scale(.85,.85);rectangleLabel(places[place].name,0,0,'#3e4e40');ctx.restore();
     }
     ctx.restore();
     if(active && !document.hidden){
       if(moving||transition)frame=requestAnimationFrame(draw);
       else if(!reduced.matches)ambientTimer=setTimeout(()=>draw(),150);
+      else{
+        const expires=Object.values(model?.waves || {}).map(w=>Date.parse(w.at)+3200-Date.now()).filter(ms=>ms>0);
+        if(expires.length)ambientTimer=setTimeout(()=>draw(),Math.min(...expires)+12);
+      }
     }
   }
   async function fetchAPI(path,body,signal) {
     const response=await fetch('/heart-note/api/'+path,{
-      method:body?'POST':'GET',headers:{Authorization:'Bearer '+credential,...(body?{'Content-Type':'application/json'}:{})},
+      method:body?'POST':'GET',headers:{...(credential==='native-session'?{}:{Authorization:'Bearer '+credential}),...(body?{'Content-Type':'application/json'}:{})},
       body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',signal
     });
     const result=await response.json();
@@ -364,7 +427,7 @@
   }
   async function thumbnail(id) {
     const result=await fetch('/heart-note/api/vault/photos/'+encodeURIComponent(id),{
-      headers:{Authorization:'Bearer '+credential},credentials:'omit',cache:'no-store'
+      headers:credential==='native-session'?{}:{Authorization:'Bearer '+credential},credentials:'omit',cache:'no-store'
     });
     if(!result.ok) throw Error('photo');
     const url=URL.createObjectURL(await result.blob());
@@ -429,6 +492,8 @@
     }
   }
   const errors={house_layout_changed:'对方刚刚改过布置。重新打开布置就能看到最新布局。',
+    house_seat_taken:'这把单人椅已经有人坐啦。',
+    house_seat_changed:'座位的布置有了变化，请重新点选。',
     house_cell_occupied:'这一格已经有家具了。',house_photo_missing:'这张照片已经从相册移除。',
     house_kitchen_busy:'厨房状态已更新，请再看看。',house_flowers_wait:'床头已经有一束花等着对方。'};
   async function update(action) {
@@ -465,12 +530,14 @@
     const match=[...hits].reverse().find(h=>h.id===kind && h.place===currentRoom);
     return match || {id:kind,point:[2,2]};
   }
-  async function walk(dest,pose='idle',then=null) {
+  async function walk(dest,pose='idle',then=null,seat=null) {
     if(writing || !model)return;
     const ticket=++intent, room=currentRoom, role=model.role;
     const start=sample(role,performance.now()).point;
     const path=nav.route(start,dest,pieces(room));
-    const ok=await update({action:'walk',place:room,x:path.x,y:path.y,pose});
+    const action={action:'walk',place:room,x:path.x,y:path.y,pose};
+    if(seat){action.seat=seat;action.version=model.layoutVersions?.[room]||0;}
+    const ok=await update(action);
     if(!ok || !then || ticket!==intent)return;
     const trail=trails[role];
     const remaining=trail?Math.max(0,trail.start+(trail.points.length-1)*190-performance.now()):0;
@@ -485,7 +552,7 @@
     }
     if(id==='exit'){void walk([x,y],'idle',()=>void visit(hit.to));return;}
     if(id==='gift'){void walk([x,y],'idle',()=>openPanel('flowers'));return;}
-    if(id==='sit'||id==='sleep'){void walk([x,y],id);return;}
+    if(id==='sit'||id==='sleep'){void walk([x,y],id,null,hit.slot);return;}
     void walk([x,y],'idle',()=>{
       if(id==='light')void update({action:'light',place:currentRoom,on:!model.lights[currentRoom]});
       else if(id==='water') {
@@ -506,6 +573,12 @@
   }
   function command(parent,label,cmd,selected=false) {
     return addButton(parent,label,selected,{command:cmd});
+  }
+  function sharedSeat(){
+    const other=peer(), actor=model.actors?.[other];
+    if(!model.paired || !model.online?.includes(other) || model.positions[other]!==currentRoom || !actor?.seat)return null;
+    const piece=pieces(currentRoom).find(p=>p.key===actor.seat && ['loveseat','bed','daybed'].includes(p.id));
+    return piece && model.actors?.[model.role]?.seat!==piece.key?piece:null;
   }
   function render() {
     openingState();
@@ -533,6 +606,15 @@
         currentRoom==='bedroom'?[['休息','rest'],['床头花束','flowers']]:[['浇水','water'],['摘花','flowers']];
       for(const [label,id] of primary)command(tools,label,id);
       command(tools,'布置','decorate');command(tools,'更多','more');
+    }
+    if(!panel && recent && model.invite.by!==model.role && (overview || model.invite.place!==currentRoom)){
+      command(tools,'应邀去'+places[model.invite.place].name,'accept-invite');
+    }else if(!panel && !overview && model.waves?.[other]?.place===currentRoom &&
+      model.positions[other]===currentRoom && Date.now()-Date.parse(model.waves[other].at)<12000 &&
+      (!model.waves[model.role] || Date.parse(model.waves[model.role].at)<Date.parse(model.waves[other].at))){
+      command(tools,'回一个心','wave');
+    }else if(!panel && !overview && sharedSeat()){
+      command(tools,sharedSeat().id==='loveseat'?'陪对方坐坐':'陪对方休息','join-seat');
     }
     if(panel && panel!=='more' && !notice) status.textContent='';
     if(panel==='more')status.textContent='房间互动';
@@ -598,15 +680,30 @@
       addButton(placed,name,selected===key,{placed:key});
     }
     if(placed.children.length)drawer.append(placed);
+    const row=el('div',undefined,'house-options house-layout-actions');
+    const entry=draft.items[selected];
+    command(row,draft.catalog?'收起家具册':'家具册','catalog',draft.catalog);
+    if(entry)command(row,'换朝向','flip');
+    command(row,'撤销','undo').disabled=!draft.history.length;
+    command(row,'保存布置','save');drawer.append(row);
+    if(!draft.catalog && placed.children.length){
+      drawer.append(el('p','拖动家具，或轻点地板放置选中家具。','house-placement-hint'));
+      return;
+    }
     const tabs=el('div',undefined,'house-slots');
     for(const [key,group] of Object.entries(categories))addButton(tabs,group.name,key===slot,{slot:key});
     drawer.append(tabs);
-    const list=el('div',undefined,'house-picks furnishings'), entry=draft.items[selected];
+    const list=el('div',undefined,'house-picks furnishings');
     for(const [id,name] of categories[slot].items)thumb(addButton(list,name,entry?.[0]===id,{item:id}),'furniture',furnitureIds.indexOf(id),4,3);
     drawer.append(list);
-    const row=el('div',undefined,'house-options');
-    if(entry){command(row,'添一件','copy');command(row,'换朝向','flip');command(row,'收起','remove');}
-    command(row,'保存布置','save');drawer.append(row);
+    if(entry){
+      const inventory=el('div',undefined,'house-options');
+      command(inventory,'添一件','copy');command(inventory,'收起这件','remove');drawer.append(inventory);
+    }
+  }
+  function rememberLayout(items=draft.items){
+    draft.history.push({items:JSON.parse(JSON.stringify(items)),selected});
+    if(draft.history.length>24)draft.history.shift();
   }
   function selectPiece(key){
     selected=key||'';if(draft?.items[key])slot=category(draft.items[key][0]);
@@ -721,6 +818,7 @@
     drawer.append(row);
   }
   function pickFurniture(id) {
+    rememberLayout();
     if(draft.items[selected] && category(draft.items[selected][0])===slot)draft.items[selected][0]=id;
     else addPiece(id);
     render();draw();
@@ -754,15 +852,24 @@
     }
     if(cmd==='flowers'||cmd==='journal'){openPanel(cmd);return;}
     if(cmd==='find'){await visit(model.positions[peer()]);return;}
+    if(cmd==='accept-invite'){if(model.invite)await visit(model.invite.place);return;}
+    if(cmd==='join-seat'){
+      const seat=sharedSeat(),hit=seat && hits.find(h=>h.place===currentRoom && h.slot===seat.key);
+      if(hit)interact(hit);return;
+    }
     if(cmd==='leave-flowers'){await update({action:'bouquet',step:'leave',id:uid()});return;}
     if(cmd==='keep'){await update({action:'bouquet',step:'keep',id:model.bouquet.id});return;}
     if(cmd==='enjoy'){await update({action:'enjoy',id:model.supper.id});return;}
-    if(cmd==='wave'){closePanel();render();await walk(anchor(model.role),'wave');return;}
+    if(cmd==='wave'){closePanel();render();await update({action:'wave',place:currentRoom,id:uid()});return;}
     if(cmd==='invite'){await update({action:'invite',place:currentRoom,id:uid()});return;}
     if(cmd==='serve'){await update({action:'cook',id:model.supper.id,dish:model.supper.dish,step:'serve'});return;}
-    if(cmd==='copy' && draft?.items[selected]){addPiece(draft.items[selected][0]);render();draw();return;}
-    if(cmd==='flip' && draft?.items[selected]){draft.items[selected][3]=!draft.items[selected][3];draw();return;}
-    if(cmd==='remove' && draft){delete draft.items[selected];selectPiece(Object.keys(draft.items)[0]);render();draw();return;}
+    if(cmd==='catalog' && draft){draft.catalog=!draft.catalog;render();draw();return;}
+    if(cmd==='undo' && draft?.history.length){
+      const old=draft.history.pop();draft.items=old.items;selectPiece(old.selected);render();draw();return;
+    }
+    if(cmd==='copy' && draft?.items[selected]){rememberLayout();addPiece(draft.items[selected][0]);render();draw();return;}
+    if(cmd==='flip' && draft?.items[selected]){rememberLayout();draft.items[selected][3]=!draft.items[selected][3];render();draw();return;}
+    if(cmd==='remove' && draft){rememberLayout();delete draft.items[selected];selectPiece(Object.keys(draft.items)[0]);render();draw();return;}
     if(cmd==='save' && draft){
       if(await update({action:'arrange',place:currentRoom,pieces:draft.items,version:draft.version})){
         closePanel();notice='布置已保存。';render();draw();
@@ -796,7 +903,13 @@
   for(const [place,room] of Object.entries(places))addButton(roomBar,room.name,false,{room:place});
   house.addEventListener('click',event=>{const btn=event.target.closest('button');if(btn)void clickControl(btn.dataset);});
   function hitAt(p) {
-    return [...hits].reverse().find(h=>h.place===currentRoom && p.sx>=h.x && p.sx<=h.x+h.w && p.sy>=h.y && p.sy<=h.y+h.h);
+    return [...hits].reverse().find(h=>{
+      if(h.place!==currentRoom || p.sx<h.x || p.sx>=h.x+h.w || p.sy<h.y || p.sy>=h.y+h.h)return false;
+      const source=pieceMasks.get(h.asset);
+      if(!source)return true;
+      const {tile,mask}=source,x=Math.floor((p.sx-h.x)*tile/h.w),y=Math.floor((p.sy-h.y)*tile/h.h);
+      return !!mask[y*tile+(h.flipped?tile-1-x:x)];
+    });
   }
   function pinchDistance(){
     const [a,b]=Array.from(pointers.values());return Math.hypot(a.x-b.x,a.y-b.y);
@@ -848,10 +961,13 @@
   });
   canvas.addEventListener('pointerup',async e=>{
     if(!pointers.delete(e.pointerId))return;
-    const last=gesture,placed=drag && last?.moved;
+    const last=gesture,placed=drag && last?.moved,finishedDrag=drag;
     if(!pointers.size)gesture=null;
     drag=null;
     if(!active || writing || !last)return;
+    if(placed && panel==='decorate' && draft){
+      rememberLayout({...draft.items,[finishedDrag.key]:finishedDrag.original});render();draw();return;
+    }
     if(placed && !panel && draft){
       const pending=draft,stamp=generation;
       const ok=await update({action:'arrange',place:pending.place,pieces:pending.items,version:pending.version});
@@ -859,7 +975,15 @@
       return;
     }
     if(!panel)draft=null;
-    if(last.moved || panel==='decorate')return;
+    if(last.moved)return;
+    if(panel==='decorate'){
+      const p=worldPoint(e),item=draft?.items[selected];
+      if(item && !last.hit?.slot && p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4){
+        rememberLayout();item[1]=clamp(Math.round(p.x*100),22,378);item[2]=clamp(Math.round(p.y*100),22,378);
+        render();draw();
+      }
+      return;
+    }
     if(panel){++intent;closePanel();render();return;}
     if(overview){const room=panoramaRoom(e);if(room)void visit(room);return;}
     if(last.hit){interact(last.hit);return;}
@@ -871,7 +995,8 @@
     if(!model || !camera || transition)return;e.preventDefault();zoomAt(zoom*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY);
   },{passive:false});
   function switchActivity(next,platform='') {
-    next=typeof next==='string' && /^[A-Za-z0-9_-]{43}$/.test(next)?next:'';
+    const bundledIOS=next===true && platform==='ios' && standalone && window.location.protocol==='file:';
+    next=bundledIOS?'native-session':typeof next==='string' && /^[A-Za-z0-9_-]{43}$/.test(next)?next:'';
     if(next===credential && platform===nativePlatform)return;
     ++generation;++intent;++galleryTicket;++photoRequest;
     clearTimeout(timer);if(poll)poll.abort();poll=null;writing=false;
@@ -897,7 +1022,7 @@
   function track(img){
     const source=img.src;
     const loaded=async()=>{
-      try{if(img.decode)await img.decode();if(img.src!==source)return;ready.add(img);failed.delete(img);}
+      try{if(img.decode)await img.decode();if(img.src!==source)return;if(img===furniture)buildPieceMasks();ready.add(img);failed.delete(img);}
       catch{if(img.src===source)failed.add(img);}
       draw();openingState();
     };

@@ -118,6 +118,34 @@ class LittleHomeTests(unittest.TestCase):
             home.change(self.first, {**action,"version":2,"pieces":{"extra16":["bed",100,100,False]}})
         self.assertEqual(home.get(self.first)["layoutVersions"]["living"], 2)
 
+    def test_named_seats_and_shared_gestures(self):
+        home = self.store.home
+        items = {"seat": ["loveseat", 95, 110, False], "extra0": ["armchair", 250, 140, True]}
+        arrange = {"action": "arrange", "place": "living", "pieces": items, "version": 0}
+        home.change(self.first, arrange)
+        sit = {"action": "walk", "place": "living", "x": 5, "y": 6, "pose": "sit", "seat": "extra0", "version": 1}
+        home.change(self.first, sit)
+        with self.assertRaisesRegex(HomeError, "house_seat_taken"):
+            home.change(self.second, sit)
+        home.change(self.first, {**sit, "seat": "seat"})
+        both = home.change(self.second, {**sit, "seat": "seat"})
+        self.assertEqual([a["seat"] for a in both["actors"].values()], ["seat", "seat"])
+        with self.assertRaisesRegex(HomeError, "house_seat_changed"):
+            home.change(self.first, {**sit, "version": 0})
+        wave = {"action": "wave", "place": "living", "id": str(uuid4())}
+        waved = home.change(self.first, wave)
+        self.assertEqual(home.change(self.first, wave)["revision"], waved["revision"])
+        self.assertEqual(waved["actors"], both["actors"])
+        self.assertEqual(home.get(self.second)["waves"]["1"]["id"], wave["id"])
+        self.assertFalse(home.get(self.guest)["waves"])
+        with self.assertRaises(HomeError):
+            home.change(self.first, {**wave, "place": "kitchen"})
+        home.change(self.first, {**arrange, "version": 1, "pieces": {"seat": items["seat"]}})
+        restarted = Store(self.path).home.get(self.first)
+        self.assertEqual(restarted["actors"], both["actors"])
+        after = home.change(self.first, {**arrange, "version": 2, "pieces": {}})
+        self.assertTrue(all(a["pose"] == "idle" and "seat" not in a for a in after["actors"].values()))
+
     def test_frame_is_scoped_to_ready_shared_vault_photos(self):
         from heart_vault import PrivateVault
         from test_heart_vault import Storage

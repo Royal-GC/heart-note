@@ -49,6 +49,12 @@ final class HeartPhotos {
             }
         }
 
+        return prepareJpeg(resolver, uri);
+    }
+
+    // A camera may append a motion clip or vendor metadata after the JPEG end marker.
+    // A meal records the still image. Decode with orientation, then write a self-contained JPEG.
+    static Image prepareJpeg(ContentResolver resolver, Uri uri) throws IOException {
         Bitmap bitmap = decodeForDisplay(resolver, uri, 2000);
         try {
             for (int quality = 88; quality >= 46; quality -= 14) {

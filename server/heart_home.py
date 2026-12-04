@@ -95,7 +95,7 @@ class LittleHomes:
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
             "avatars": avatars, "boyRole": boy, "identityKnown": "boyRole" in model,
-            "careTotal": model["careTotal"], "invite": model.get("invite"),
+            "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
             "decor": model.get("decor", {}),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
             "layoutVersions": model.get("layoutVersions", {}), "supper": model.get("supper"),
@@ -146,6 +146,17 @@ class LittleHomes:
             occupied.add(cell)
         return layout, flips
 
+    @staticmethod
+    def _seats(state, place):
+        decor = state.get("decor", {}).get(place)
+        if decor is not None:
+            return {key: tuple(piece) for key, piece in decor.items() if piece[0] in FURNITURE["seat"]}
+        seat = state.get("furniture", {}).get(place, {}).get("seat", DEFAULT_FURNITURE[place].get("seat"))
+        if not seat:
+            return {}
+        return {"seat": (seat[0], 78 + seat[1]*113, 82 + seat[2]*102,
+                         state.get("flips", {}).get(place, {}).get("seat", False))}
+
     def _arrange(self, model, snapshot, body, place):
         if type(body.get("version")) is not int or body["version"] != snapshot["layoutVersions"].get(place, 0):
             raise HomeError("house_layout_changed")
@@ -178,9 +189,9 @@ class LittleHomes:
     def change(self, member, body):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy"):
+        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy"):
             raise HomeError()
-        if kind in ("move", "light", "furnish", "invite", "walk", "layout", "arrange") and place not in ROOMS:
+        if kind in ("move", "light", "furnish", "invite", "wave", "walk", "layout", "arrange") and place not in ROOMS:
             raise HomeError()
         if kind == "light" and type(body.get("on")) is not bool:
             raise HomeError()
@@ -206,14 +217,24 @@ class LittleHomes:
             role = self._role(db, member["id"], room)
             model, snapshot = self._view(db, room, role)
             before = json.dumps(model, sort_keys=True)
-            old_seats = {k:v for k,v in model.get("decor", {}).get(place, {}).items()
-                         if v[0] in FURNITURE["seat"]} if isinstance(place, str) else {}
+            old_seats = self._seats(snapshot, place) if kind in ("layout", "furnish", "arrange") else {}
             mutated = False
             if kind in ("move", "walk"):
                 model["positions"][role] = place
                 actors = model.setdefault("actors", {})
                 if kind == "walk":
                     actors[role] = {key: body[key] for key in ("x", "y", "pose")}
+                    if "seat" in body:
+                        key = body["seat"]
+                        seat = self._seats(snapshot, place).get(key) if isinstance(key, str) else None
+                        if (not seat or body.get("version") != snapshot["layoutVersions"].get(place, 0)
+                                or body["pose"] != ("sleep" if seat[0] in ("bed", "daybed") else "sit")):
+                            raise HomeError("house_seat_changed")
+                        other = "2" if role == "1" else "1"
+                        if (seat[0] == "armchair" and model["positions"].get(other) == place
+                                and actors.get(other, {}).get("seat") == key):
+                            raise HomeError("house_seat_taken")
+                        actors[role]["seat"] = key
                 else:
                     actors.pop(role, None)
             elif kind == "arrange":
@@ -306,6 +327,13 @@ class LittleHomes:
                 if not snapshot["wateredToday"]:
                     model["care"][role] = snapshot["today"]
                     model["careTotal"] += 1
+            elif kind == "wave":
+                if model["positions"][role] != place or not valid_id(body.get("id")):
+                    raise HomeError()
+                waves = model.setdefault("waves", {})
+                if waves.get(role, {}).get("id") != body["id"]:
+                    waves[role] = {"id": body["id"], "place": place,
+                                   "at": datetime.now(timezone.utc).isoformat(timespec="milliseconds")}
             elif kind == "invite":
                 current = model.get("invite")
                 if not current or current["id"] != body["id"]:
@@ -326,13 +354,15 @@ class LittleHomes:
                     elif key in decor:
                         decor[key][3] = flipped
             if kind in ("layout", "furnish", "arrange"):
-                previous_seat = snapshot["furniture"][place].get("seat")
-                current_seat = model["furniture"][place].get("seat", previous_seat)
-                new_seats = {k:v for k,v in model.get("decor", {}).get(place, {}).items() if v[0] in FURNITURE["seat"]}
-                if previous_seat != current_seat or old_seats != new_seats:
-                    for resident, actor in model.get("actors", {}).items():
-                        if model["positions"].get(resident) == place and actor["pose"] in ("sit", "sleep"):
-                            actor["pose"] = "idle"
+                new_seats = self._seats(model, place)
+                for resident, actor in model.get("actors", {}).items():
+                    if model["positions"].get(resident) != place or actor["pose"] not in ("sit", "sleep"):
+                        continue
+                    key = actor.get("seat")
+                    changed = old_seats.get(key) != new_seats.get(key) if key else old_seats != new_seats
+                    if changed:
+                        actor.pop("seat", None)
+                        actor["pose"] = "idle"
             updated = json.dumps(model, sort_keys=True)
             if mutated or before != updated:
                 events = {"water": "给院子浇了水", "frame": "换了客厅相框" if model.get("frame") else "收起了相片",

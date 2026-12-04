@@ -44,7 +44,7 @@ final class ChatControls: XCTestCase {
         XCTAssertFalse(app.webViews.firstMatch.exists)
         app.buttons["tab.location"].tap()
         XCTAssertTrue(app.staticTexts["萱萱的位置"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["萱萱还没有可查看的位置"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["在地图中查看"].waitForExistence(timeout: 12), "Reading a peer location requires no local location permission")
         app.buttons["tab.home"].tap()
         let room = app.webViews.firstMatch.buttons["找对方"]
         XCTAssertTrue(room.waitForExistence(timeout: 20), "Bundled scene must read its paired home through the native API")

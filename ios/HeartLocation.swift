@@ -96,7 +96,7 @@ private struct LocationResponse: Decodable { let peer: HeartLocationPoint? }
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard active, enabled, let fix = locations.last, fix.horizontalAccuracy >= 0,
+        guard active, enabled, let fix = locations.last, (0...100_000).contains(fix.horizontalAccuracy),
               abs(fix.timestamp.timeIntervalSinceNow) <= 120 else { return }
         latest = fix
         flush()
@@ -111,7 +111,16 @@ private struct LocationResponse: Decodable { let peer: HeartLocationPoint? }
         guard active, !writing else { return }
         let deleting = UserDefaults.standard.bool(forKey: key + "-delete")
         let sample = latest
-        guard deleting || (enabled && sample != nil && Date().timeIntervalSince(lastSent) >= 30) else { return }
+        guard deleting || (enabled && sample != nil) else { return }
+        let remaining = 30 - Date().timeIntervalSince(lastSent)
+        if !deleting && remaining > 0 {
+            retry?.cancel()
+            retry = Task {
+                try? await Task.sleep(nanoseconds: UInt64(min(remaining, 30) * 1_000_000_000))
+                if !Task.isCancelled { flush() }
+            }
+            return
+        }
         let session = token, storageKey = key
         var body: [String: Any] = ["sharing": false]
         if !deleting, let sample = sample {
@@ -166,6 +175,7 @@ struct HeartLocationSettings: View {
                 .font(.headline).accessibilityIdentifier("settings.location")
             Text("开启后，萱萱可以查看你最近的位置。关闭后会清除已上传的位置。")
                 .font(.footnote).foregroundColor(.secondary)
+            if !model.enabled { Button("清除已上传的位置") { model.setEnabled(false) } }
             if !model.status.isEmpty { Text(model.status).font(.footnote) }
         }.padding(16).background(Color(red: 1, green: 252/255, blue: 248/255), in: RoundedRectangle(cornerRadius: 18))
     }

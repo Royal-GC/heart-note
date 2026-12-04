@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
@@ -11,6 +12,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
+import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -52,6 +55,24 @@ final class HeartStyle {
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         return title;
+    }
+
+    Drawable icon(int resource, int size, int color) {
+        Drawable icon = context.getDrawable(resource).mutate();
+        icon.setBounds(0, 0, dp(size), dp(size));
+        icon.setTint(color);
+        return icon;
+    }
+
+    ImageButton iconButton(int resource, String label, Runnable action) {
+        ImageButton button = new ImageButton(context);
+        button.setImageDrawable(icon(resource, 22, WINE));
+        button.setPadding(dp(11), dp(11), dp(11), dp(11));
+        button.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        button.setBackground(selection(Color.TRANSPARENT, 14, 0));
+        button.setContentDescription(label);
+        button.setOnClickListener(view -> action.run());
+        return button;
     }
 
     RippleDrawable selection(int color, int radius, int stroke) {

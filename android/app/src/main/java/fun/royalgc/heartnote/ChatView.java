@@ -22,10 +22,12 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -80,7 +82,9 @@ final class ChatView extends LinearLayout {
     private final TextView feedback;
     private final EditText editor;
     private final TextView sendButton;
-    private final TextView recordButton;
+    private final TextView missButton;
+    private final LinearLayout keyboardTools;
+    private final Runnable finishMissFeedback = () -> showMissState("想你了", R.drawable.hn_heart);
     private final LinearLayout compose;
     private final LinearLayout studio;
     private final android.widget.Chronometer clock;
@@ -107,15 +111,25 @@ final class ChatView extends LinearLayout {
 
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(20), dp(10), dp(20), dp(10));
-        header.setBackgroundColor(PAPER);
-        header.addView(style.pageTitle(MainActivity.PEER_NAME), new LayoutParams(0, -2, 1));
-        connection = style.label("", 12, MUTED);
+        header.setPadding(dp(16), dp(7), dp(16), dp(9));
+        header.setBackgroundColor(CARD);
+        ImageView badge = new ImageView(context);
+        badge.setImageDrawable(style.icon(R.drawable.hn_chat, 22, WINE));
+        badge.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        badge.setPadding(dp(8), dp(8), dp(8), dp(8));
+        badge.setBackground(style.surface(BLUSH, 13, 0));
+        badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        header.addView(badge, new LayoutParams(dp(38), dp(38)));
+        LinearLayout heading = style.column();
+        TextView peer = style.pageTitle(MainActivity.PEER_NAME);
+        peer.setTextSize(22);
+        heading.addView(peer);
+        connection = style.label("两个人的聊天", 12, MUTED);
         connection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        connection.setPadding(dp(10), dp(5), dp(10), dp(5));
-        connection.setBackground(style.surface(BLUSH, 14, 0));
-        connection.setVisibility(GONE);
-        header.addView(connection, new LayoutParams(-2, -2));
+        heading.addView(connection);
+        LayoutParams headingLayout = new LayoutParams(0, -2, 1);
+        headingLayout.setMargins(dp(10), 0, dp(6), 0);
+        header.addView(heading, headingLayout);
         addView(header, new LayoutParams(-1, -2));
         View headerDivider = new View(context);
         headerDivider.setBackgroundColor(LINE);
@@ -138,6 +152,7 @@ final class ChatView extends LinearLayout {
         list.setSelector(android.R.color.transparent);
         list.setVerticalScrollBarEnabled(false);
         list.setOnItemClickListener((parent, view, position, id) -> {
+            if (editorFocused()) dismissKeyboard();
             if (id == ChatAdapter.OLDER_ID && !adapter.loadingOlder) actions.loadOlder();
             JSONObject message = adapter.messageAt(position);
             if (message != null && "photo".equals(message.optString("kind"))) actions.openPhoto(message);
@@ -153,6 +168,7 @@ final class ChatView extends LinearLayout {
         empty = style.label("正在同步对话…", 14, MUTED);
         empty.setPadding(dp(24), dp(10), dp(24), dp(10));
         empty.setGravity(Gravity.CENTER);
+        empty.setOnClickListener(view -> dismissKeyboard());
         conversation.addView(empty, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         jump = style.button("↓  回到最新", false, this::goLatest);
         jump.setVisibility(GONE);
@@ -168,10 +184,18 @@ final class ChatView extends LinearLayout {
         LinearLayout controls = style.column();
         controls.setPadding(dp(14), dp(7), dp(14), dp(7));
         controls.setBackgroundColor(CARD);
-        TextView miss = style.button("♥  想你了", false, () -> actions.send("miss"));
-        miss.setBackground(style.selection(BLUSH, 24, 0));
-        miss.setPadding(dp(18), dp(4), dp(18), dp(4));
-        header.addView(miss, new LayoutParams(-2, -2));
+        missButton = style.button("想你了", false, () -> {
+            dismissKeyboard();
+            actions.send("miss");
+        });
+        missButton.setBackground(style.selection(BLUSH, 22, 0));
+        missButton.setMinHeight(dp(44));
+        missButton.setMinWidth(dp(94));
+        missButton.setPadding(dp(12), dp(4), dp(12), dp(4));
+        missButton.setCompoundDrawablePadding(dp(5));
+        missButton.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        showMissState("想你了", R.drawable.hn_heart);
+        header.addView(missButton, new LayoutParams(-2, -2));
 
         replyBar = new LinearLayout(context);
         replyBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -187,6 +211,18 @@ final class ChatView extends LinearLayout {
         replyBar.addView(cancel, new LayoutParams(dp(48), -2));
         style.add(controls, replyBar, 4);
         showReply(reply);
+
+        keyboardTools = new LinearLayout(context);
+        keyboardTools.setGravity(Gravity.END);
+        TextView done = style.button("完成", false, this::dismissKeyboard);
+        done.setContentDescription("收起键盘，保留草稿");
+        done.setCompoundDrawables(style.icon(R.drawable.hn_keyboard_down, 19, WINE), null, null, null);
+        done.setCompoundDrawablePadding(dp(5));
+        done.setMinHeight(dp(44));
+        done.setBackground(style.selection(Color.TRANSPARENT, 14, 0));
+        keyboardTools.addView(done, new LayoutParams(-2, -2));
+        keyboardTools.setVisibility(GONE);
+        controls.addView(keyboardTools);
 
         studio = new LinearLayout(context);
         studio.setGravity(Gravity.CENTER_VERTICAL);
@@ -206,25 +242,25 @@ final class ChatView extends LinearLayout {
         studio.setVisibility(GONE);
         controls.addView(studio);
         compose = new LinearLayout(context);
-        compose.setGravity(Gravity.BOTTOM);
-        recordButton = style.button("语音", false, actions::toggleRecording);
-        recordButton.setTextSize(13);
-        recordButton.setContentDescription("录制语音");
-        compose.addView(recordButton, new LayoutParams(dp(47), -2));
-        TextView photo = style.button("照片", false, actions::choosePhoto);
-        photo.setTextSize(13);
-        photo.setContentDescription("发送照片");
-        LayoutParams photoLayout = new LayoutParams(dp(47), -2);
-        photoLayout.leftMargin = dp(5);
-        compose.addView(photo, photoLayout);
+        compose.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton photo = style.iconButton(R.drawable.hn_photos, "发送照片", () -> {
+            dismissKeyboard();
+            actions.choosePhoto();
+        });
+        compose.addView(photo, new LayoutParams(dp(44), dp(44)));
+        ImageButton record = style.iconButton(R.drawable.hn_mic, "录制语音", () -> {
+            dismissKeyboard();
+            actions.toggleRecording();
+        });
+        compose.addView(record, new LayoutParams(dp(44), dp(44)));
         editor = new EditText(context);
         editor.setTextColor(INK);
         editor.setHintTextColor(MUTED);
         editor.setTextSize(15);
         editor.setGravity(Gravity.TOP | Gravity.START);
-        editor.setHint("写条消息…");
+        editor.setHint("说点什么…");
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        editor.setMinHeight(dp(48));
+        editor.setMinHeight(dp(44));
         editor.setMaxLines(4);
         editor.setHorizontallyScrolling(false);
         editor.setPadding(dp(11), dp(11), dp(9), dp(10));
@@ -239,6 +275,7 @@ final class ChatView extends LinearLayout {
         editLayout.setMargins(dp(6), 0, dp(6), 0);
         compose.addView(editor, editLayout);
         sendButton = style.button("发送", true, () -> actions.send("note"));
+        sendButton.setMinHeight(dp(44));
         compose.addView(sendButton, new LayoutParams(dp(59), -2));
         style.add(controls, compose, 5);
         feedback = style.label("", 12, WINE_INK);
@@ -277,9 +314,7 @@ final class ChatView extends LinearLayout {
     }
 
     void showConnection(String text, boolean typing) {
-        String message = typing ? "对方正在输入…" : text;
-        connection.setText(message);
-        connection.setVisibility(message.isEmpty() ? GONE : VISIBLE);
+        connection.setText(typing ? "对方正在输入…" : text.isEmpty() ? "两个人的聊天" : text);
         connection.setTextColor(typing ? WINE : MUTED);
     }
 
@@ -312,7 +347,37 @@ final class ChatView extends LinearLayout {
 
     void setSending(boolean sending) {
         this.sending = sending;
+        missButton.setEnabled(!sending);
+        missButton.setAlpha(sending ? 0.6f : 1);
         refreshSendButton();
+    }
+
+    private void showMissState(String text, int icon) {
+        missButton.setText(text);
+        missButton.setCompoundDrawables(style.icon(icon, 17, WINE), null, null, null);
+    }
+
+    void sendingMiss() {
+        removeCallbacks(finishMissFeedback);
+        showMissState("发送中", R.drawable.hn_heart);
+    }
+
+    void finishMiss(boolean delivered) {
+        removeCallbacks(finishMissFeedback);
+        if (delivered) {
+            showMissState("已送出", R.drawable.hn_check);
+            postDelayed(finishMissFeedback, 1600);
+        } else finishMissFeedback.run();
+    }
+
+    void keyboardVisible(boolean visible) {
+        int visibility = visible ? VISIBLE : GONE;
+        if (keyboardTools.getVisibility() != visibility) keyboardTools.setVisibility(visibility);
+    }
+
+    void dismissKeyboard() {
+        getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
+        requestFocus();
     }
 
     private void refreshSendButton() {

@@ -86,6 +86,7 @@ jobs:
           store = Store(Path(os.environ['HEART_SMOKE_DB']))
           room = store.create_room()
           peer = store.join_room(room['invite'])
+          store.update_location(store.authenticate(peer['token']), {'lat': 30.0, 'lon': 120.0, 'accuracy': 75})
           for who, at in [(room, '2021-03-06T12:34:00.123Z'), (peer, '2021-03-06T14:56:00Z')]:
               member = store.authenticate(who['token'])
               msg = store.post_message(member, {'id': str(uuid4()), 'kind': 'note', 'text': 'Timestamp check'})
@@ -139,6 +140,8 @@ jobs:
           import os, sqlite3
           with sqlite3.connect(os.environ['HEART_SMOKE_DB']) as db:
               assert db.execute("SELECT count(*) FROM messages WHERE kind='miss'").fetchone()[0] == 1
+              assert db.execute("SELECT count(*) FROM messages WHERE text LIKE '12345%'").fetchone()[0] == 0
+              assert db.execute("SELECT count(*) FROM member_locations").fetchone()[0] == 1
           PY
       - uses: actions/upload-artifact@v7.0.2
         if: always()

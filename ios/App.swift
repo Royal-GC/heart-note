@@ -121,8 +121,20 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = root
         window.makeKeyAndVisible()
         self.window = window
+        if options.notificationResponse?.actionIdentifier == UNNotificationDefaultActionIdentifier ||
+            options.urlContexts.contains(where: { $0.url.scheme == "heartnote" && $0.url.host == "inbox" }) {
+            openChat()
+        }
         migration = LegacyInboxMigration()
         migration?.start()
+    }
+
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        if contexts.contains(where: { $0.url.scheme == "heartnote" && $0.url.host == "inbox" }) { openChat() }
+    }
+
+    private func openChat() {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: Notification.Name("heart-note-open-chat"), object: nil) }
     }
 }
 
