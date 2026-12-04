@@ -17,6 +17,8 @@ from threading import Condition
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
+from heart_home import HomeError, LittleHomes
+
 
 API_ROOT = "/heart-note/api"
 MESSAGE_LIMIT = 100
@@ -26,6 +28,9 @@ BODY_LIMIT = 16 * 1024
 PHOTO_LIMIT = 3 * 1024 * 1024
 PHOTO_BODY_LIMIT = (4 * ((PHOTO_LIMIT + 2) // 3)) + 2048
 PHOTO_ROOM_QUOTA = 50 * 1024 * 1024
+MEAL_ROOM_QUOTA = 50 * 1024 * 1024
+MEAL_DAY_LIMIT = 30
+MEAL_SLOTS = {"breakfast", "lunch", "dinner"}
 VOICE_LIMIT = 2 * 1024 * 1024
 VOICE_BODY_LIMIT = (4 * ((VOICE_LIMIT + 2) // 3)) + 2048
 VOICE_ROOM_QUOTA = 25 * 1024 * 1024
@@ -104,6 +109,23 @@ CREATE TABLE IF NOT EXISTS voices (
 )
 """
 
+MEAL_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meal_entries (
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    sender_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    meal_day TEXT NOT NULL,
+    slot TEXT NOT NULL CHECK(slot IN ('breakfast', 'lunch', 'dinner')),
+    logged_at TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    replaced_id TEXT,
+    removed INTEGER NOT NULL DEFAULT 0 CHECK(removed IN (0, 1)),
+    PRIMARY KEY(room_id, id)
+)
+"""
+
 MESSAGE_QUERY = """
 SELECT message.*, original.seq AS reply_seq, original.kind AS reply_kind,
        original.text AS reply_text, original.sender_id AS reply_sender_id,
@@ -140,6 +162,26 @@ def token_hash(token):
 
 def encode_json(data):
     return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def meal_now():
+    return datetime.now(timezone.utc)
+
+
+def shanghai_day(instant):
+    return instant.astimezone(SHANGHAI_TIME).date().isoformat()
+
+
+def serialize_meal(row, member_id):
+    return {
+        "id": row["id"],
+        "date": row["meal_day"],
+        "meal": row["slot"],
+        "at": row["logged_at"],
+        "mine": row["sender_id"] == member_id,
+        "photo": {"id": row["id"], "mime": row["mime"], "bytes": row["bytes"],
+                  "url": f"{API_ROOT}/meals/photos/{row['id']}"},
+    }
 
 
 def serialize_message(row, member_id):
@@ -252,6 +294,23 @@ def photo_fields(body):
     return client_id, Attachment(mime, data), reply_target(body)
 
 
+def meal_fields(body):
+    slot = body.get("meal")
+    replaced_id = body.get("replaceId")
+    if not isinstance(slot, str) or slot not in MEAL_SLOTS:
+        raise ApiError(400, "invalid_meal")
+    if replaced_id is not None:
+        replaced_id = attachment_id(replaced_id)
+        if replaced_id is None:
+            raise ApiError(400, "invalid_meal")
+    client_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
+    if replaced_id == client_id:
+        raise ApiError(400, "invalid_meal")
+    if not matches_photo_type(mime, data):
+        raise ApiError(400, "invalid_photo")
+    return client_id, slot, mime, data, replaced_id
+
+
 def matches_voice_type(mime, data):
     if mime == "audio/mp4":
         if len(data) < 24 or data[4:8] != b"ftyp":
@@ -312,7 +371,17 @@ class Store:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
             db.execute(PHOTO_SCHEMA)
             db.execute(VOICE_SCHEMA)
+            db.execute(MEAL_SCHEMA)
+            db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS current_meal_slot "
+                "ON meal_entries(room_id, sender_id, meal_day, slot) WHERE removed = 0"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS active_meal_days "
+                "ON meal_entries(room_id, meal_day DESC) WHERE removed = 0"
+            )
             db.execute("CREATE INDEX IF NOT EXISTS room_retractions ON messages (room_id, retract_version) WHERE retract_version > 0")
+        self.home = LittleHomes(self.connect)
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -492,6 +561,120 @@ class Store:
         if attachment is None:
             raise ApiError(404, f"{kind}_not_found")
         return AttachmentPayload(attachment["mime"], attachment["data"])
+
+    def list_meals(self, member, before, limit):
+        room_id = member["room_id"]
+        today = shanghai_day(meal_now())
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            conditions = "room_id = ? AND removed = 0"
+            params = (room_id,)
+            if before is not None:
+                conditions += " AND meal_day < ?"
+                params += (before,)
+            days = db.execute(
+                f"SELECT DISTINCT meal_day FROM meal_entries WHERE {conditions} ORDER BY meal_day DESC LIMIT ?",
+                (*params, limit + 1),
+            ).fetchall()
+            if not days:
+                return {"meals": [], "today": today, "hasOlder": False, "nextBefore": None}
+            dates = [row["meal_day"] for row in days[:limit]]
+            placeholders = ",".join("?" for _ in dates)
+            meals = db.execute(
+                "SELECT id, sender_id, meal_day, slot, logged_at, mime, bytes FROM meal_entries "
+                f"WHERE room_id = ? AND removed = 0 AND meal_day IN ({placeholders}) "
+                "ORDER BY meal_day DESC, CASE slot WHEN 'breakfast' THEN 1 WHEN 'lunch' THEN 2 ELSE 3 END, logged_at, id",
+                (room_id, *dates),
+            ).fetchall()
+        has_older = len(days) > limit
+        return {
+            "meals": [serialize_meal(row, member["id"]) for row in meals],
+            "today": today,
+            "hasOlder": has_older,
+            "nextBefore": dates[-1] if has_older else None,
+        }
+
+    def post_meal(self, member, body):
+        client_id, slot, mime, data, replaced_id = meal_fields(body)
+        room_id = member["room_id"]
+        member_id = member["id"]
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT * FROM meal_entries WHERE room_id = ? AND id = ?", (room_id, client_id)).fetchone()
+            if existing is not None:
+                if existing["sender_id"] != member_id or existing["slot"] != slot or existing["replaced_id"] != replaced_id:
+                    raise ApiError(409, "meal_conflict")
+                if existing["removed"]:
+                    raise ApiError(409, "meal_not_current")
+                if existing["mime"] != mime or existing["data"] != data:
+                    raise ApiError(409, "meal_conflict")
+                return {"meal": serialize_meal(existing, member_id)}
+
+            instant = meal_now()
+            day = shanghai_day(instant)
+            current = db.execute(
+                "SELECT id, bytes FROM meal_entries "
+                "WHERE room_id = ? AND sender_id = ? AND meal_day = ? AND slot = ? AND removed = 0",
+                (room_id, member_id, day, slot),
+            ).fetchone()
+            if (current["id"] if current is not None else None) != replaced_id:
+                raise ApiError(409, "meal_slot_taken")
+            used = db.execute(
+                "SELECT COALESCE(SUM(bytes), 0) FROM meal_entries WHERE room_id = ? AND removed = 0", (room_id,)
+            ).fetchone()[0]
+            occupied = current["bytes"] if current is not None else 0
+            if used - occupied + len(data) > MEAL_ROOM_QUOTA:
+                raise ApiError(413, "meal_quota_exceeded")
+            if current is not None:
+                self.discard_meal(db, room_id, current["id"])
+            at = instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            db.execute(
+                "INSERT INTO meal_entries (room_id, id, sender_id, meal_day, slot, logged_at, mime, bytes, data, replaced_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (room_id, client_id, member_id, day, slot, at, mime, len(data), data, replaced_id),
+            )
+            meal = db.execute(
+                "SELECT id, sender_id, meal_day, slot, logged_at, mime, bytes FROM meal_entries WHERE room_id = ? AND id = ?",
+                (room_id, client_id),
+            ).fetchone()
+        return {"meal": serialize_meal(meal, member_id)}
+
+    def discard_meal(self, db, room_id, client_id):
+        db.execute(
+            "UPDATE meal_entries SET removed = 1, mime = '', bytes = 0, data = X'' WHERE room_id = ? AND id = ?",
+            (room_id, client_id),
+        )
+
+    def remove_meal(self, member, body):
+        client_id = attachment_id(body.get("id"))
+        if client_id is None:
+            raise ApiError(400, "invalid_meal")
+        room_id = member["room_id"]
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            meal = db.execute(
+                "SELECT sender_id, removed FROM meal_entries WHERE room_id = ? AND id = ?", (room_id, client_id)
+            ).fetchone()
+            if meal is None:
+                raise ApiError(404, "meal_not_found")
+            if meal["sender_id"] != member["id"]:
+                raise ApiError(403, "not_meal_author")
+            if not meal["removed"]:
+                self.discard_meal(db, room_id, client_id)
+        return {"removed": True}
+
+    def read_meal_photo(self, member, value):
+        client_id = attachment_id(value)
+        if client_id is None:
+            raise ApiError(404, "meal_not_found")
+        with closing(self.connect()) as db:
+            meal = db.execute(
+                "SELECT mime, data FROM meal_entries WHERE room_id = ? AND id = ? AND removed = 0",
+                (member["room_id"], client_id),
+            ).fetchone()
+        if meal is None:
+            raise ApiError(404, "meal_not_found")
+        return AttachmentPayload(meal["mime"], meal["data"])
 
     def retract_message(self, member, body):
         seq = body.get("seq")
@@ -734,6 +917,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, result)
         except ApiError as exc:
             self.send_json(exc.status, {"error": exc.code})
+        except HomeError as exc:
+            code = str(exc) or "invalid_home_action"
+            self.send_json(409 if code == "house_cell_occupied" else 400, {"error": code})
         except ValueError:
             self.send_json(400, {"error": "invalid_request"})
         except sqlite3.Error:
@@ -748,6 +934,12 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path == "/home":
+            if self.command == "GET":
+                return store.home.get(self.member())
+            if self.command == "POST":
+                return store.home.change(self.member(), self.read_json())
+            raise ApiError(405, "method_not_allowed")
         if path.startswith("/push/"):
             return self.dispatch_push(path, store.push)
         if self.command == "POST":
@@ -764,8 +956,16 @@ class Handler(BaseHTTPRequestHandler):
                 return store.post_photo(self.member(), self.read_json(PHOTO_BODY_LIMIT, "photo_too_large"))
             if path == "/voices":
                 return store.post_voice(self.member(), self.read_json(VOICE_BODY_LIMIT, "voice_too_large"))
+            if path == "/meals":
+                return store.post_meal(self.member(), self.read_json(PHOTO_BODY_LIMIT, "photo_too_large"))
+            if path == "/meals/remove":
+                return store.remove_meal(self.member(), self.read_json())
             if path == "/state":
                 return store.post_state(self.member(), self.read_json())
+        if path.startswith("/meals/photos/"):
+            if self.command in {"GET", "HEAD"}:
+                return store.read_meal_photo(self.member(), path.removeprefix("/meals/photos/"))
+            raise ApiError(405, "method_not_allowed")
         if path.startswith(("/photos/", "/voices/")):
             if self.command in {"GET", "HEAD"}:
                 _, media, media_id = path.split("/", 2)
@@ -776,6 +976,12 @@ class Handler(BaseHTTPRequestHandler):
                 return store.room(self.member())
             if path == "/state":
                 return store.read_state(self.member())[0]
+            if path == "/meals":
+                member = self.member()
+                query = parse_qs(route.query, keep_blank_values=True, max_num_fields=8)
+                before = self.meal_before(query)
+                limit = max(1, self.query_integer(query, "limit", MEAL_DAY_LIMIT, MEAL_DAY_LIMIT, clamp=True))
+                return store.list_meals(member, before, limit)
             if path == "/retractions":
                 member = self.member()
                 query = parse_qs(route.query, keep_blank_values=True, max_num_fields=8)
@@ -791,9 +997,18 @@ class Handler(BaseHTTPRequestHandler):
                 wait = self.query_integer(query, "wait", 0, 25, clamp=True) if after is not None else 0
                 known_version = self.query_integer(query, "state", None, SQLITE_MAX_INTEGER)
                 return store.messages(member, after, wait, before, known_version)
-        if path in {"/rooms", "/join", "/room", "/messages", "/messages/retract", "/photos", "/voices", "/retractions", "/state", "/healthz"}:
+        if path in {"/rooms", "/join", "/room", "/messages", "/messages/retract", "/photos", "/voices", "/meals",
+                    "/meals/remove", "/retractions", "/state", "/healthz"}:
             raise ApiError(405, "method_not_allowed")
         raise ApiError(404, "not_found")
+
+    def meal_before(self, query):
+        values = query.get("before")
+        if values is None:
+            return None
+        if len(values) != 1 or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", values[0]) is None:
+            raise ApiError(400, "invalid_request")
+        return date.fromisoformat(values[0]).isoformat()
 
     def dispatch_push(self, path, push):
         if push is None:

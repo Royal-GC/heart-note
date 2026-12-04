@@ -24,6 +24,11 @@ const errorLabels = {
   photo_quota_exceeded: '信箱的照片空间已用完。',
   message_not_found: '找不到这条消息。',
   not_message_author: '只能撤回自己发的消息。',
+  invalid_meal: '这条吃饭打卡无效，请重新选择。',
+  meal_slot_taken: '这餐的打卡刚刚更新了，请重新确认。',
+  meal_not_current: '这张照片已经替换过，请重新确认。',
+  meal_conflict: '打卡内容有变化，请重新选择照片。',
+  meal_quota_exceeded: '打卡相册的空间已满，请先删除旧照片。',
   body_too_large: '内容有点长，请缩短后再试。',
   rate_limited: '操作有点快，稍等一下再试。',
   internal_error: '信箱暂时连不上，请稍后再试。'
@@ -38,11 +43,28 @@ const photos = new Map();
 const supportedPhotos = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const photoLimit = 3 * 1024 * 1024;
 const settings = readSettings();
-const tabPanels = { chat: $('chat'), album: $('album'), settings: $('settings-panel') };
+const tabPanels = { chat: $('chat'), album: $('album'), home: $('home-page'), settings: $('settings-panel') };
 const tabButtons = Array.from(document.querySelectorAll('[data-tab]'));
+const photoPanels = { vault: $('album-vault'), meals: $('album-meals') };
+const photoTabButtons = Array.from(document.querySelectorAll('[data-photo-tab]'));
+const mealLabels = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' };
+const vaultUrls = new Map();
+const meals = new Map();
 const wallpaperKey = 'heart-note-wallpaper';
 let wallpaper = readWallpaper();
 let currentTab = 'chat';
+let currentPhotoTab = 'vault';
+let vaultDb;
+let vaultRead = 0;
+let vaultTarget;
+let mealToday = chinaToday();
+let mealCursor = null;
+let mealHasLoadedOlder = false;
+let mealRequest;
+let mealTimer;
+let mealTarget;
+let mealConfirmation;
+let mealMutation = false;
 let chatPosition = 0;
 let nativeKeyboard = false;
 let nativeHeight;
@@ -154,7 +176,9 @@ function setConnection(label) {
   $('room-state').textContent = label;
   $('room-state').classList.toggle('connected', paired && label === '已配对');
   $('room-state').hidden = false;
-  $('room-loading').textContent = !paired && !invite ? label === '连接中' ? '正在打开信箱…' : label : '';
+  const status = paired ? (label === '正在重连' ? '正在重新连接…' : '') : !invite ? (label === '连接中' ? '正在打开信箱…' : label) : '';
+  $('room-loading').textContent = status;
+  $('room-loading').hidden = !status;
 }
 
 function updateActions() {
@@ -165,7 +189,6 @@ function updateActions() {
   $('send-note').disabled = blocked || recordingBusy || !note.value.trim();
   $('voice-toggle').disabled = blocked || ['requesting', 'preparing'].includes(recording.phase);
   $('photo-pick').disabled = blocked || recordingBusy;
-  $('album-send').disabled = blocked || recordingBusy;
 }
 
 function readSettings() {
@@ -187,20 +210,23 @@ function applySettings() {
   const { dataset, style } = document.documentElement;
   const anchor = keepFollowing || currentTab !== 'chat' ? null : scrollAnchor();
   const previous = viewport.scrollTop;
-  dataset.chatFont = settings.font || 'normal';
+  const previousFonts = { small: 13, large: 18, larger: 21 };
+  const font = Math.min(21, Math.max(13, Number(settings.fontSize) || previousFonts[settings.font] || 21));
+  const gap = Math.min(10, Math.max(0, settings.bubbleGap ?? 10));
   dataset.chatBackground = settings.background || 'petals';
-  dataset.chatDensity = settings.density || 'compact';
   dataset.chatMetadata = settings.metadata === false ? 'off' : 'on';
-  $('font-setting').value = dataset.chatFont;
+  $('font-setting').value = font;
+  $('font-value').textContent = `${font} px`;
   $('background-setting').value = dataset.chatBackground;
-  $('density-setting').value = dataset.chatDensity;
+  $('density-setting').value = gap;
+  $('density-value').textContent = `${gap} px`;
   $('metadata-setting').checked = settings.metadata !== false;
   $('haptics-setting').checked = settings.haptics !== false;
   const color = /^#[a-f0-9]{6}$/i.test(settings.wallpaperColor) ? settings.wallpaperColor : '#f5e2e7';
   $('wallpaper-color').value = color;
   $('wallpaper-color-row').hidden = dataset.chatBackground !== 'color';
-  $('wallpaper-photo-row').hidden = dataset.chatBackground !== 'photo';
-  $('wallpaper-pick').textContent = wallpaper ? '更换照片' : '选择照片';
+  style.setProperty('--message-font', `${font}px`);
+  style.setProperty('--message-gap', `${gap}px`);
   style.setProperty('--wallpaper-color', color);
   if (wallpaper) style.setProperty('--wallpaper-photo', `url("${wallpaper}")`);
   else style.removeProperty('--wallpaper-photo');
@@ -211,12 +237,14 @@ function applySettings() {
 }
 
 function showTab(tab) {
+  document.body.dataset.mainTab = tab;
   for (const [name, panel] of Object.entries(tabPanels)) panel.hidden = !paired || name !== tab;
   $('bottom-tabs').hidden = !paired;
   for (const button of tabButtons) {
     if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  window.dispatchEvent(new CustomEvent('heart-home-visibility', { detail: { visible: paired && tab === 'home' } }));
 }
 
 function selectTab(tab) {
@@ -228,11 +256,12 @@ function selectTab(tab) {
   }
   currentTab = tab;
   showTab(tab);
+  if (tab !== 'album') stopPhotoPane();
   if (tab === 'chat') {
     if (keepFollowing) scrollLatest();
     else viewport.scrollTop = chatPosition;
     scheduleRead();
-  } else if (tab === 'album') renderAlbum();
+  } else if (tab === 'album') showPhotoPane();
   vibration('select');
 }
 
@@ -317,27 +346,7 @@ function observePhotos(root) {
 }
 
 const photoObserver = observePhotos(viewport);
-const albumObserver = observePhotos($('album'));
-
-function renderAlbum() {
-  if (currentTab !== 'album') return;
-  const list = $('album-list');
-  const album = $('album');
-  const scroll = album.scrollTop;
-  const pictures = [...allMessages.values()].filter((message) => message.photo).sort((a, b) => b.seq - a.seq);
-  const fragment = document.createDocumentFragment();
-  for (const message of pictures) {
-    const item = document.createElement('li');
-    item.append(photoButton(message));
-    fragment.append(item);
-  }
-  albumObserver.disconnect();
-  list.replaceChildren(fragment);
-  for (const button of list.querySelectorAll('.photo-thumb')) albumObserver.observe(button);
-  album.scrollTop = scroll;
-  $('album-empty').hidden = Boolean(pictures.length);
-  $('album-older').hidden = !hasOlder;
-}
+const mealObserver = observePhotos($('album'));
 
 function photoButton(message) {
   const button = document.createElement('button');
@@ -350,7 +359,7 @@ function photoButton(message) {
 }
 
 function photoObject(photo) {
-  if (!/^\/heart-note\/api\/photos\/[0-9a-f-]{36}$/i.test(photo.url)) return Promise.reject(new Error('invalid_photo'));
+  if (!/^\/heart-note\/api\/(?:meals\/)?photos\/[0-9a-f-]{36}$/i.test(photo.url)) return Promise.reject(new Error('invalid_photo'));
   const existing = photos.get(photo.url);
   if (existing) {
     existing.usedAt = Date.now();
@@ -385,7 +394,7 @@ function discardPhoto(path) {
 
 function clearPhotos() {
   photoObserver.disconnect();
-  albumObserver.disconnect();
+  mealObserver.disconnect();
   for (const path of photos.keys()) discardPhoto(path);
   closePhoto();
 }
@@ -393,31 +402,34 @@ function clearPhotos() {
 function trimPhotos() {
   if (!photos.size || !paired || document.hidden) return;
   const cutoff = Date.now() - 3 * 60000;
-  const region = currentTab === 'chat' ? viewport : currentTab === 'album' ? $('album') : null;
+  const region = currentTab === 'chat' ? viewport : isPhotoPane('meals') ? $('album') : null;
   const rect = region?.getBoundingClientRect();
   const keep = new Set();
   for (const button of region?.querySelectorAll('.photo-thumb') || []) {
     const bounds = button.getBoundingClientRect();
-    if (bounds.top < rect.bottom + 170 && bounds.bottom > rect.top - 170) keep.add(Number(button.dataset.photo));
+    if (bounds.top < rect.bottom + 170 && bounds.bottom > rect.top - 170) keep.add(sharedPhotoFor(button)?.url);
   }
   for (const [path, entry] of photos) {
     if (!entry.url || entry.usedAt >= cutoff || preview?.path === path) continue;
-    const message = [...allMessages.values()].find(({ photo }) => photo?.url === path);
-    if (!keep.has(message?.seq)) discardPhoto(path);
+    if (!keep.has(path)) discardPhoto(path);
   }
   for (const button of document.querySelectorAll('.photo-thumb')) {
-    const photo = allMessages.get(Number(button.dataset.photo))?.photo;
+    const photo = sharedPhotoFor(button);
     if (!photo || photos.has(photo.url) || !button.querySelector('img')) continue;
     button.textContent = '照片加载中…';
-    (button.closest('#album') ? albumObserver : photoObserver).observe(button);
+    (button.dataset.mealPhoto ? mealObserver : photoObserver).observe(button);
   }
 }
 
+function sharedPhotoFor(button) {
+  return button.dataset.mealPhoto ? meals.get(button.dataset.mealPhoto)?.photo : allMessages.get(Number(button.dataset.photo))?.photo;
+}
+
 async function loadThumb(button) {
-  const message = allMessages.get(Number(button.dataset.photo));
-  if (!button.isConnected || !message?.photo) return;
+  const photo = sharedPhotoFor(button);
+  if (!button.isConnected || !photo) return;
   try {
-    const { url } = await photoObject(message.photo);
+    const { url } = await photoObject(photo);
     if (!button.isConnected) return;
     const image = document.createElement('img');
     image.alt = '';
@@ -426,25 +438,31 @@ async function loadThumb(button) {
   } catch { if (button.isConnected) button.textContent = '点按重试照片'; }
 }
 
-async function openPhoto(seq, button) {
-  const photo = allMessages.get(seq)?.photo;
+async function openPhoto(button) {
+  const photo = sharedPhotoFor(button);
   if (!photo) return;
-  dismissPreview = button;
   try {
     const { url, blob } = await photoObject(photo);
-    if (allMessages.get(seq)?.photo?.url !== photo.url) return;
-    preview = { path: photo.url, url, blob, mime: photo.mime };
-    $('photo-full').src = url;
-    $('photo-preview').hidden = false;
-    $('photo-close').focus();
+    if (sharedPhotoFor(button)?.url !== photo.url) return;
+    showPhoto({ path: photo.url, url, blob, mime: photo.mime }, button);
     if (button.isConnected && !button.querySelector('img')) void loadThumb(button);
   } catch { flash('照片没有加载成功，请重试。'); }
+}
+
+function showPhoto(details, button) {
+  if (preview?.owned) URL.revokeObjectURL(preview.url);
+  dismissPreview = button;
+  preview = details;
+  $('photo-full').src = details.url;
+  $('photo-preview').hidden = false;
+  $('photo-close').focus();
 }
 
 function closePhoto() {
   const wasOpen = !$('photo-preview').hidden;
   $('photo-preview').hidden = true;
   $('photo-full').removeAttribute('src');
+  if (preview?.owned) URL.revokeObjectURL(preview.url);
   preview = null;
   if (wasOpen && dismissPreview?.isConnected) dismissPreview.focus({ preventScroll: true });
   dismissPreview = null;
@@ -534,12 +552,370 @@ async function saveWallpaper(file) {
 }
 
 function pickPhoto(purpose) {
-  const native = window.webkit?.messageHandlers?.heartPhotoPick;
-  if (native) {
-    native.postMessage(purpose);
+  const native = window.webkit?.messageHandlers;
+  if (native?.heartPhotoPick && (native.heartMealCamera || purpose === 'chat' || purpose === 'wallpaper')) {
+    native.heartPhotoPick.postMessage(purpose);
     return;
   }
-  $(purpose === 'wallpaper' ? 'wallpaper-input' : 'photo-input').click();
+  const inputs = { chat: 'photo-input', wallpaper: 'wallpaper-input', vault: 'vault-input', meal: 'meal-album-input' };
+  $(inputs[purpose]).click();
+}
+
+function isPhotoPane(pane) {
+  return paired && currentTab === 'album' && currentPhotoTab === pane;
+}
+
+function showPhotoPane() {
+  for (const [name, panel] of Object.entries(photoPanels)) panel.hidden = currentPhotoTab !== name;
+  for (const button of photoTabButtons) {
+    if (button.dataset.photoTab === currentPhotoTab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (currentPhotoTab === 'vault') void renderVault();
+  else {
+    renderMeals();
+    void loadMeals();
+  }
+}
+
+function stopPhotoPane() {
+  clearTimeout(mealTimer);
+  mealRequest?.abort();
+  mealObserver.disconnect();
+  mealTarget = null;
+  closeMealConfirm();
+  closeVaultDelete();
+  vaultRead++;
+  for (const url of vaultUrls.values()) URL.revokeObjectURL(url);
+  vaultUrls.clear();
+  $('vault-list').replaceChildren();
+}
+
+function vaultDatabase() {
+  if (vaultDb) return vaultDb;
+  vaultDb = new Promise((resolve, reject) => {
+    const request = indexedDB.open('heart-note-private-album', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('photos', { keyPath: 'id' });
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('vault_blocked'));
+  }).catch((error) => {
+    vaultDb = null;
+    throw error;
+  });
+  return vaultDb;
+}
+
+async function vaultOperation(mode, operation) {
+  const db = await vaultDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction('photos', mode);
+    const request = operation(transaction.objectStore('photos'));
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = () => reject(transaction.error || request.error);
+  });
+}
+
+async function renderVault() {
+  const version = ++vaultRead;
+  try {
+    const entries = await vaultOperation('readonly', (store) => store.getAll());
+    if (version !== vaultRead || !isPhotoPane('vault')) return;
+    const list = $('vault-list');
+    const fragment = document.createDocumentFragment();
+    const ids = new Set(entries.map(({ id }) => id));
+    for (const [id, url] of vaultUrls) {
+      if (!ids.has(id)) {
+        URL.revokeObjectURL(url);
+        vaultUrls.delete(id);
+      }
+    }
+    for (const entry of entries.sort((a, b) => b.at - a.at)) {
+      const item = document.createElement('li');
+      const thumbnail = makeButton('查看本机照片', 'photo-thumb');
+      const image = document.createElement('img');
+      if (!vaultUrls.has(entry.id)) vaultUrls.set(entry.id, URL.createObjectURL(entry.blob));
+      image.src = vaultUrls.get(entry.id);
+      image.alt = '';
+      image.loading = 'lazy';
+      thumbnail.setAttribute('aria-label', '查看本机照片');
+      thumbnail.replaceChildren(image);
+      thumbnail.onclick = () => openVaultPhoto(entry, thumbnail);
+      const actions = document.createElement('div');
+      actions.className = 'vault-item-actions';
+      const view = makeButton('查看');
+      const remove = makeButton('删除');
+      view.onclick = () => openVaultPhoto(entry, view);
+      remove.onclick = () => {
+        vaultTarget = { id: entry.id, button: remove };
+        $('vault-confirm').hidden = false;
+        $('vault-cancel').focus();
+      };
+      actions.append(view, remove);
+      item.append(thumbnail, actions);
+      fragment.append(item);
+    }
+    list.replaceChildren(fragment);
+    $('vault-empty').textContent = '这里还没有照片。';
+    $('vault-empty').hidden = entries.length > 0;
+  } catch {
+    if (version === vaultRead && isPhotoPane('vault')) {
+      $('vault-empty').textContent = '本机相册暂时无法读取。';
+      $('vault-empty').hidden = false;
+    }
+  }
+}
+
+function openVaultPhoto(entry, button) {
+  showPhoto({ path: `vault:${entry.id}`, url: URL.createObjectURL(entry.blob), blob: entry.blob,
+    mime: entry.blob.type, owned: true }, button);
+}
+
+async function saveVaultPhoto(file) {
+  try {
+    const blob = await preparePhoto(file);
+    await vaultOperation('readwrite', (store) => store.add({ id: messageId(), at: Date.now(), blob }));
+    void renderVault();
+    flash('已存入本机私密相册。');
+  } catch (error) {
+    flash(error.name === 'QuotaExceededError' ? '本机相册空间不足。' : errorLabels[error.message] || '照片没有存入本机，请重试。');
+  }
+}
+
+function closeVaultDelete() {
+  $('vault-confirm').hidden = true;
+  if (vaultTarget?.button.isConnected) vaultTarget.button.focus({ preventScroll: true });
+  vaultTarget = null;
+}
+
+async function deleteVaultPhoto() {
+  if (!vaultTarget) return;
+  const { id } = vaultTarget;
+  closeVaultDelete();
+  try {
+    await vaultOperation('readwrite', (store) => store.delete(id));
+    if (preview?.path === `vault:${id}`) closePhoto();
+    void renderVault();
+  } catch { flash('未能从本机删除这张照片。'); }
+}
+
+function makeButton(label, className = '') {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.textContent = label;
+  return button;
+}
+
+function mealCard(meal, includeSlot = false) {
+  const card = document.createElement('figure');
+  card.className = 'meal-photo-card';
+  const photo = makeButton('照片加载中…', 'photo-thumb');
+  photo.dataset.mealPhoto = meal.id;
+  const caption = document.createElement('figcaption');
+  caption.textContent = [includeSlot ? mealLabels[meal.meal] : '', meal.mine ? '我' : '对方'].filter(Boolean).join(' · ');
+  photo.setAttribute('aria-label', `查看${caption.textContent}的打卡照片`);
+  card.append(photo, caption);
+  if (meal.mine) {
+    const remove = makeButton('移除', 'meal-remove');
+    remove.onclick = () => confirmMeal('移除这条共享打卡？', '移除', () => void removeMeal(meal));
+    card.append(remove);
+  }
+  return card;
+}
+
+function renderMeals() {
+  if (!isPhotoPane('meals')) return;
+  $('meal-date').textContent = mealToday;
+  mealObserver.disconnect();
+  const today = $('meal-today');
+  const history = $('meal-history');
+  const sections = new Map();
+  const records = Array.from(meals.values());
+  const todayList = document.createDocumentFragment();
+  for (const [slot, label] of Object.entries(mealLabels)) {
+    const entries = records.filter((meal) => meal.date === mealToday && meal.meal === slot);
+    const mine = entries.find((meal) => meal.mine);
+    const row = document.createElement('li');
+    row.className = 'meal-slot';
+    const heading = document.createElement('div');
+    heading.className = 'meal-slot-head';
+    const title = document.createElement('h3');
+    title.textContent = label;
+    const actions = document.createElement('div');
+    actions.className = 'meal-slot-actions';
+    const camera = makeButton(mine ? '重拍' : '拍照打卡', 'secondary');
+    const album = makeButton('从相册选', 'secondary');
+    camera.setAttribute('aria-label', mine ? `重拍${label}` : `拍照打卡${label}`);
+    album.setAttribute('aria-label', `从相册选${label}照片`);
+    camera.onclick = () => chooseMealPhoto(slot, mine, true);
+    album.onclick = () => chooseMealPhoto(slot, mine, false);
+    camera.disabled = album.disabled = mealMutation;
+    actions.append(camera, album);
+    heading.append(title, actions);
+    row.append(heading);
+    if (entries.length) {
+      const photosForSlot = document.createElement('div');
+      photosForSlot.className = 'meal-photos';
+      photosForSlot.append(...entries.map((meal) => mealCard(meal)));
+      row.append(photosForSlot);
+    }
+    todayList.append(row);
+  }
+  today.replaceChildren(todayList);
+  for (const meal of records) {
+    if (meal.date === mealToday) continue;
+    if (!sections.has(meal.date)) sections.set(meal.date, []);
+    sections.get(meal.date).push(meal);
+  }
+  const days = document.createDocumentFragment();
+  for (const [date, entries] of [...sections.entries()].sort((a, b) => b[0].localeCompare(a[0]))) {
+    const section = document.createElement('section');
+    section.className = 'meal-day';
+    const label = document.createElement('h3');
+    label.textContent = date;
+    const photosForDay = document.createElement('div');
+    photosForDay.className = 'meal-photos';
+    photosForDay.append(...entries.map((meal) => mealCard(meal, true)));
+    section.append(label, photosForDay);
+    days.append(section);
+  }
+  history.replaceChildren(days);
+  $('meal-recent').hidden = !sections.size;
+  $('meal-older').hidden = !mealCursor;
+  for (const button of $('album-meals').querySelectorAll('[data-meal-photo]')) mealObserver.observe(button);
+}
+
+function replaceMealEntries(entries, minimum, maximum = null) {
+  const active = new Set(entries.map(({ id }) => id));
+  for (const [id, meal] of meals) {
+    if ((!minimum || meal.date >= minimum) && (!maximum || meal.date < maximum) && !active.has(id)) {
+      discardPhoto(meal.photo.url);
+      meals.delete(id);
+    }
+  }
+  for (const meal of entries) meals.set(meal.id, meal);
+}
+
+async function loadMeals(older = false) {
+  if (!isPhotoPane('meals') || document.hidden || mealRequest || mealMutation || (older && !mealCursor)) return;
+  const session = token;
+  const before = older ? mealCursor : null;
+  const controller = new AbortController();
+  mealRequest = controller;
+  clearTimeout(mealTimer);
+  $('meal-older').disabled = true;
+  try {
+    const page = await api(`/meals?limit=15${before ? `&before=${encodeURIComponent(before)}` : ''}`, { session, signal: controller.signal });
+    if (session !== token || controller.signal.aborted) return;
+    const dateChanged = mealToday !== page.today;
+    mealToday = page.today;
+    const unchanged = page.meals.every((meal) => meals.has(meal.id)) && page.meals.length === Array.from(meals.values()).filter((meal) => (!page.nextBefore || meal.date >= page.nextBefore) && (!before || meal.date < before)).length;
+    replaceMealEntries(page.meals, page.nextBefore, before);
+    if (before) mealHasLoadedOlder = true;
+    if (before || !mealHasLoadedOlder) mealCursor = page.nextBefore;
+    $('meal-loading').hidden = true;
+    if (!unchanged || dateChanged || before) renderMeals();
+  } catch (error) {
+    if (!controller.signal.aborted && session === token) {
+      $('meal-loading').textContent = '暂时无法刷新打卡，稍后会重试。';
+      $('meal-loading').hidden = false;
+    }
+  } finally {
+    if (mealRequest === controller) mealRequest = null;
+    $('meal-older').disabled = false;
+    if (isPhotoPane('meals')) mealTimer = setTimeout(() => void loadMeals(), 12000);
+  }
+}
+
+function chooseMealPhoto(slot, mine, camera) {
+  if (mealMutation) return;
+  if (mine) confirmMeal(`替换这张${mealLabels[slot]}打卡照片？`, '继续选择', () => openMealPicker(slot, mine.id, camera));
+  else openMealPicker(slot, undefined, camera);
+}
+
+function openMealPicker(slot, replaceId, camera) {
+  mealTarget = { slot, replaceId, date: mealToday };
+  if (camera) {
+    const native = window.webkit?.messageHandlers?.heartMealCamera;
+    if (native) native.postMessage('meal');
+    else $('meal-camera-input').click();
+  } else pickPhoto('meal');
+}
+
+function confirmMeal(title, label, action) {
+  mealConfirmation = { action, focus: document.activeElement };
+  $('meal-confirm-title').textContent = title;
+  $('meal-confirm-action').textContent = label;
+  $('meal-confirm').hidden = false;
+  $('meal-cancel').focus();
+}
+
+function closeMealConfirm() {
+  const previous = mealConfirmation;
+  mealConfirmation = null;
+  $('meal-confirm').hidden = true;
+  if (previous?.focus?.isConnected) previous.focus.focus({ preventScroll: true });
+  return previous;
+}
+
+async function saveMealPhoto(file) {
+  const target = mealTarget;
+  mealTarget = null;
+  if (!target || mealMutation || !paired) return;
+  if (target.date !== chinaToday()) {
+    flash('日期已变化，请重新选择要打卡的一餐。');
+    void loadMeals();
+    return;
+  }
+  const session = token;
+  mealMutation = true;
+  mealRequest?.abort();
+  renderMeals();
+  flash('正在保存今天的打卡…', true);
+  try {
+    const blob = await preparePhoto(file);
+    const data = { id: messageId(), meal: target.slot, mime: blob.type, data: await toBase64(blob) };
+    if (target.replaceId) data.replaceId = target.replaceId;
+    const { meal } = await api('/meals', { data, session, timeout: 45000 });
+    if (session !== token) return;
+    if (target.replaceId && meals.has(target.replaceId)) {
+      discardPhoto(meals.get(target.replaceId).photo.url);
+      meals.delete(target.replaceId);
+    }
+    meals.set(meal.id, meal);
+    flash(`${mealLabels[meal.meal]}打卡成功。`);
+  } catch (error) {
+    if (session === token) flash(errorText(error), true);
+  } finally {
+    mealMutation = false;
+    if (session === token && isPhotoPane('meals')) {
+      renderMeals();
+      void loadMeals();
+    }
+  }
+}
+
+async function removeMeal(meal) {
+  if (mealMutation) return;
+  const session = token;
+  mealMutation = true;
+  mealRequest?.abort();
+  try {
+    await api('/meals/remove', { data: { id: meal.id }, session });
+    if (session === token) {
+      discardPhoto(meal.photo.url);
+      meals.delete(meal.id);
+    }
+  } catch (error) {
+    if (session === token) flash(errorText(error), true);
+  } finally {
+    mealMutation = false;
+    if (session === token && isPhotoPane('meals')) {
+      renderMeals();
+      void loadMeals();
+    }
+  }
 }
 
 function decodeNativePhoto(detail) {
@@ -943,10 +1319,7 @@ function displayMessages(newMessages, { older = false, initial = false, availabl
   photoObserver.disconnect();
   messageList.replaceChildren(fragment);
   for (const button of messageList.querySelectorAll('.photo-thumb')) photoObserver.observe(button);
-  if (!visible) {
-    renderAlbum();
-    return;
-  }
+  if (!visible) return;
   if (follow) scrollLatest();
   else {
     restoreAnchor(anchor, previous);
@@ -961,7 +1334,7 @@ async function loadOlder() {
   if (!allMessages.size || !hasOlder || loadingOlder) return;
   const session = token;
   const first = Math.min(...allMessages.keys());
-  const older = currentTab === 'album' ? $('album-older') : $('older');
+  const older = $('older');
   loadingOlder = true;
   older.disabled = true;
   older.textContent = '正在加载…';
@@ -975,7 +1348,7 @@ async function loadOlder() {
   } finally {
     loadingOlder = false;
     older.disabled = false;
-    older.textContent = older.id === 'album-older' ? '向前查找照片' : '更早的消息';
+    older.textContent = '更早的消息';
   }
 }
 
@@ -987,6 +1360,9 @@ function stopWatching() {
 function showWelcome() {
   stopWatching();
   stopTyping();
+  paired = false;
+  showTab(currentTab);
+  stopPhotoPane();
   document.body.classList.remove('room-active');
   clearPhotos();
   closeVoice();
@@ -1009,6 +1385,12 @@ function openInbox(newToken, newInvite = '', restoreDraft = false) {
   token = newToken;
   saveToken(token);
   allMessages.clear();
+  stopPhotoPane();
+  meals.clear();
+  mealCursor = null;
+  mealHasLoadedOlder = false;
+  mealToday = chinaToday();
+  currentPhotoTab = 'vault';
   clearPhotos();
   closeVoice();
   retracted.clear();
@@ -1472,53 +1854,79 @@ $('date-form').addEventListener('submit', async (event) => {
   }
 });
 $('older').addEventListener('click', () => void loadOlder());
-$('album-older').addEventListener('click', () => void loadOlder());
+$('meal-older').addEventListener('click', () => void loadMeals(true));
+$('meal-cancel').addEventListener('click', closeMealConfirm);
+$('meal-confirm-action').addEventListener('click', () => closeMealConfirm()?.action());
 $('latest').addEventListener('click', scrollLatest);
 messageList.addEventListener('click', (event) => {
   const action = event.target.closest('button[data-reply], button[data-jump], button[data-photo], button[data-voice], button[data-retract]');
   if (!action) return;
   if (action.dataset.reply) chooseReply(Number(action.dataset.reply));
   else if (action.dataset.jump) jumpToMessage(Number(action.dataset.jump));
-  else if (action.dataset.photo) void openPhoto(Number(action.dataset.photo), action);
+  else if (action.dataset.photo) void openPhoto(action);
   else if (action.dataset.voice) void toggleVoice(Number(action.dataset.voice));
   else if (action.dataset.retract) openRetract(Number(action.dataset.retract), action);
 });
-$('album-list').addEventListener('click', (event) => {
-  const button = event.target.closest('button[data-photo]');
-  if (button) void openPhoto(Number(button.dataset.photo), button);
+$('album-meals').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-meal-photo]');
+  if (button) void openPhoto(button);
 });
 $('retract-accept').addEventListener('click', () => void retractMessage());
 $('retract-cancel').addEventListener('click', closeRetract);
 $('photo-pick').addEventListener('click', () => pickPhoto('chat'));
-$('album-send').addEventListener('click', () => pickPhoto('chat'));
 $('wallpaper-pick').addEventListener('click', () => pickPhoto('wallpaper'));
-for (const [control, consume] of [[$('photo-input'), sendPhoto], [$('wallpaper-input'), saveWallpaper]]) {
+$('vault-pick').addEventListener('click', () => pickPhoto('vault'));
+$('vault-cancel').addEventListener('click', closeVaultDelete);
+$('vault-delete').addEventListener('click', () => void deleteVaultPhoto());
+for (const [control, consume] of [[ $('photo-input'), sendPhoto ], [ $('wallpaper-input'), saveWallpaper ],
+  [ $('vault-input'), saveVaultPhoto ], [ $('meal-camera-input'), saveMealPhoto ], [ $('meal-album-input'), saveMealPhoto ]]) {
   control.addEventListener('change', () => {
     const file = control.files[0];
     control.value = '';
     if (file) void consume(file);
   });
 }
+for (const control of [$('meal-camera-input'), $('meal-album-input')]) {
+  control.addEventListener('cancel', () => { mealTarget = null; });
+}
 window.addEventListener('heart-note-native-photo', (event) => {
   const detail = event.detail;
-  if (detail?.error) {
-    flash(detail.error);
+  if (detail?.cancelled || detail?.error) {
+    if (detail.purpose === 'meal') mealTarget = null;
+    if (detail.error) flash(detail.error);
     return;
   }
   try {
     const file = decodeNativePhoto(detail);
-    if (detail.purpose === 'wallpaper') void saveWallpaper(file);
-    else void sendPhoto(file);
+    const handlers = new Map([['chat', sendPhoto], ['wallpaper', saveWallpaper], ['vault', saveVaultPhoto], ['meal', saveMealPhoto]]);
+    const handle = handlers.get(detail.purpose);
+    if (handle) void handle(file);
   } catch (error) { flash(errorText(error)); }
 });
 $('photo-close').addEventListener('click', closePhoto);
 $('photo-save').addEventListener('click', () => void savePhoto());
 $('photo-preview').addEventListener('click', (event) => { if (event.target === event.currentTarget) closePhoto(); });
 for (const button of tabButtons) button.addEventListener('click', () => selectTab(button.dataset.tab));
-for (const key of ['font', 'background', 'density', 'metadata', 'haptics']) {
+for (const button of photoTabButtons) {
+  button.addEventListener('click', () => {
+    if (currentPhotoTab === button.dataset.photoTab) return;
+    stopPhotoPane();
+    currentPhotoTab = button.dataset.photoTab;
+    showPhotoPane();
+    $('album').scrollTop = 0;
+  });
+}
+for (const key of ['background', 'metadata', 'haptics']) {
   const control = $(`${key}-setting`);
   control.addEventListener('change', () => {
     settings[key] = control.type === 'checkbox' ? control.checked : control.value;
+    writeSettings();
+    applySettings();
+  });
+}
+for (const [key, property] of [['font', 'fontSize'], ['density', 'bubbleGap']]) {
+  $(`${key}-setting`).addEventListener('input', (event) => {
+    settings[property] = event.target.valueAsNumber;
     writeSettings();
     applySettings();
   });
@@ -1541,6 +1949,8 @@ window.addEventListener('heart-note-notification-status', (event) => {
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (!$('retract-confirm').hidden) closeRetract();
+  else if (!$('meal-confirm').hidden) closeMealConfirm();
+  else if (!$('vault-confirm').hidden) closeVaultDelete();
   else if (!$('photo-preview').hidden) closePhoto();
   else if (recording.phase !== 'idle') stopRecording(true);
 });
@@ -1579,6 +1989,8 @@ document.addEventListener('visibilitychange', () => {
 });
 function suspend() {
   clearTimeout(retractionRetry);
+  clearTimeout(mealTimer);
+  mealRequest?.abort();
   stopTyping();
   stopWatching();
 }
@@ -1587,6 +1999,7 @@ function resume() {
   resizeViewport();
   startWatching();
   scheduleRead();
+  if (isPhotoPane('meals')) void loadMeals();
   if ((roomState.retractionVersion || 0) > retractedCursor) void syncRetractions();
 }
 window.addEventListener('pagehide', suspend);

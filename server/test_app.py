@@ -9,6 +9,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -470,6 +471,81 @@ class ApiTests(unittest.TestCase):
             status, published = self.request("POST", "/voices", body=self.make_voice(), token=second)
             self.assertEqual(status, 200)
             self.assertEqual(published["message"]["seq"], 2)
+
+    def test_meal_checkins_use_shanghai_day_and_private_room_photos(self):
+        first, second, _ = self.create_pair()
+        other_room = self.request("POST", "/rooms", body={})[1]["token"]
+        checkin = self.make_photo(meal="lunch", date="1999-01-01")
+        self.assertEqual(self.request("POST", "/meals", body=checkin), (401, {"error": "unauthorized"}))
+        self.assertEqual(self.request("GET", "/meals"), (401, {"error": "unauthorized"}))
+        with patch("app.meal_now", return_value=datetime(2026, 12, 3, 16, 30, tzinfo=timezone.utc)):
+            status, result = self.request("POST", "/meals", body=checkin, token=first)
+            self.assertEqual(status, 200)
+            path = f"/meals/photos/{checkin['id']}"
+            self.assertEqual(result["meal"], {
+                "id": checkin["id"], "date": "2026-12-04", "meal": "lunch", "at": "2026-12-03T16:30:00.000Z",
+                "mine": True, "photo": {"id": checkin["id"], "mime": "image/png", "bytes": len(PNG), "url": API_ROOT + path},
+            })
+            status, second_meal = self.request("POST", "/meals", body=self.make_photo(meal="lunch"), token=second)
+            self.assertEqual(status, 200)
+            snapshot = self.request("GET", "/meals", token=second)[1]
+            self.assertEqual((snapshot["today"], snapshot["hasOlder"], snapshot["nextBefore"]), ("2026-12-04", False, None))
+            self.assertCountEqual(snapshot["meals"], [{**result["meal"], "mine": False}, second_meal["meal"]])
+            self.assertEqual(self.request("GET", "/meals", token=other_room)[1]["meals"], [])
+        self.assertEqual(self.request("GET", path, token=second), (200, PNG))
+        self.assertEqual(self.request("GET", path), (401, {"error": "unauthorized"}))
+        self.assertEqual(self.request("GET", path, token=other_room), (404, {"error": "meal_not_found"}))
+        with patch("app.meal_now", return_value=datetime(2026, 12, 4, 16, 30, tzinfo=timezone.utc)):
+            self.assertEqual(self.request("POST", "/meals", body=checkin, token=first), (200, result))
+        self.assertEqual(self.request("GET", "/messages", token=first)[1]["messages"], [])
+
+    def test_meal_replace_is_explicit_concurrent_safe_and_retryable(self):
+        first, second, _ = self.create_pair()
+        original = self.make_photo(meal="breakfast")
+        too_large = self.make_photo(PNG[:-12] * 2 + PNG[-12:], meal="breakfast", replaceId=original["id"])
+        with patch("app.MEAL_ROOM_QUOTA", len(PNG)), patch("app.meal_now", return_value=datetime(2026, 12, 4, tzinfo=timezone.utc)):
+            self.assertEqual(self.request("POST", "/meals", body=original, token=first)[0], 200)
+            self.assertEqual(self.request("POST", "/meals", body=self.make_photo(meal="breakfast"), token=first),
+                             (409, {"error": "meal_slot_taken"}))
+            self.assertEqual(self.request("POST", "/meals", body=too_large, token=first),
+                             (413, {"error": "meal_quota_exceeded"}))
+            old_path = f"/meals/photos/{original['id']}"
+            self.assertEqual(self.request("GET", old_path, token=second), (200, PNG))
+            replacements = [self.make_photo(GIF, "image/gif", meal="breakfast", replaceId=original["id"]) for _ in range(2)]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                pending = [pool.submit(self.request, "POST", "/meals", body=item, token=first) for item in replacements]
+                results = [future.result() for future in pending]
+            self.assertEqual(sorted(result[0] for result in results), [200, 409])
+            winner = next(index for index, result in enumerate(results) if result[0] == 200)
+            saved = replacements[winner]
+            self.assertEqual(self.request("POST", "/meals", body=saved, token=first), results[winner])
+            self.assertEqual(self.request("POST", "/meals", body=original, token=first), (409, {"error": "meal_not_current"}))
+            self.assertEqual(self.request("GET", old_path, token=second), (404, {"error": "meal_not_found"}))
+            self.assertEqual(self.request("POST", "/meals/remove", body={"id": saved["id"]}, token=second),
+                             (403, {"error": "not_meal_author"}))
+            for _ in range(2):
+                self.assertEqual(self.request("POST", "/meals/remove", body={"id": saved["id"]}, token=first),
+                                 (200, {"removed": True}))
+            self.assertEqual(self.request("GET", "/meals", token=first)[1]["meals"], [])
+            with closing(self.store.connect()) as db:
+                self.assertEqual(db.execute("SELECT SUM(bytes), SUM(length(data)) FROM meal_entries").fetchone()[:], (0, 0))
+
+    def test_meal_history_pages_never_split_a_shanghai_day(self):
+        first, second, _ = self.create_pair()
+        for day in (5, 7, 11):
+            with patch("app.meal_now", return_value=datetime(2026, 11, day, 1, tzinfo=timezone.utc)):
+                for token in (first, second):
+                    for slot in ("breakfast", "lunch", "dinner"):
+                        self.assertEqual(self.request("POST", "/meals", body=self.make_photo(meal=slot), token=token)[0], 200)
+        first_page = self.request("GET", "/meals?limit=2", token=first)[1]
+        self.assertEqual([item["date"] for item in first_page["meals"]], ["2026-11-11"] * 6 + ["2026-11-07"] * 6)
+        self.assertTrue(first_page["hasOlder"])
+        self.assertEqual(first_page["nextBefore"], "2026-11-07")
+        next_page = self.request("GET", "/meals?limit=2&before=2026-11-07", token=first)[1]
+        self.assertEqual([item["date"] for item in next_page["meals"]], ["2026-11-05"] * 6)
+        self.assertFalse(next_page["hasOlder"])
+        self.assertIsNone(next_page["nextBefore"])
+        self.assertEqual(self.request("GET", "/meals?before=2026-11-31", token=first), (400, {"error": "invalid_request"}))
 
 
 if __name__ == "__main__":

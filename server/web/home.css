@@ -1,0 +1,33 @@
+#home-page { padding: 0; }
+.heart-home-host { margin: 0; background: #fff3e8; }
+[data-heart-home] { --house-ink:#4b364e; --house-muted:#785a70; --house-border:#e5d1d4; --house-paper:#fff8f1; margin:0 auto; max-width:620px; color:var(--house-ink); font-family:system-ui,sans-serif; }
+[data-heart-home] * { box-sizing:border-box; }
+.little-house { padding: 10px 11px 13px; }
+.house-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 7px; }
+.house-head h2 { margin:0; font-size:22px; line-height:1.2; color:var(--house-ink); font-weight:720; }
+.house-stage { position:relative; overflow:hidden; border:1px solid var(--house-border); border-radius:19px; background:#ffe8dd; }
+.house-stage canvas { width:100%; height:auto; display:block; touch-action:manipulation; }
+.house-editing .house-stage canvas { touch-action:none; cursor:grab; }
+.house-room-location { position:absolute; left:8px; bottom:8px; padding:4px 9px; background:#fff8f2ee; border:1px solid #e7d0d9; border-radius:15px; font-size:12px; line-height:1.4; }
+.house-room-location:empty { display:none; }
+.house-rooms,.house-tools,.house-slots,.house-picks { display:grid; gap:5px; }
+.house-rooms,.house-tools { grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:7px; }
+[data-heart-home] button { appearance:none; background:#fff8f1; color:#623e5b; font:650 12px system-ui,sans-serif; min-height:38px; padding:4px 5px; border:1px solid var(--house-border); border-radius:9px; }
+[data-heart-home] button[aria-pressed=true] { color:#543957; background:#ebdcf2; border-color:#c4a8cd; }
+[data-heart-home] button:disabled { opacity:.58; }
+[data-heart-home] button:focus-visible { outline:2px solid #a75a84; outline-offset:2px; }
+.house-status { color:var(--house-muted); font-size:12px; min-height:1.5em; margin-top:8px; }
+.house-tools button:first-child { background:#ffeddc; }
+.house-drawer { margin-top:8px; padding:7px; border:1px solid var(--house-border); border-radius:11px; background:#fff8f1; }
+.house-drawer[hidden] { display:none; }
+.house-slots { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:5px; }
+.house-picks.furnishings { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.house-picks.wardrobe { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.house-picks button { width:100%; min-width:0; line-height:1.25; }
+.house-thumb { display:block; width:100%; aspect-ratio:1; max-width:62px; margin:0 auto 2px; background-repeat:no-repeat; }
+.house-thumb.furniture { background-image:url('/heart-note/home-furniture.webp'); }
+.house-thumb.person { background-image:url('/heart-note/home-people.webp'); }
+.house-arrangement { display:grid; grid-template-columns:1fr auto auto; align-items:center; gap:7px; margin-top:8px; }
+.house-arrangement p { margin:0; color:var(--house-muted); font-size:11px; }
+.house-grid { display:grid; grid-template-columns:repeat(3,29px); gap:2px; }
+.house-grid button { min-height:26px; padding:1px; border-radius:4px; }
