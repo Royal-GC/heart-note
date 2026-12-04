@@ -99,6 +99,25 @@ class LittleHomeTests(unittest.TestCase):
         self.assertEqual(history[-1]["text"], "收下了床头的花束")
         self.assertFalse(home.get(self.guest)["journal"])
 
+    def test_free_placement_survives_legacy_changes_and_restart(self):
+        home = self.store.home
+        items = {"seat":["bed",181,151,True], "table":["desk",189,155,False],
+                 "extra0":["bed",214,162,False]}
+        action = {"action":"arrange","place":"living","version":0,"pieces":items}
+        after = home.change(self.first, action)
+        self.assertEqual(after["decor"]["living"], items)
+        self.assertNotEqual(after["furniture"]["living"]["seat"][1:], after["furniture"]["living"]["table"][1:])
+        with self.assertRaises(HomeError):
+            home.change(self.second, action)
+        layout = dict(after["furniture"]["living"])
+        layout["seat"] = None
+        home.change(self.second, {"action":"layout","place":"living","layout":layout,"version":1,"flips":{}})
+        self.assertEqual(Store(self.path).home.get(self.first)["decor"]["living"],
+                         {"table":items["table"],"extra0":items["extra0"]})
+        with self.assertRaises(HomeError):
+            home.change(self.first, {**action,"version":2,"pieces":{"extra16":["bed",100,100,False]}})
+        self.assertEqual(home.get(self.first)["layoutVersions"]["living"], 2)
+
     def test_frame_is_scoped_to_ready_shared_vault_photos(self):
         from heart_vault import PrivateVault
         from test_heart_vault import Storage

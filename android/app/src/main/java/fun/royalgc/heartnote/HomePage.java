@@ -146,6 +146,8 @@ final class HomePage extends FrameLayout {
             case "home-garden.webp":
             case "home-cottage.webp":
             case "home-rooms.webp":
+            case "home-shell.webp":
+            case "home-props.webp":
             case "home-seated.webp":
             case "home-furniture.webp":
             case "home-people.webp": mime = "image/webp"; break;

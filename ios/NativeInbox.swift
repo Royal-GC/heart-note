@@ -543,7 +543,7 @@ struct HeartNativeRoot: View {
         case .photos: photos
         case .settings: settings
         case .home:
-            NativeGame(token: model.token) { tab = .photos; photoTab = .meals }
+            NativeHomeScreen(token: model.token) { tab = .photos; photoTab = .meals }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -1250,9 +1250,37 @@ private struct NativeRemotePhoto: View {
     }
 }
 
+private struct NativeHomeScreen: View {
+    let token: String
+    let openMeals: () -> Void
+    @State private var loading = true
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        ZStack {
+            NativeGame(token: token, openMeals: openMeals) { success in
+                failed = !success
+                loading = false
+            }.id(attempt)
+            if loading || failed {
+                Color(red: 0.97, green: 0.93, blue: 0.85).ignoresSafeArea()
+                VStack(spacing: 14) {
+                    Image(systemName: "house.fill").font(.largeTitle)
+                    Text(failed ? "暂时打不开小家" : "正在打开小家").font(.title3)
+                    if failed {
+                        Button("重新加载") { failed = false; loading = true; attempt += 1 }.buttonStyle(.bordered)
+                    } else { ProgressView() }
+                }.foregroundColor(Color(red: 0.40, green: 0.30, blue: 0.21))
+            }
+        }
+    }
+}
+
 private struct NativeGame: UIViewRepresentable {
     let token: String
     let openMeals: () -> Void
+    let didLoad: (Bool) -> Void
     private let origin = URL(string: "https://royalgc.fun/heart-note/home.html")!
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> WKWebView {
@@ -1280,7 +1308,17 @@ private struct NativeGame: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate {
         var owner: NativeGame
         init(_ owner: NativeGame) { self.owner = owner }
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { publish(view) }
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            publish(view)
+            owner.didLoad(true)
+        }
+        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { owner.didLoad(false) }
+        }
+        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { owner.didLoad(false) }
+        }
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { owner.didLoad(false) }
         func publish(_ view: WKWebView) {
             guard view.url == owner.origin, HeartNativeSession.valid(owner.token) else { return }
             view.evaluateJavaScript("window.heartHomeNative && window.heartHomeNative('\(owner.token)', 'ios')")

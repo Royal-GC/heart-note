@@ -6,11 +6,6 @@ window.HeartFloor = (() => {
   const grid = v => Math.max(0, Math.min(size - 1, Math.floor(v * 4)));
   const center = v => (v + 0.5) / 4;
   const footprint = id => ['bed','daybed','loveseat','range','dining'].includes(id) ? [.53,.46] : [.34,.34];
-  function layout(slots) {
-    return Object.entries(slots).filter(([,piece]) => piece).map(([slot,[id,col,row]]) => ({
-      slot, id, x: .78 + col * 1.13, y: .82 + row * 1.02, radius: footprint(id)
-    }));
-  }
   function route(start, target, objects) {
     const inside = (x,y) => x >= 0 && y >= 0 && x < size && y < size;
     const clear = (x,y) => inside(x,y) && !objects.some(p =>
@@ -40,5 +35,5 @@ window.HeartFloor = (() => {
     if (points.length === 1) points.push(closest.map(center));
     return {points, x:closest[0], y:closest[1]};
   }
-  return {layout,route,center,grid};
+  return {footprint,route,center,grid};
 })();

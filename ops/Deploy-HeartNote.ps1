@@ -47,6 +47,8 @@ $files = @(
     'server/web/home-seated.webp',
     'server/web/home-cottage.webp',
     'server/web/home-rooms.webp',
+    'server/web/home-shell.webp',
+    'server/web/home-props.webp',
     'ops/deploy-remote.sh',
     'ops/heart-note.service',
     'ops/nginx-heart-note.conf',

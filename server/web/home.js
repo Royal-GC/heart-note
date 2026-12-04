@@ -3,7 +3,6 @@
 (() => {
   const target = document.querySelector('[data-heart-home]');
   if (!target) return;
-  const tileX = 36, tileY = 17.8, floorTop = 116;
   const places = {
     bedroom: { name: '卧室', at: [0, 0], rug: ['#c3c6d9','#f1e7da'] },
     kitchen: { name: '厨房', at: [4.22, 0], rug: ['#c7a09f','#fff0d9'] },
@@ -20,29 +19,33 @@
   const standalone = document.documentElement.hasAttribute('data-heart-home-standalone');
   const furniture = new Image();
   const people = new Image();
-  furniture.src = '/heart-note/home-furniture.webp';
+  furniture.src = '/heart-note/home-props.webp';
   people.src = '/heart-note/home-people.webp';
 
   const sitting = new Image();
   sitting.src = '/heart-note/home-seated.webp';
-  const cottage=new Image(), plates=new Image();
-  cottage.src='/heart-note/home-cottage.webp';plates.src='/heart-note/home-rooms.webp';
+  const cottage=new Image();
+  cottage.src='/heart-note/home-shell.webp';
   // Floor footprints, entrances and overview hit polygons use the original 500 × 750 concept coordinates.
   const rooms = {
-    bedroom:{tile:[0,1],level:'二楼',mark:[183,204],floor:[236,202,14,2,-10,7],
+    bedroom:{tile:[0,1],level:'二楼',mark:[183,204],focus:[190,204,242],floor:[112,222,45,-4,-6,11],
       areas:[[[70,155],[307,144],[310,249],[75,277]]],exits:[['living','下楼',[3.75,1.25]],['balcony','去露台',[.25,2.9]]]},
-    kitchen:{tile:[1,0],level:'一楼',mark:[114,375],floor:[109,429,16,3,-9,12],
+    kitchen:{tile:[1,0],level:'一楼',mark:[114,375],focus:[113,395,198],floor:[85,389,33,-4,-6,26],
       areas:[[[28,311],[198,279],[206,458],[60,506],[21,461]]],exits:[['living','去客厅',[3.75,1.15]],['balcony','去花园',[1.0,3.75]]]},
-    living:{tile:[0,0],level:'一楼',mark:[322,350],floor:[285,411,21,4,-15,13],
+    living:{tile:[0,0],level:'一楼',mark:[322,350],focus:[327,374,225],floor:[247,378,48,-4,-9,24],
       areas:[[[199,273],[469,263],[482,449],[329,480],[173,514],[201,451]]],
       exits:[['bedroom','上楼',[3.7,.65]],['kitchen','去厨房',[.35,3.2]],['balcony','去花园',[3.5,3.55]]]},
-    balcony:{tile:[1,1],level:'庭院',mark:[321,610],floor:[268,600,22,8,-17,13],
+    balcony:{tile:[1,1],level:'庭院',mark:[321,610],focus:[259,615,233],floor:[236,612,43,-7,-25,22],
       areas:[[[24,520],[300,496],[483,466],[499,706],[244,744],[27,705]],[[308,155],[485,144],[492,254],[328,271]]],
       exits:[['living','进客厅',[3.65,1.1]],['bedroom','上露台',[.45,3.3]],['kitchen','去厨房',[3.35,3.6]]]}
   };
   const nav = window.HeartFloor;
   target.innerHTML = `
     <div class="little-house">
+      <section class="house-opening" role="status" aria-live="polite">
+        <div class="opening-card"><div class="opening-window" aria-hidden="true"><i></i></div>
+        <h2>正在打开小家</h2><p>准备房间和家具…</p><progress max="5" value="0" aria-label="小家加载进度"></progress>
+        <button type="button" data-command="retry" hidden>重新加载</button></div></section>
       <header class="house-head">
         <div><h2>我们的小家</h2><p class="house-room-location"></p></div>
         <div class="house-view-actions"><button data-command="overview" hidden>全景</button><button data-command="wardrobe">衣橱</button></div>
@@ -62,7 +65,9 @@
   const prop=name=>target.querySelector(`[data-command="${name}"]`);
   let active=false, credential='', nativePlatform='', generation=0, model=null;
   let currentRoom='living', overview=true, panel='', slot='seat', notice='';
-  let camera=null, panorama=null, transition=null, frame=0, hits=[], trails={}, drag=null;
+  let camera=null, transition=null, frame=0, hits=[], trails={}, drag=null;
+  let selected='seat', ambientTimer=0;
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let zoom=1, panX=0, panY=0, gesture=null;
   const pointers=new Map();
 
@@ -90,8 +95,9 @@
     return button;
   }
 
-  function project(x, y, altitude = 0) {
-    return [300+(x-y)*tileX, floorTop+(x+y)*tileY-altitude];
+  function floorPixel(place,x,y,z=0) {
+    const [ox,oy,xx,xy,yx,yy]=rooms[place].floor;
+    return [ox+x*xx+y*yx,oy+x*xy+y*yy-z];
   }
 
   function polygon(points, fill, outline) {
@@ -127,7 +133,17 @@
   }
 
   const pieceSize=id=>['loveseat','bed','daybed'].includes(id)?90:['range','bookcase','dining'].includes(id)?74:57;
-  const pieces=place=>nav.layout(draft && place===draft.place ? draft.layout : model?.furniture[place] || {});
+  function category(id){return Object.keys(categories).find(k=>categories[k].items.some(p=>p[0]===id));}
+  function furnishings(place,state=model){
+    if(state?.decor?.[place])return state.decor[place];
+    return Object.fromEntries(Object.entries(state?.furniture[place]||{}).filter(([,v])=>v).map(([key,[id,x,y]])=>
+      [key,[id,78+x*113,82+y*102,!!state.flips?.[place]?.[key]]]));
+  }
+  function pieces(place,state=model,preview=true){
+    const items=preview && draft?.place===place?draft.items:furnishings(place,state);
+    return Object.entries(items).map(([key,[id,x,y,flip]])=>({key,id,slot:category(id),x:x/100,y:y/100,flip,radius:nav.footprint(id)}));
+  }
+  function makeDraft(){return {place:currentRoom,items:JSON.parse(JSON.stringify(furnishings(currentRoom))),version:model.layoutVersions?.[currentRoom]||0};}
   function anchor(role, state=model) {
     const actor=state.actors?.[role];
     return actor ? [nav.center(actor.x),nav.center(actor.y)] : role==='1'?[2.875,3.375]:[3.375,3.125];
@@ -144,38 +160,34 @@
     progress-=index;
     return {point:[a[0]+(b[0]-a[0])*progress,a[1]+(b[1]-a[1])*progress],moving:true,face};
   }
+  const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
   function cameraTarget(w,h) {
-    const [u,v]=places[currentRoom].at;
-    const focus=project(u+2,v+2,38);
+    const [cx,cy,span]=overview?[250,375,500]:rooms[currentRoom].focus;
+    const scale=Math.max(w/500,h/750,w/span)*zoom;
+    const bottom=Math.min(h*.33,target.querySelector('.house-controls').offsetHeight);
     const top=target.querySelector('.house-head').offsetHeight;
-    const bottom=target.querySelector('.house-controls').offsetHeight+12;
-    const usable=Math.max(115,h-top-bottom);
-    const scale=Math.min(w/294,usable/296)*zoom;
-    return {scale,x:w/2-focus[0]*scale+panX,y:top+usable*.60-focus[1]*scale+panY};
+    const bx=w/2-cx*scale,by=(h+top-bottom)/2-cy*scale;
+    const x=clamp(bx+panX,w-500*scale,0),y=clamp(by+panY,h-750*scale,0);
+    panX=x-bx;panY=y-by;
+    return {scale,x,y};
   }
-  function animateCamera(fromOverview=false) {
-    transition=camera && !matchMedia('(prefers-reduced-motion: reduce)').matches ? {fromOverview,start:performance.now()} : null;
+  function animateCamera() {
+    transition=camera && !reduced.matches?{from:{...camera},start:performance.now(),duration:780}:null;
     draw();
   }
   function worldPoint(event) {
     const rect=canvas.getBoundingClientRect();
-    const sx=(event.clientX-rect.left-camera.x)/camera.scale, sy=(event.clientY-rect.top-camera.y)/camera.scale;
-    const a=(sx-300)/tileX,b=(sy-floorTop)/tileY;
-    return {sx,sy,x:(a+b)/2,y:(b-a)/2};
-  }
-  function roomAt(p) {
-    return Object.keys(places).find(key=>{
-      const [u,v]=places[key].at;
-      return p.x>=u && p.x<u+4 && p.y>=v && p.y<v+4;
-    });
+    const sx=(event.clientX-rect.left-camera.x)/camera.scale,sy=(event.clientY-rect.top-camera.y)/camera.scale;
+    const [ox,oy,xx,xy,yx,yy]=rooms[currentRoom].floor, det=xx*yy-xy*yx;
+    return {sx,sy,x:((sx-ox)*yy-(sy-oy)*yx)/det,y:(xx*(sy-oy)-xy*(sx-ox))/det};
   }
   function zone(id,x,y,w,h,point,slot) {
     hits.push({id,x,y,w,h,point,slot});
   }
-  function wallObject(place,u,v) {
-    const [x,y]=project(u+2.57,v,44);
+  function wallObject(place) {
+    const [x,y]=floorPixel(place,2.57,0,48);
     if(place==='living'){
-      ctx.save();ctx.translate(x,y);ctx.transform(1,.45,0,1,0,0);
+      ctx.save();ctx.translate(x,y);ctx.transform(1,-.09,0,1,0,0);
       ctx.fillStyle='#674631';ctx.fillRect(-13,-11,26,22);
       ctx.fillStyle='#f9dfaa';ctx.fillRect(-11,-9,22,18);
       if(photoBitmap){
@@ -188,7 +200,7 @@
       ctx.restore();zone('frame',x-15,y-17,30,34,[2.57,.5]);
     }
     if(place!=='balcony'){
-      const [lx,ly]=project(u+.78,v,45);
+      const [lx,ly]=floorPixel(place,.78,0,45);
       ctx.fillStyle='#825d3d';ctx.fillRect(lx-1.6,ly-8,3,11);
       polygon([[lx-3,ly-5],[lx+3,ly-5],[lx+5,ly+1],[lx-5,ly+1]],model?.lights[place]?'#fff1a4':'#e8c488','#9a7652');
       if(model?.lights[place]){
@@ -200,23 +212,13 @@
     }
   }
   function drawRoom(place,now) {
-    const [u,v]=places[place].at;
-    const local=(x,y,z=0)=>project(u+x,v+y,z);
-    const [topX,topY]=local(0,0);
-    if(plates.naturalWidth){
-      const side=plates.naturalWidth/2,[tx,ty]=rooms[place].tile;
-      const plateSize=296;
-      const rear={living:.521,kitchen:.543,bedroom:.523,balcony:.468}[place];
-      ctx.drawImage(plates,side*tx,side*ty,side,side,topX-plateSize/2,topY-plateSize*rear,plateSize,plateSize);
-    }
-    wallObject(place,u,v);
-    const objects=pieces(place).map(p=>({...p,type:'piece',depth:p.x+p.y}));
-    if(place==='balcony' && !objects.some(p=>p.id==='plant' || p.id==='flowers'))
-      objects.push({id:'plant',type:'piece',x:.65,y:3.45,depth:4.1});
+    const local=(x,y,z=0)=>floorPixel(place,x,y,z);
+    wallObject(place);
+    const objects=pieces(place).map(p=>({...p,type:'piece',depth:local(p.x,p.y)[1]}));
     if(model) for(const [role,roomId] of Object.entries(model.positions)) {
       if(roomId!==place || (role!==model.role && !model.paired)) continue;
       const pos=sample(role,now), [x,y]=pos.point;
-      objects.push({role,...pos,x,y,type:'actor',depth:x+y+.09});
+      objects.push({role,...pos,x,y,type:'actor',depth:local(x,y)[1]+.3});
     }
     objects.sort((a,b)=>a.depth-b.depth);
     let moving=false;
@@ -226,9 +228,12 @@
         const plant=obj.id==='plant' || obj.id==='flowers';
         const growth=plant?Math.min(1,(model?.careTotal || 0)/12):0;
         const size=pieceSize(obj.id)*(1+growth*.26);
-        const flip=(draft?.place===place?draft.flips:model?.flips?.[place])?.[obj.slot];
-        ctx.save();ctx.translate(x,y);if(flip) ctx.scale(-1,1);
-        sprite(furniture,furnitureIds.indexOf(obj.id),4,3,0,9,size);
+        const flip=obj.flip;
+        ctx.save();ctx.translate(x,y);ctx.fillStyle='#62422932';ctx.beginPath();ctx.ellipse(0,0,size*.32,size*.08,-.12,0,Math.PI*2);ctx.fill();
+        if((panel==='decorate'||drag) && draft?.place===place && obj.key===selected){ctx.strokeStyle='#f8f0b7';ctx.lineWidth=2;ctx.stroke();}
+        ctx.restore();
+        ctx.save();ctx.translate(x,y);if(flip)ctx.scale(-1,1);if(plant && !reduced.matches)ctx.rotate(Math.sin(now/870+x)*.023);
+        sprite(furniture,furnitureIds.indexOf(obj.id),4,3,0,3,size);
         ctx.restore();
         if(plant && growth>.3){
           for(let i=0;i<Math.ceil(growth*6);i++){
@@ -240,7 +245,7 @@
         const action=obj.slot==='seat' ? (['bed','daybed'].includes(obj.id)?'sleep':'sit')
           : obj.slot==='table' ? (place==='kitchen'?'cook':'notes')
           : obj.id==='lamp'?'light':['flowers','plant'].includes(obj.id)?'water':'notes';
-        zone(action,x-size*.42,y-size*.66,size*.84,size*.75,[obj.x,obj.y],obj.slot);
+        zone(action,x-size*.42,y-size*.83,size*.84,size*.89,[obj.x,obj.y],obj.key);
         if(action==='water' && now-waterAt<1300) {
           ctx.fillStyle='#75afd1';
           for(let i=0;i<5;i++){ctx.beginPath();ctx.arc(x-8+i*4,y-35+(now-waterAt)/55+i%2*4,1.9,0,2*Math.PI);ctx.fill();}
@@ -252,7 +257,7 @@
       } else {
         const pose=obj.moving?'walk':model.actors?.[obj.role]?.pose || 'idle';
         moving ||= obj.moving;
-        const seat=objects.find(p=>p.slot==='seat');
+        const seat=objects.filter(p=>p.slot==='seat').sort((a,b)=>Math.hypot(a.x-obj.x,a.y-obj.y)-Math.hypot(b.x-obj.x,b.y-obj.y))[0];
         const seated=(pose==='sit' || pose==='sleep') && seat;
         const seatBase=seated?local(seat.x,seat.y):[x,y];
         const px=seated?seatBase[0]+(obj.role==='1'?-11:11):x;
@@ -261,24 +266,26 @@
         const away=obj.role!==model.role && !model.online?.includes(obj.role);
         if(away) ctx.globalAlpha=.64;
         ctx.fillStyle='#533f572d';ctx.beginPath();ctx.ellipse(0,1,10,3.5,0,0,Math.PI*2);ctx.fill();
-        const bob=obj.moving?Math.sin(now/82)*2:0;
-        ctx.save();if(obj.face<0)ctx.scale(-1,1);
+        const bob=reduced.matches?0:obj.moving?-Math.abs(Math.sin(now/85))*3:Math.sin(now/620+Number(obj.role))*.55;
+        ctx.save();if(obj.moving && !reduced.matches)ctx.rotate(Math.sin(now/85)*.052);if(obj.face<0)ctx.scale(-1,1);
         if(seated && pose==='sleep'){ctx.translate(0,-9);ctx.rotate(-.8);}
         const size=seated?47:49;
         if(!sprite(seated?sitting:people,model.avatars[obj.role],3,2,0,2+bob,size))
           sprite(people,model.avatars[obj.role],3,2,0,2+bob,size);
         ctx.restore();
-        if(!overview) {
+        if(!overview && currentRoom===place) {
           const label=pose==='sleep'?' · zZ':pose==='wave'?' · ♡':'';
-          ctx.scale(.69,.69);rectangleLabel(memberName(obj.role)+label,0,seated?-62:-76);
+          ctx.translate(seated?(obj.role==='1'?-5:5):0,seated?-42:-49);ctx.scale(.54,.54);rectangleLabel(memberName(obj.role)+label,0,0);
         }
         ctx.restore();
       }
     }
-    if(panel!=='decorate')for(const [to,label,point] of rooms[place].exits){
+    if(!overview && currentRoom===place && panel!=='decorate')for(const [to,label,point] of rooms[place].exits){
       const [x,y]=local(...point);
-      ctx.save();ctx.translate(x,y);ctx.scale(.67,.67);rectangleLabel('↗ '+label,0,0,'#315348');ctx.restore();
-      zone('exit',x-20,y-11,40,18,point);hits[hits.length-1].to=to;
+      const edge=28,visibleX=clamp(x,(-camera.x)/camera.scale+edge,(canvas.clientWidth-camera.x)/camera.scale-edge);
+      if(Math.abs(visibleX-x)>44)continue;
+      ctx.save();ctx.translate(visibleX,y);ctx.scale(.49,.49);rectangleLabel('↗ '+label,0,0,'#315348');ctx.restore();
+      zone('exit',visibleX-18,y-8,36,14,point);hits[hits.length-1].to=to;
     }
     if(place==='bedroom' && model?.bouquet?.step==='leave'){
       const [x,y]=local(1.7,.72);
@@ -295,81 +302,56 @@
     return inside;
   }
   function panoramaRoom(event){
-    if(!panorama)return null;
-    const box=canvas.getBoundingClientRect(), x=(event.clientX-box.left-panorama.x)/panorama.scale;
-    const y=(event.clientY-box.top-panorama.y)/panorama.scale;
-    return Object.keys(rooms).find(place=>rooms[place].areas.some(poly=>insidePolygon(x,y,poly)));
+    const {sx,sy}=worldPoint(event);
+    return Object.keys(rooms).find(place=>rooms[place].areas.some(poly=>insidePolygon(sx,sy,poly)));
   }
-  function drawOverview(w,h,now,focus=0){
-    if(!cottage.naturalWidth)return false;
-    const top=target.querySelector('.house-head').offsetHeight*.57;
-    const bottom=target.querySelector('.house-controls').offsetHeight*.85;
-    const available=Math.max(h*.48,h-top-bottom);
-    const scale=Math.min(w/500,available/750)*zoom*(1+focus*1.1);
-    const [mx,my]=rooms[currentRoom].mark;
-    panorama={scale,x:w*.5-(250+(mx-250)*focus)*scale+panX,y:top+available*.50-(375+(my-375)*focus)*scale+panY};
-    ctx.save();ctx.translate(panorama.x,panorama.y);ctx.scale(scale,scale);
-    ctx.drawImage(cottage,0,0,500,750);
-    let moving=false;
-    for(const [id,info] of Object.entries(rooms)){
-      const [ox,oy,xx,xy,yx,yy]=info.floor;
-      // At house scale the architectural map shows the furnished rooms. Only render additions
-      // to the default arrangement here; room detail always renders the full editable layout.
-      const items=model?.layoutVersions?.[id] ? pieces(id).map(p=>({...p,piece:true})) : [];
-      if(model)for(const [role,room] of Object.entries(model.positions)){
-        if(id!==room || (role!==model.role && !model.paired))continue;
-        const sampleNow=sample(role,now),[x,y]=sampleNow.point;
-        moving ||= sampleNow.moving;
-        items.push({x,y,role,moving:sampleNow.moving});
-      }
-      items.sort((a,b)=>(a.x-b.x)*xy+(a.y-b.y)*yy);
-      for(const item of items){
-        const x=ox+item.x*xx+item.y*yx, y=oy+item.x*xy+item.y*yy;
-        if(item.piece){
-          ctx.save();ctx.translate(x,y);if(model?.flips?.[id]?.[item.slot])ctx.scale(-1,1);
-          sprite(furniture,furnitureIds.indexOf(item.id),4,3,0,2,pieceSize(item.id)*.50);
-          ctx.restore();
-        } else {
-          const pose=model.actors?.[item.role]?.pose;
-          sprite(!item.moving && ['sit','sleep'].includes(pose)?sitting:people,model.avatars[item.role],3,2,x,y,36);
-        }
-      }
-      if(model?.lights[id]){
-        const g=ctx.createRadialGradient(ox,oy-26,1,ox,oy-26,55);
-        g.addColorStop(0,'#ffdb7b82');g.addColorStop(1,'#ffcf7200');ctx.fillStyle=g;ctx.fillRect(ox-55,oy-82,110,110);
-      }
-      const [x,y]=info.mark;
-      ctx.save();ctx.translate(x,y-34);ctx.scale(.90,.90);rectangleLabel(places[id].name,0,0,'#3e4e40');ctx.restore();
+  function ambience(now){
+    if(reduced.matches)return;
+    ctx.save();
+    for(let i=0;i<5;i++){
+      const t=(now/4900+i/5)%1;
+      ctx.fillStyle='rgba(252,242,217,'+(.24*Math.sin(Math.PI*t))+')';
+      ctx.beginPath();ctx.ellipse(85+Math.sin(t*4)*6,24-t*30,2+t*7,3+t*7,0,0,Math.PI*2);ctx.fill();
     }
-    ctx.restore();return moving;
+    const glow=ctx.createRadialGradient(364,354,0,364,354,16);
+    glow.addColorStop(0,'rgba(255,174,56,'+(.22+.11*Math.sin(now/160))+')');glow.addColorStop(1,'#ffb30000');
+    ctx.fillStyle=glow;ctx.fillRect(348,338,32,32);
+    ctx.restore();
   }
   function draw(now=performance.now()) {
-    cancelAnimationFrame(frame);
+    cancelAnimationFrame(frame);clearTimeout(ambientTimer);
     const {width:w,height:h}=canvas.getBoundingClientRect();
     if(!ctx || !w || !h)return;
     const ratio=Math.min(3,devicePixelRatio||1);
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);}
     ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
-    ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
-    const t=transition?Math.max(0,Math.min(1,(now-transition.start)/450)):1;
-    const ease=t*t*(3-2*t);
-    if(t>=1)transition=null;
+    if(!cottage.naturalWidth)return;
+    const end=cameraTarget(w,h);
+    camera=end;
+    if(transition){
+      const t=clamp((now-transition.start)/transition.duration,0,1),ease=t*t*t*(10+t*(-15+6*t));
+      const from=transition.from;
+      // Interpolate the viewport center in world coordinates and zoom on a logarithmic scale.
+      const scale=from.scale*Math.pow(end.scale/from.scale,ease);
+      const center=(size,k)=>((size/2-from[k])/from.scale)*(1-ease)+((size/2-end[k])/end.scale)*ease;
+      camera={scale,x:clamp(w/2-center(w,'x')*scale,w-500*scale,0),y:clamp(h/2-center(h,'y')*scale,h-750*scale,0)};
+      if(t>=1)transition=null;
+    }
+    ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
+    ctx.drawImage(cottage,0,0,500,750);ambience(now);
     hits=[];let moving=false;
-    if(overview || transition?.fromOverview){
-      const focus=transition?(overview?1-ease:ease):0;
-      moving=drawOverview(w,h,now,focus);
+    for(const place of Object.keys(rooms)){
+      const first=hits.length;moving=drawRoom(place,now)||moving;
+      for(let n=first;n<hits.length;n++)hits[n].place=place;
     }
-    if(!overview || transition && !transition.fromOverview){
-      camera=cameraTarget(w,h);
-      ctx.save();
-      if(transition)ctx.globalAlpha=overview?1-ease:ease;
-      ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
-      moving=drawRoom(currentRoom,now) || moving;
-      for(const hit of hits)hit.place=currentRoom;
-      ctx.restore();
+    if(overview && model && !transition)for(const [place,room] of Object.entries(rooms)){
+      const [x,y]=room.mark;ctx.save();ctx.translate(x,y-37);ctx.scale(.85,.85);rectangleLabel(places[place].name,0,0,'#3e4e40');ctx.restore();
     }
-    if(!camera)camera=cameraTarget(w,h);
-    if(active && (moving || transition))frame=requestAnimationFrame(draw);
+    ctx.restore();
+    if(active && !document.hidden){
+      if(moving||transition)frame=requestAnimationFrame(draw);
+      else if(!reduced.matches)ambientTimer=setTimeout(()=>draw(),150);
+    }
   }
   async function fetchAPI(path,body,signal) {
     const response=await fetch('/heart-note/api/'+path,{
@@ -412,7 +394,7 @@
       const dest=anchor(role,next), old=anchor(role,model);
       if(dest[0]===old[0] && dest[1]===old[1])continue;
       const start=sample(role,now).point;
-      trails[role]={...nav.route(start,dest,nav.layout(next.furniture[room])),start:now,face:1};
+      trails[role]={...nav.route(start,dest,pieces(room,next,false)),start:now,face:1};
     }
     model=next;
     void syncPhoto(next.frame || null);
@@ -472,9 +454,8 @@
   }
   async function visit(place) {
     if(!model || writing)return;
-    const wasOverview=overview;
     ++intent;closePanel();currentRoom=place;overview=false;notice='';
-    zoom=1;panX=panY=0;render();animateCamera(wasOverview);
+    zoom=1;panX=panY=0;render();animateCamera();
     if(model.positions[model.role]!==place && !await update({action:'move',place})) {
       if(model){currentRoom=model.positions[model.role];render();animateCamera();}
     }
@@ -516,9 +497,7 @@
     if(panel===kind){closePanel();render();draw();return;}
     closePanel();if(kind==='frame')galleryPage=0;panel=kind;notice='';
     if(kind==='decorate'){
-      const slots=model.furniture[currentRoom];
-      draft={place:currentRoom,layout:{seat:null,table:null,accent:null,...JSON.parse(JSON.stringify(slots))},
-        flips:{...model.flips?.[currentRoom]},version:model.layoutVersions?.[currentRoom]||0};
+      draft=makeDraft();selected=Object.keys(draft.items)[0]||'';slot=category(draft.items[selected]?.[0])||'seat';
     }
     if(kind==='notes'){olderNotes=[];moreNotes=model.olderNotes;}
     render();draw();
@@ -528,8 +507,9 @@
     return addButton(parent,label,selected,{command:cmd});
   }
   function render() {
+    openingState();
     const name=places[currentRoom].name;
-    target.querySelector('h2').textContent=overview?'我们的小家':name;
+    target.querySelector('.house-head h2').textContent=overview?'我们的小家':name;
     prop('overview').hidden=overview;
     prop('wardrobe').disabled=!model;
     house.classList.toggle('is-room',!overview);
@@ -540,9 +520,9 @@
     location.textContent=model.paired ? memberName(other)+(online?'在':'上次在')+places[model.positions[other]].name : '等待对方入住';
     const unread=model.notes.filter(n=>n.author!==model.role && n.seq>(model.readThrough?.[model.role]||0)).length;
     const recent=model.invite && Date.now()-Date.parse(model.invite.at)<900000;
-    status.textContent=notice || (panel?({decorate:'拖动家具或选择格子摆放',wardrobe:'选择你的造型',notes:'茶几上的纸条',frame:'从双人相册选一张照片',cook:'两个人的厨房'}[panel]):
+    status.textContent=notice || (panel?({decorate:'按住家具拖动，松手放下',wardrobe:'选择你的造型',notes:'茶几上的纸条',frame:'从双人相册选一张照片',cook:'两个人的厨房'}[panel]):
       unread?'茶几上有新的纸条':recent?(model.invite.by===model.role?'已邀请对方去':'对方请你去')+places[model.invite.place].name+'坐坐':
-      overview?'点一个房间，进去看看':currentRoom==='balcony'?plantLabel():'点地板走动，点家具互动');
+      overview?'点一个房间，进去看看':currentRoom==='balcony'?plantLabel():'点地板走动 · 点家具使用，拖动可搬家');
     roomBar.hidden=!!panel;
     for(const btn of roomBar.children)btn.setAttribute('aria-pressed',String(!overview && currentRoom===btn.dataset.room));
     tools.replaceChildren();
@@ -611,30 +591,36 @@
     button.prepend(icon);
   }
   function renderLayout() {
+    const placed=el('div',undefined,'house-strip');
+    for(const [key,[id]] of Object.entries(draft.items)){
+      const name=categories[category(id)].items.find(p=>p[0]===id)[1];
+      addButton(placed,name,selected===key,{placed:key});
+    }
+    if(placed.children.length)drawer.append(placed);
     const tabs=el('div',undefined,'house-slots');
-    for(const [key,category] of Object.entries(categories))addButton(tabs,category.name,key===slot,{slot:key});
+    for(const [key,group] of Object.entries(categories))addButton(tabs,group.name,key===slot,{slot:key});
     drawer.append(tabs);
-    const list=el('div',undefined,'house-picks furnishings'), entry=draft.layout[slot];
+    const list=el('div',undefined,'house-picks furnishings'), entry=draft.items[selected];
     for(const [id,name] of categories[slot].items)thumb(addButton(list,name,entry?.[0]===id,{item:id}),'furniture',furnitureIds.indexOf(id),4,3);
     drawer.append(list);
     const row=el('div',undefined,'house-options');
-    if(entry) {
-      const grid=el('div',undefined,'house-grid');
-      for(let i=0;i<9;i++) {
-        const x=i%3,y=Math.floor(i/3),chosen=entry[1]===x && entry[2]===y;
-        const b=addButton(grid,chosen?'●':'·',chosen,{cell:i});
-        b.setAttribute('aria-label','第'+(y+1)+'行第'+(x+1)+'格');
-      }
-      row.append(grid);command(row,'换朝向','flip');command(row,'收起家具','remove');
-    }
+    if(entry){command(row,'添一件','copy');command(row,'换朝向','flip');command(row,'收起','remove');}
     command(row,'保存布置','save');drawer.append(row);
   }
-  function arrange(x,y) {
-    if(!draft?.layout[slot])return;
-    const taken=Object.entries(draft.layout).some(([key,p])=>key!==slot && p && p[1]===x && p[2]===y);
-    if(taken)notice='这一格已经有家具了。';
-    else {draft.layout[slot]=[draft.layout[slot][0],x,y];notice='';}
-    render();draw();
+  function selectPiece(key){
+    selected=key||'';if(draft?.items[key])slot=category(draft.items[key][0]);
+  }
+  function addPiece(id){
+    const group=category(id);
+    const key=!draft.items[group]?group:Array.from({length:16},(_,n)=>'extra'+n).find(k=>!draft.items[k]);
+    if(!key){notice='房间已摆满，可以先收起一件。';return;}
+    const old=draft.items[selected];
+    const occupied=Object.values(draft.items),candidates=[];
+    for(const dx of [0,44,-44,88,-88,132,-132,176,-176])for(const dy of [0,44,-44,88,-88,132,-132,176,-176]){
+      const x=clamp((old?.[1]||180)+dx,22,378),y=clamp((old?.[2]||180)+dy,22,378);
+      if(occupied.every(v=>Math.hypot(x-v[1],y-v[2])>=42))candidates.push([x,y]);
+    }
+    draft.items[key]=[id,...(candidates[0]||[200,200]),false];selectPiece(key);
   }
   function plantLabel() {
     const growth=model.careTotal;
@@ -734,28 +720,22 @@
     drawer.append(row);
   }
   function pickFurniture(id) {
-    const entry=draft.layout[slot];
-    if(entry){draft.layout[slot]=[id,entry[1],entry[2]];}
-    else {
-      const used=new Set(Object.values(draft.layout).filter(Boolean).map(p=>p[1]+','+p[2]));
-      for(let i=0;i<9;i++){
-        const x=i%3,y=Math.floor(i/3);
-        if(!used.has(x+','+y)){draft.layout[slot]=[id,x,y];break;}
-      }
-    }
+    if(draft.items[selected] && category(draft.items[selected][0])===slot)draft.items[selected][0]=id;
+    else addPiece(id);
     render();draw();
   }
   function openOverview() {
     ++intent;closePanel();overview=true;notice='';zoom=1;panX=panY=0;render();animateCamera();
   }
   async function clickControl(data) {
+    if(data.command==='retry'){retryLoad();return;}
     if(!model)return;
     if(data.command==='close'){++intent;closePanel();notice='';render();draw();return;}
     if(writing)return;
     if(data.room){await visit(data.room);return;}
-    if(data.slot){slot=data.slot;render();return;}
+    if(data.placed && draft){selectPiece(data.placed);render();draw();return;}
+    if(data.slot && draft){slot=data.slot;selectPiece(Object.keys(draft.items).find(k=>category(draft.items[k][0])===slot));render();draw();return;}
     if(data.item && draft){pickFurniture(data.item);return;}
-    if(data.cell!==undefined && draft){const i=Number(data.cell);arrange(i%3,Math.floor(i/3));return;}
     if(data.avatar!==undefined){await update({action:'avatar',avatar:Number(data.avatar)});return;}
     if(data.photo){if(await update({action:'frame',photo:data.photo})){closePanel();render();draw();}return;}
     if(data.reply){reply=[...model.notes,...olderNotes].find(n=>n.seq===Number(data.reply));noteKey='';render();drawer.querySelector('textarea').focus();return;}
@@ -778,10 +758,11 @@
     if(cmd==='wave'){closePanel();render();await walk(anchor(model.role),'wave');return;}
     if(cmd==='invite'){await update({action:'invite',place:currentRoom,id:uid()});return;}
     if(cmd==='serve'){await update({action:'cook',id:model.supper.id,dish:model.supper.dish,step:'serve'});return;}
-    if(cmd==='flip' && draft){draft.flips[slot]=!draft.flips[slot];draw();return;}
-    if(cmd==='remove' && draft){draft.layout[slot]=null;render();draw();return;}
+    if(cmd==='copy' && draft?.items[selected]){addPiece(draft.items[selected][0]);render();draw();return;}
+    if(cmd==='flip' && draft?.items[selected]){draft.items[selected][3]=!draft.items[selected][3];draw();return;}
+    if(cmd==='remove' && draft){delete draft.items[selected];selectPiece(Object.keys(draft.items)[0]);render();draw();return;}
     if(cmd==='save' && draft){
-      if(await update({action:'layout',place:currentRoom,layout:draft.layout,flips:draft.flips,version:draft.version})){
+      if(await update({action:'arrange',place:currentRoom,pieces:draft.items,version:draft.version})){
         closePanel();notice='布置已保存。';render();draw();
       }return;
     }
@@ -815,59 +796,77 @@
   function hitAt(p) {
     return [...hits].reverse().find(h=>h.place===currentRoom && p.sx>=h.x && p.sx<=h.x+h.w && p.sy>=h.y && p.sy<=h.y+h.h);
   }
-  function boundPan(){
-    const rect=canvas.getBoundingClientRect();
-    panX=Math.max(-rect.width*.46*zoom,Math.min(rect.width*.46*zoom,panX));
-    panY=Math.max(-rect.height*.46*zoom,Math.min(rect.height*.46*zoom,panY));
-  }
   function pinchDistance(){
-    const [a,b]=Array.from(pointers.values());
-    return Math.hypot(a.x-b.x,a.y-b.y);
+    const [a,b]=Array.from(pointers.values());return Math.hypot(a.x-b.x,a.y-b.y);
+  }
+  function cancelDrag(){
+    if(drag && draft){draft.items[drag.key]=drag.original;if(!panel)draft=null;}
+    drag=null;
+  }
+  function zoomAt(next,x,y){
+    const rect=canvas.getBoundingClientRect(),world=worldPoint({clientX:x,clientY:y});
+    zoom=clamp(next,1,2.6);
+    const nextCamera=cameraTarget(rect.width,rect.height);
+    panX+=x-rect.left-nextCamera.x-world.sx*nextCamera.scale;
+    panY+=y-rect.top-nextCamera.y-world.sy*nextCamera.scale;
+    draw();
   }
   canvas.addEventListener('pointerdown',e=>{
-    if(!active || !model || writing || transition)return;
-    canvas.setPointerCapture(e.pointerId);
-    pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-    if(pointers.size===2){drag=null;gesture={pinch:Math.max(1,pinchDistance()),zoom,moved:true};return;}
+    if(!active || !model || writing || transition || !camera)return;
+    canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(pointers.size===2){
+      cancelDrag();gesture={pinch:Math.max(1,pinchDistance()),zoom,moved:true};return;
+    }
     if(pointers.size!==1)return;
-    gesture={x:e.clientX,y:e.clientY,panX,panY,moved:false};
-    if(panel==='decorate'){
-      const hit=hitAt(worldPoint(e));
-      if(hit?.slot){slot=hit.slot;drag={pointer:e.pointerId};render();}
+    const p=worldPoint(e),hit=overview?null:hitAt(p);
+    gesture={x:e.clientX,y:e.clientY,panX,panY,moved:false,hit};
+    if(hit?.slot && (!panel || panel==='decorate')){
+      if(!draft)draft=makeDraft();
+      selectPiece(hit.slot);
+      drag={key:hit.slot,original:[...draft.items[hit.slot]],x:p.x,y:p.y};
+      if(panel)render();draw();
     }
   });
   canvas.addEventListener('pointermove',e=>{
     if(!pointers.has(e.pointerId) || !gesture)return;
     pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(gesture.pinch && pointers.size===2){
-      zoom=Math.max(.85,Math.min(2.4,gesture.zoom*pinchDistance()/gesture.pinch));boundPan();draw();return;
+      const [a,b]=Array.from(pointers.values());
+      zoomAt(gesture.zoom*pinchDistance()/gesture.pinch,(a.x+b.x)/2,(a.y+b.y)/2);return;
     }
     if(gesture.pinch)return;
     const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
-    if(!gesture.moved && Math.hypot(dx,dy)<7)return;
+    if(!gesture.moved && Math.hypot(dx,dy)<6)return;
     gesture.moved=true;
-    if(drag && panel==='decorate'){
-      const p=worldPoint(e),[u,v]=places[currentRoom].at;
-      if(roomAt(p)===currentRoom)arrange(Math.min(2,Math.max(0,Math.round((p.x-u-.78)/1.13))),
-                                        Math.min(2,Math.max(0,Math.round((p.y-v-.82)/1.02))));
-    }else {panX=gesture.panX+dx;panY=gesture.panY+dy;boundPan();draw();}
+    if(drag && draft){
+      const p=worldPoint(e),item=draft.items[drag.key];
+      item[1]=clamp(Math.round(drag.original[1]+(p.x-drag.x)*100),22,378);
+      item[2]=clamp(Math.round(drag.original[2]+(p.y-drag.y)*100),22,378);draw();
+    }else{panX=gesture.panX+dx;panY=gesture.panY+dy;draw();}
   });
-  canvas.addEventListener('pointerup',e=>{
+  canvas.addEventListener('pointerup',async e=>{
     if(!pointers.delete(e.pointerId))return;
-    const tap=gesture && !gesture.moved && !drag;
+    const last=gesture,placed=drag && last?.moved;
     if(!pointers.size)gesture=null;
     drag=null;
-    if(!tap || !active || writing || panel==='decorate')return;
+    if(!active || writing || !last)return;
+    if(placed && !panel && draft){
+      const pending=draft,stamp=generation;
+      const ok=await update({action:'arrange',place:pending.place,pieces:pending.items,version:pending.version});
+      if(stamp===generation && draft===pending){draft=null;if(ok)notice='家具已放好。';render();draw();}
+      return;
+    }
+    if(!panel)draft=null;
+    if(last.moved || panel==='decorate')return;
     if(panel){++intent;closePanel();render();return;}
     if(overview){const room=panoramaRoom(e);if(room)void visit(room);return;}
-    const p=worldPoint(e), hit=hitAt(p);
-    if(hit){interact(hit);return;}
-    if(roomAt(p)===currentRoom){const [u,v]=places[currentRoom].at;void walk([p.x-u,p.y-v]);}
+    if(last.hit){interact(last.hit);return;}
+    const p=worldPoint(e);
+    if(p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4)void walk([p.x,p.y]);
   });
-  canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);gesture=null;drag=null;});
+  canvas.addEventListener('pointercancel',e=>{pointers.delete(e.pointerId);cancelDrag();gesture=null;draw();});
   canvas.addEventListener('wheel',e=>{
-    if(!model)return;e.preventDefault();
-    zoom=Math.max(.85,Math.min(2.4,zoom*Math.exp(-e.deltaY*.0015)));boundPan();draw();
+    if(!model || !camera || transition)return;e.preventDefault();zoomAt(zoom*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY);
   },{passive:false});
   function switchActivity(next,platform='') {
     next=typeof next==='string' && /^[A-Za-z0-9_-]{43}$/.test(next)?next:'';
@@ -876,13 +875,38 @@
     clearTimeout(timer);if(poll)poll.abort();poll=null;writing=false;
     active=!!next;credential=next;nativePlatform=platform;target.querySelector('.house-controls').disabled=false;
     model=null;markingRead=0;photoKey='';photoBitmap=null;noteText='';noteKey='';olderNotes=[];trails={};notice='';
-    overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
+    camera=null;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
     if(active)void read();
   }
   if(standalone)window.heartHomeNative=(token,platform)=>switchActivity(token,['ios','android'].includes(platform)?platform:'');
   else window.addEventListener('heart-home-visibility',e=>{let token='';try{if(e.detail?.visible)token=localStorage.getItem('heart-note-session');}catch{}switchActivity(token);});
-  document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden){if(poll)poll.abort();}else if(active)void read();});
-  for(const sheet of [people,furniture,sitting,cottage,plates])sheet.onload=()=>draw();
+  document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden){if(poll)poll.abort();}else if(active){draw();void read();}});
+  const assets=[people,furniture,sitting,cottage], opening=house.querySelector('.house-opening');
+  const ready=new Set(),failed=new Set();
+  function openingState(){
+    const value=ready.size+Number(!!model),finished=value===5;
+    opening.classList.toggle('entered',finished);
+    opening.setAttribute('aria-hidden',String(finished));opening.querySelector('progress').value=value;
+    const problem=failed.size>0 || (!model && !!notice);
+    opening.querySelector('button').hidden=!problem;
+    opening.querySelector('p').textContent=failed.size?'有素材未能载入':notice && !model?'正在重新连接小家…':
+      ready.size<4?'准备房间和家具…':model?'欢迎回家':'正在取回你们的布置…';
+  }
+  function track(img){
+    const source=img.src;
+    const loaded=async()=>{
+      try{if(img.decode)await img.decode();if(img.src!==source)return;ready.add(img);failed.delete(img);}
+      catch{if(img.src===source)failed.add(img);}
+      draw();openingState();
+    };
+    img.onload=loaded;img.onerror=()=>{failed.add(img);openingState();};
+    if(img.complete){if(img.naturalWidth)void loaded();else img.onerror();}
+  }
+  function retryLoad(){
+    for(const img of [...failed]){failed.delete(img);const url=new URL(img.src);url.searchParams.set('r',Date.now());img.src=url.href;track(img);}
+    if(active && !poll)void read();openingState();
+  }
+  assets.forEach(track);
   if(window.ResizeObserver)new ResizeObserver(()=>draw()).observe(canvas);else window.addEventListener('resize',()=>draw());
   render();draw();
 })();

@@ -96,6 +96,7 @@ class LittleHomes:
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
             "avatars": avatars, "boyRole": boy, "identityKnown": "boyRole" in model,
             "careTotal": model["careTotal"], "invite": model.get("invite"),
+            "decor": model.get("decor", {}),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
             "layoutVersions": model.get("layoutVersions", {}), "supper": model.get("supper"),
             "frame": model.get("frame") if self._photos(db, room, model.get("frame")) else None,
@@ -145,12 +146,41 @@ class LittleHomes:
             occupied.add(cell)
         return layout, flips
 
+    def _arrange(self, model, snapshot, body, place):
+        if type(body.get("version")) is not int or body["version"] != snapshot["layoutVersions"].get(place, 0):
+            raise HomeError("house_layout_changed")
+        items = body.get("pieces")
+        if not isinstance(items, dict) or len(items) > 19:
+            raise HomeError()
+        legacy = {slot: None for slot in FURNITURE}
+        flips, occupied = {}, set()
+        all_ids = {item for group in FURNITURE.values() for item in group}
+        for key in sorted(items):
+            item = items[key]
+            if key not in FURNITURE and not re.fullmatch(r"extra(?:[0-9]|1[0-5])", key):
+                raise HomeError()
+            if (not isinstance(item, list) or len(item) != 4 or not isinstance(item[0], str)
+                    or item[0] not in FURNITURE.get(key, all_ids) or type(item[3]) is not bool
+                    or any(type(p) is not int or not 22 <= p <= 378 for p in item[1:3])):
+                raise HomeError()
+            if key in legacy:
+                x,y = item[1:3]
+                cells = ((col,row) for col in range(3) for row in range(3) if (col,row) not in occupied)
+                cell = min(cells, key=lambda p: (78+113*p[0]-x)**2 + (82+102*p[1]-y)**2)
+                legacy[key] = [item[0], *cell]
+                flips[key] = item[3]
+                occupied.add(cell)
+        model.setdefault("decor", {})[place] = items
+        model.setdefault("furniture", {})[place] = legacy
+        model.setdefault("flips", {})[place] = flips
+        model.setdefault("layoutVersions", {})[place] = body["version"] + 1
+
     def change(self, member, body):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "walk", "layout", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy"):
+        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy"):
             raise HomeError()
-        if kind in ("move", "light", "furnish", "invite", "walk", "layout") and place not in ROOMS:
+        if kind in ("move", "light", "furnish", "invite", "walk", "layout", "arrange") and place not in ROOMS:
             raise HomeError()
         if kind == "light" and type(body.get("on")) is not bool:
             raise HomeError()
@@ -176,6 +206,8 @@ class LittleHomes:
             role = self._role(db, member["id"], room)
             model, snapshot = self._view(db, room, role)
             before = json.dumps(model, sort_keys=True)
+            old_seats = {k:v for k,v in model.get("decor", {}).get(place, {}).items()
+                         if v[0] in FURNITURE["seat"]} if isinstance(place, str) else {}
             mutated = False
             if kind in ("move", "walk"):
                 model["positions"][role] = place
@@ -184,6 +216,8 @@ class LittleHomes:
                     actors[role] = {key: body[key] for key in ("x", "y", "pose")}
                 else:
                     actors.pop(role, None)
+            elif kind == "arrange":
+                self._arrange(model, snapshot, body, place)
             elif kind == "layout":
                 layout, flips = self._layout(body)
                 version = snapshot["layoutVersions"].get(place, 0)
@@ -279,17 +313,30 @@ class LittleHomes:
                         "id": body["id"], "by": role, "place": place,
                         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     }
-            if kind in ("layout", "furnish"):
+            if kind in ("layout", "furnish") and place in model.get("decor", {}):
+                # A previous client edited grid slots. Keep precise placements it didn't touch.
+                decor = model["decor"][place]
+                for key, item in model["furniture"][place].items():
+                    flipped = model.get("flips", {}).get(place, {}).get(key, False)
+                    if item != snapshot["furniture"][place].get(key):
+                        if item:
+                            decor[key] = [item[0],78+113*item[1],82+102*item[2],flipped]
+                        else:
+                            decor.pop(key, None)
+                    elif key in decor:
+                        decor[key][3] = flipped
+            if kind in ("layout", "furnish", "arrange"):
                 previous_seat = snapshot["furniture"][place].get("seat")
                 current_seat = model["furniture"][place].get("seat", previous_seat)
-                if previous_seat != current_seat:
+                new_seats = {k:v for k,v in model.get("decor", {}).get(place, {}).items() if v[0] in FURNITURE["seat"]}
+                if previous_seat != current_seat or old_seats != new_seats:
                     for resident, actor in model.get("actors", {}).items():
                         if model["positions"].get(resident) == place and actor["pose"] in ("sit", "sleep"):
                             actor["pose"] = "idle"
             updated = json.dumps(model, sort_keys=True)
             if mutated or before != updated:
                 events = {"water": "给院子浇了水", "frame": "换了客厅相框" if model.get("frame") else "收起了相片",
-                          "note": "在茶几上留了一张纸条", "layout": "重新布置了房间",
+                          "note": "在茶几上留了一张纸条", "layout": "重新布置了房间", "arrange": "重新布置了房间",
                           "cook": "备好了食材" if body.get("step") == "prepare" else "把热菜端上了桌",
                           "enjoy": "尝了你们一起做的菜",
                           "bouquet": "给对方在床头留了一束花" if body.get("step") == "leave" else "收下了床头的花束"}
