@@ -54,13 +54,10 @@ jobs:
         run: |
           set -euo pipefail
           device=$(xcrun simctl list devices available --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime in reversed(sorted(devices)) for device in devices[runtime] if device["name"].startswith("iPhone")))')
-          bundle="$RUNNER_TEMP/HeartNote.app"
-          mkdir -p "$bundle" "$RUNNER_TEMP/ios-smoke"
-          cp ios/Info.plist ios/AppIcon*.png "$bundle/"
-          plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' "$bundle/Info.plist"
+          mkdir -p "$RUNNER_TEMP/ios-smoke"
           cp -R ios "$RUNNER_TEMP/sim-source"
           sed -i '' 's@https://royalgc.fun/heart-note/api@http://127.0.0.1:18317/heart-note/api@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
-          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$bundle/Info.plist"
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Info.plist"
           export HEART_SMOKE_DB="$RUNNER_TEMP/smoke.sqlite3"
           session=$(PYTHONPATH=server python3 - <<'PY'
           from app import Store
@@ -81,20 +78,25 @@ jobs:
           python3 server/app.py --port 18317 --db "$HEART_SMOKE_DB" &
           relay=$!
           trap 'kill "$relay" 2>/dev/null || true' EXIT
-          xcrun --sdk iphonesimulator swiftc \
-            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
-            -target "$(uname -m)-apple-ios15.0-simulator" -O -emit-executable -parse-as-library \
-            "$RUNNER_TEMP"/sim-source/*.swift -o "$bundle/HeartNote"
-          codesign --force --sign - "$bundle"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl install "$device" "$bundle"
-          launch=$(SIMCTL_CHILD_TZ=UTC xcrun simctl launch "$device" fun.royalgc.heartnote -heart-note-native-token "$session" -heart-note-native-migration-v24 YES)
-          echo "$launch"
-          pid=${launch##*: }
-          sleep 8
-          kill -0 "$pid"
-          xcrun simctl io "$device" screenshot "$RUNNER_TEMP/ios-smoke/heart-note.png"
+          mkdir -p "$RUNNER_TEMP/tests"
+          cp ops/ios-ui/project.yml "$RUNNER_TEMP/project.yml"
+          cp ops/ios-ui/ChatControls.swift "$RUNNER_TEMP/tests/"
+          printf 'let fixtureSession = "%s"\n' "$session" > "$RUNNER_TEMP/tests/Fixture.swift"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          (cd "$RUNNER_TEMP" && xcodegen generate)
+          xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/chat-controls.xcresult" --output-path "$RUNNER_TEMP/chat-attachments"
+          python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          tmp = Path(os.environ['RUNNER_TEMP'])
+          directory = tmp/'chat-attachments'
+          manifest = json.loads((directory/'manifest.json').read_text())
+          matches = [a for record in manifest for a in record.get('attachments', []) if 'chat-times' in a.get('suggestedHumanReadableName', '')]
+          assert len(matches) == 1, sorted(p.name for p in directory.iterdir())
+          shutil.copyfile(directory/matches[0]['exportedFileName'], tmp/'ios-smoke'/'heart-note.png')
+          PY
           cat > "$RUNNER_TEMP/verify-times.swift" <<'SWIFT'
           import Foundation
           import Vision
@@ -111,14 +113,6 @@ jobs:
           }
           SWIFT
           swift "$RUNNER_TEMP/verify-times.swift" "$RUNNER_TEMP/ios-smoke/heart-note.png"
-          mkdir -p "$RUNNER_TEMP/tests"
-          cp ops/ios-ui/project.yml "$RUNNER_TEMP/project.yml"
-          cp ops/ios-ui/ChatControls.swift "$RUNNER_TEMP/tests/"
-          printf 'let fixtureSession = "%s"\n' "$session" > "$RUNNER_TEMP/tests/Fixture.swift"
-          cp "$bundle/Info.plist" "$RUNNER_TEMP/sim-source/Info.plist"
-          command -v xcodegen >/dev/null || brew install xcodegen
-          (cd "$RUNNER_TEMP" && xcodegen generate)
-          xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
           python3 - <<'PY'
           import os, sqlite3
           with sqlite3.connect(os.environ['HEART_SMOKE_DB']) as db:

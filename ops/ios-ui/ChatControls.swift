@@ -8,9 +8,17 @@ final class ChatControls: XCTestCase {
     func testComposerAndMissButton() {
         let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
         app.launchArguments = ["-heart-note-native-token", fixtureSession, "-heart-note-native-migration-v24", "YES"]
+        app.launchEnvironment["TZ"] = "UTC"
         app.launch()
+        app.activate()
         let miss = app.buttons["chat.miss"]
         XCTAssertTrue(miss.waitForExistence(timeout: 20))
+        let dated = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", ":56")).firstMatch
+        XCTAssertTrue(dated.waitForExistence(timeout: 12))
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "chat-times"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
         let input = app.textFields.firstMatch
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
