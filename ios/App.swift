@@ -42,7 +42,7 @@ private final class ChatScriptBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-private final class InboxController: UIViewController, WKNavigationDelegate, PHPickerViewControllerDelegate, AVAudioRecorderDelegate {
+private final class InboxController: UIViewController, WKNavigationDelegate, PHPickerViewControllerDelegate, AVAudioRecorderDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
     private let inbox = URL(string: "https://royalgc.fun/heart-note/")!
     private let notifications = URL(string: "https://royalgc.fun/heart-note/notifications.html")!
     private let paper = UIColor(red: 1, green: 0.966, blue: 0.946, alpha: 1)
@@ -77,6 +77,7 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
         configuration.userContentController.add(bridge, name: "heartFeedback")
         configuration.userContentController.add(bridge, name: "heartPhotoSave")
         configuration.userContentController.add(bridge, name: "heartPhotoPick")
+        configuration.userContentController.add(bridge, name: "heartMealCamera")
         configuration.userContentController.add(bridge, name: "heartVoice")
         configuration.userContentController.add(bridge, name: "heartNotifications")
         configuration.userContentController.addUserScript(WKUserScript(
@@ -253,6 +254,8 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
             savePhoto(message.body)
         } else if message.name == "heartPhotoPick" {
             pickPhoto(message.body)
+        } else if message.name == "heartMealCamera", message.body as? String == "meal" {
+            openMealCamera()
         } else if message.name == "heartVoice", let action = message.body as? String {
             if action == "start" { startVoice() }
             if action == "stop" { finishVoice(cancelled: false) }
@@ -357,7 +360,7 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
     }
 
     private func pickPhoto(_ payload: Any) {
-        guard let purpose = payload as? String, purpose == "chat" || purpose == "wallpaper",
+        guard let purpose = payload as? String, ["chat", "wallpaper", "vault", "meal"].contains(purpose),
               presentedViewController == nil else { return }
         pickerPurpose = purpose
         var configuration = PHPickerConfiguration()
@@ -372,8 +375,11 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         picker.dismiss(animated: true)
-        guard let provider = results.first?.itemProvider else { return }
         let purpose = pickerPurpose
+        guard let provider = results.first?.itemProvider else {
+            sendWebEvent("heart-note-native-photo", detail: ["purpose": purpose, "cancelled": true])
+            return
+        }
         let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
         guard let type else {
             sendWebEvent("heart-note-native-photo", detail: ["purpose": purpose, "error": "读取不到这张照片。"])
@@ -388,6 +394,82 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
                 self.sendWebEvent("heart-note-native-photo", detail: ["purpose": purpose, "error": "这张照片无法转换，请换一张试试。"])
             }
         }
+    }
+
+    private func openMealCamera() {
+        guard presentedViewController == nil else { return }
+        guard UIImagePickerController.isSourceTypeAvailable(.camera) else {
+            sendWebEvent("heart-note-native-photo", detail: ["purpose": "meal", "error": "相机暂时不可用，可以从相册选照片。"])
+            return
+        }
+        let permission = AVCaptureDevice.authorizationStatus(for: .video)
+        if permission == .authorized {
+            showMealCamera()
+        } else if permission == .notDetermined {
+            AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if granted { self.showMealCamera() }
+                    else { self.mealCameraDenied() }
+                }
+            }
+        } else {
+            mealCameraDenied()
+        }
+    }
+
+    private func mealCameraDenied() {
+        sendWebEvent("heart-note-native-photo", detail: ["purpose": "meal", "error": "请在系统设置中允许相机权限，或从相册选择照片。"])
+    }
+
+    private func showMealCamera() {
+        guard presentedViewController == nil else { return }
+        let camera = UIImagePickerController()
+        camera.delegate = self
+        camera.sourceType = .camera
+        camera.mediaTypes = [UTType.image.identifier]
+        camera.cameraCaptureMode = .photo
+        camera.modalPresentationStyle = .fullScreen
+        browser.endEditing(true)
+        present(camera, animated: true)
+    }
+
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated: true)
+        sendWebEvent("heart-note-native-photo", detail: ["purpose": "meal", "cancelled": true])
+    }
+
+    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+        let photo = info[.originalImage] as? UIImage
+        picker.dismiss(animated: true) { [weak self] in
+            guard let self else { return }
+            guard let photo, let payload = self.mealJPEG(photo) else {
+                self.sendWebEvent("heart-note-native-photo", detail: ["purpose": "meal", "error": "没有读到照片，请重新拍摄。"])
+                return
+            }
+            self.sendWebEvent("heart-note-native-photo", detail: ["purpose": "meal", "mime": "image/jpeg",
+                "data": payload.base64EncodedString(), "name": "meal.jpg"])
+        }
+    }
+
+    private func mealJPEG(_ photo: UIImage) -> Data? {
+        let longestEdge = max(photo.size.width, photo.size.height)
+        guard longestEdge > 0 else { return nil }
+        for maximum in [CGFloat(2000), 1300, 850] {
+            let ratio = min(1, maximum / longestEdge)
+            let size = CGSize(width: max(1, (photo.size.width * ratio).rounded()),
+                              height: max(1, (photo.size.height * ratio).rounded()))
+            let format = UIGraphicsImageRendererFormat()
+            format.opaque = true
+            format.scale = 1
+            let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                photo.draw(in: CGRect(origin: .zero, size: size))
+            }
+            if let data = rendered.jpegData(compressionQuality: 0.83), data.count <= 3 * 1024 * 1024 {
+                return data
+            }
+        }
+        return nil
     }
 
     private nonisolated static func compatibleJPEG(at url: URL, purpose: String) -> Data? {
