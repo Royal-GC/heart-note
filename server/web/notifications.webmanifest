@@ -1,0 +1,15 @@
+{
+  "id": "/heart-note/notify/",
+  "lang": "zh-CN",
+  "name": "心上铃提醒",
+  "short_name": "心上铃提醒",
+  "start_url": "/heart-note/notifications.html",
+  "scope": "/heart-note/",
+  "display": "standalone",
+  "background_color": "#fff8f3",
+  "theme_color": "#fff8f3",
+  "icons": [
+    { "src": "/heart-note/push-icon.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/heart-note/push-icon-large.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

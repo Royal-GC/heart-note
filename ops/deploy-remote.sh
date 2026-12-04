@@ -66,10 +66,12 @@ trap rollback ERR
 
 install -d -m 0755 "$home" "$home/releases" "$target" "$target/web"
 install -m 0644 "$stage/server/app.py" "$target/app.py"
-for asset in index.html app.js style.css; do
+install -m 0644 "$stage/server/heart_push.py" "$target/heart_push.py"
+for asset in index.html app.js style.css push.js push.css sw.js notifications.html notifications.webmanifest heart-note.webmanifest push-icon.png push-icon-large.png; do
     install -m 0644 "$stage/server/web/$asset" "$target/web/$asset"
 done
 /usr/bin/python3 -I -B -c 'import sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/app.py"
+/usr/bin/python3 -I -B -c 'import cryptography, sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/heart_push.py"
 systemd-analyze verify "$stage/ops/heart-note.service"
 
 nginx_changed=0

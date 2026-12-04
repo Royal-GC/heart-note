@@ -8,7 +8,7 @@ DynamicUser=yes
 StateDirectory=heart-note
 StateDirectoryMode=0700
 WorkingDirectory=/opt/heart-note/current
-ExecStart=/usr/bin/python3 -I -B /opt/heart-note/current/app.py --host 127.0.0.1 --port 8317 --db /var/lib/heart-note/heart-note.sqlite3
+ExecStart=/usr/bin/python3 -E -s -B /opt/heart-note/current/app.py --host 127.0.0.1 --port 8317 --db /var/lib/heart-note/heart-note.sqlite3 --push-key /var/lib/heart-note/web-push.pem
 Restart=on-failure
 RestartSec=2s
 UMask=0077
@@ -20,7 +20,7 @@ ProtectHome=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 TasksMax=128
 
 [Install]

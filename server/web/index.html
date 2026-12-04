@@ -2,13 +2,17 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="theme-color" content="#fff8f3">
   <meta name="referrer" content="no-referrer">
   <meta name="robots" content="noindex, nofollow">
   <title>心上铃</title>
+  <link rel="manifest" href="heart-note.webmanifest">
+  <link rel="apple-touch-icon" href="push-icon.png">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="push.css">
   <script src="app.js" defer></script>
+  <script src="push.js" defer></script>
 </head>
 <body>
   <main class="shell">
@@ -69,9 +73,6 @@
 
         <div class="quick" aria-label="快捷消息">
           <button class="quick-miss" type="button" data-send="miss" disabled><span aria-hidden="true">♡</span> 想你了</button>
-          <button type="button" data-send="hug" disabled><span aria-hidden="true">✿</span> 抱抱</button>
-          <button type="button" data-send="goodnight" disabled><span aria-hidden="true">☾</span> 晚安</button>
-          <button type="button" data-send="home" disabled><span aria-hidden="true">⌂</span> 到家啦</button>
         </div>
 
         <div class="thread">
@@ -90,9 +91,11 @@
             <div><span id="reply-caption"></span><p id="reply-text"></p></div>
             <button type="button" id="reply-close" class="icon-button" aria-label="取消引用">×</button>
           </div>
-          <div class="emoji-picker" id="emoji-picker" role="group" aria-label="表情" hidden></div>
+          <div class="voice-tray" id="voice-tray" hidden><output aria-live="polite" id="voice-duration"></output><button type="button" class="secondary" id="voice-cancel">取消</button></div>
           <form id="note-form" class="note-form">
-            <button type="button" id="emoji-toggle" class="icon-button emoji-toggle" aria-label="表情" aria-controls="emoji-picker" aria-expanded="false" disabled>☺</button>
+            <button type="button" id="voice-toggle" class="icon-button voice-toggle" aria-label="录音" aria-pressed="false" disabled><span class="mic-icon" aria-hidden="true"></span></button>
+            <button type="button" id="photo-pick" class="icon-button photo-pick" aria-label="发送照片" disabled>▧</button>
+            <input type="file" id="photo-input" accept="image/*" hidden>
             <div class="input-wrap">
               <label class="sr-only" for="note">聊天消息</label>
               <textarea id="note" rows="1" maxlength="2000" placeholder="说点什么…" disabled></textarea>
@@ -102,7 +105,50 @@
           </form>
         </div>
       </section>
+
+      <section class="tab-page album" id="album" aria-labelledby="album-title" hidden>
+        <header class="tab-head"><h2 id="album-title">照片</h2><button type="button" class="secondary" id="album-send">发照片</button></header>
+        <p id="album-empty" class="album-empty" hidden>你们发送过的照片会出现在这里。</p>
+        <ul id="album-list" class="album-list"></ul>
+        <button type="button" class="older" id="album-older" hidden>向前查找照片</button>
+      </section>
+
+      <section class="tab-page settings-page" id="settings-panel" aria-labelledby="settings-title" hidden>
+        <header class="tab-head"><h2 id="settings-title">设置</h2></header>
+        <section class="paper settings-group" aria-labelledby="appearance-title">
+          <h3 id="appearance-title">聊天外观</h3>
+          <label for="font-setting">消息字号</label>
+          <select id="font-setting"><option value="small">小</option><option value="normal">默认</option><option value="large">大</option><option value="larger">特大</option></select>
+          <label for="background-setting">聊天壁纸</label>
+          <select id="background-setting"><option value="petals">玫瑰信笺</option><option value="moon">月夜</option><option value="leaf">午后花园</option><option value="plain">素笺</option><option value="color">自选颜色</option><option value="photo">本地照片</option></select>
+          <div class="wallpaper-option" id="wallpaper-color-row" hidden><label for="wallpaper-color">选择颜色</label><input type="color" id="wallpaper-color" value="#f5e2e7"></div>
+          <div class="wallpaper-option" id="wallpaper-photo-row" hidden><p>壁纸仅保存在本机</p><button type="button" class="secondary" id="wallpaper-pick">选择照片</button><input type="file" id="wallpaper-input" accept="image/*" hidden></div>
+          <label for="density-setting">气泡间距</label>
+          <select id="density-setting"><option value="compact">紧凑</option><option value="spacious">舒展</option></select>
+          <label class="setting-check"><input type="checkbox" id="metadata-setting" checked> 显示时间和已读状态</label>
+        </section>
+        <section class="paper settings-group" aria-labelledby="alerts-title">
+          <h3 id="alerts-title">通知与反馈</h3>
+          <label class="setting-check"><input type="checkbox" id="haptics-setting" checked> 触感反馈</label>
+          <button type="button" id="notify-enable" class="secondary">开启消息通知</button>
+        </section>
+      </section>
+
+      <nav class="bottom-tabs" id="bottom-tabs" aria-label="主要导航" hidden>
+        <button type="button" data-tab="chat" aria-controls="chat" aria-current="page"><span class="tab-icon chat-icon" aria-hidden="true"></span>聊天</button>
+        <button type="button" data-tab="album" aria-controls="album"><span class="tab-icon album-icon" aria-hidden="true"></span>照片</button>
+        <button type="button" data-tab="settings" aria-controls="settings-panel"><span class="tab-icon settings-icon" aria-hidden="true">⚙</span>设置</button>
+      </nav>
     </section>
+
+    <div class="photo-overlay" id="photo-preview" role="dialog" aria-modal="true" aria-label="照片预览" hidden>
+      <button type="button" class="icon-button photo-close" id="photo-close" aria-label="关闭预览">×</button>
+      <img id="photo-full" alt="聊天照片">
+      <button type="button" class="secondary" id="photo-save">保存照片</button>
+    </div>
+    <div class="confirm-overlay" id="retract-confirm" role="alertdialog" aria-modal="true" aria-labelledby="retract-title" hidden>
+      <div class="paper confirm-card"><h2 id="retract-title">撤回这条消息？</h2><div><button type="button" class="secondary" id="retract-cancel">取消</button><button type="button" class="secondary" id="retract-accept">撤回</button></div></div>
+    </div>
 
     <p class="feedback" id="feedback" aria-live="polite" hidden></p>
   </main>

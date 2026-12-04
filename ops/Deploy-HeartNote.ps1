@@ -22,9 +22,18 @@ $remoteBundle = "/tmp/heart-note-$releaseId.tar.gz"
 $packageRoot = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $files = @(
     'server/app.py',
+    'server/heart_push.py',
     'server/web/index.html',
     'server/web/app.js',
     'server/web/style.css',
+    'server/web/push.js',
+    'server/web/push.css',
+    'server/web/sw.js',
+    'server/web/notifications.html',
+    'server/web/notifications.webmanifest',
+    'server/web/heart-note.webmanifest',
+    'server/web/push-icon.png',
+    'server/web/push-icon-large.png',
     'ops/deploy-remote.sh',
     'ops/heart-note.service',
     'ops/nginx-heart-note.conf',

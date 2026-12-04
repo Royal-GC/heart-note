@@ -1,4 +1,6 @@
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -12,6 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Condition
+from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -20,6 +23,13 @@ MESSAGE_LIMIT = 100
 MESSAGE_PAGE_MAX_BYTES = 235 * 1024
 MESSAGE_PAGE_ENVELOPE_BYTES = 256
 BODY_LIMIT = 16 * 1024
+PHOTO_LIMIT = 3 * 1024 * 1024
+PHOTO_BODY_LIMIT = (4 * ((PHOTO_LIMIT + 2) // 3)) + 2048
+PHOTO_ROOM_QUOTA = 50 * 1024 * 1024
+VOICE_LIMIT = 2 * 1024 * 1024
+VOICE_BODY_LIMIT = (4 * ((VOICE_LIMIT + 2) // 3)) + 2048
+VOICE_ROOM_QUOTA = 25 * 1024 * 1024
+RETRACTION_PAGE_LIMIT = 200
 SQLITE_MAX_INTEGER = (1 << 63) - 1
 TYPING_TTL = 5.5
 SHANGHAI_TIME = timezone(timedelta(hours=8))
@@ -28,6 +38,9 @@ INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 INVITE_PATTERN = re.compile(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}")
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 MESSAGE_KINDS = {"miss", "hug", "goodnight", "home", "note"}
+PHOTO_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+VOICE_MIME_TYPES = {"audio/mp4", "audio/webm", "audio/ogg"}
+ATTACHMENT_TABLES = {"photo": "photos", "voice": "voices"}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS rooms (
@@ -56,16 +69,50 @@ CREATE TABLE IF NOT EXISTS messages (
 """
 
 CHAT_COLUMNS = {
-    "rooms": {"state_version": "INTEGER NOT NULL DEFAULT 0", "anniversary": "TEXT"},
+    "rooms": {"state_version": "INTEGER NOT NULL DEFAULT 0", "anniversary": "TEXT",
+              "retraction_version": "INTEGER NOT NULL DEFAULT 0"},
     "members": {"read_seq": "INTEGER NOT NULL DEFAULT 0", "typing_until": "REAL NOT NULL DEFAULT 0"},
-    "messages": {"reply_to": "INTEGER"},
+    "messages": {"reply_to": "INTEGER", "retract_version": "INTEGER NOT NULL DEFAULT 0"},
 }
+
+PHOTO_SCHEMA = """
+CREATE TABLE IF NOT EXISTS photos (
+    room_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    PRIMARY KEY(room_id, seq),
+    UNIQUE(room_id, id),
+    FOREIGN KEY(room_id, seq) REFERENCES messages(room_id, seq) ON DELETE CASCADE
+)
+"""
+
+VOICE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS voices (
+    room_id INTEGER NOT NULL,
+    seq INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    bytes INTEGER NOT NULL,
+    data BLOB NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    PRIMARY KEY(room_id, seq),
+    UNIQUE(room_id, id),
+    FOREIGN KEY(room_id, seq) REFERENCES messages(room_id, seq) ON DELETE CASCADE
+)
+"""
 
 MESSAGE_QUERY = """
 SELECT message.*, original.seq AS reply_seq, original.kind AS reply_kind,
-       original.text AS reply_text, original.sender_id AS reply_sender_id
+       original.text AS reply_text, original.sender_id AS reply_sender_id,
+       photo.id AS photo_id, photo.mime AS photo_mime, photo.bytes AS photo_bytes,
+       voice.id AS voice_id, voice.mime AS voice_mime, voice.bytes AS voice_bytes, voice.duration_ms AS voice_duration
 FROM messages AS message
 LEFT JOIN messages AS original ON original.room_id = message.room_id AND original.seq = message.reply_to
+LEFT JOIN photos AS photo ON photo.room_id = message.room_id AND photo.seq = message.seq AND photo.bytes > 0
+LEFT JOIN voices AS voice ON voice.room_id = message.room_id AND voice.seq = message.seq AND voice.bytes > 0
 """
 
 
@@ -74,6 +121,17 @@ class ApiError(Exception):
         super().__init__(code)
         self.status = status
         self.code = code
+
+
+class AttachmentPayload(NamedTuple):
+    mime: str
+    data: bytes
+
+
+class Attachment(NamedTuple):
+    mime: str
+    data: bytes
+    duration_ms: int | None = None
 
 
 def token_hash(token):
@@ -100,6 +158,12 @@ def serialize_message(row, member_id):
             "text": row["reply_text"],
             "mine": row["reply_sender_id"] == member_id,
         }
+    if row["photo_id"] is not None:
+        message["photo"] = {"id": row["photo_id"], "mime": row["photo_mime"], "bytes": row["photo_bytes"],
+                            "url": f"{API_ROOT}/photos/{row['photo_id']}"}
+    if row["voice_id"] is not None:
+        message["voice"] = {"id": row["voice_id"], "mime": row["voice_mime"], "bytes": row["voice_bytes"],
+                            "url": f"{API_ROOT}/voices/{row['voice_id']}", "durationMs": row["voice_duration"]}
     return message
 
 
@@ -125,10 +189,91 @@ def message_fields(body):
     text = text.strip()
     if kind == "note" and not text:
         raise ApiError(400, "invalid_message")
+    return client_id, kind, text, reply_target(body)
+
+
+def valid_sequence(value):
+    return type(value) is int and 1 <= value <= SQLITE_MAX_INTEGER
+
+
+def reply_target(body):
     reply_to = body.get("replyTo")
-    if reply_to is not None and (type(reply_to) is not int or not 1 <= reply_to <= SQLITE_MAX_INTEGER):
+    if reply_to is not None and not valid_sequence(reply_to):
         raise ApiError(400, "invalid_reply")
-    return client_id, kind, text, reply_to
+    return reply_to
+
+
+def attachment_id(value):
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        return None
+    if parsed.version != 4 or str(parsed) != value.lower():
+        return None
+    return str(parsed)
+
+
+def matches_photo_type(mime, data):
+    if mime == "image/jpeg":
+        return len(data) >= 12 and data.startswith(b"\xff\xd8\xff") and data.endswith(b"\xff\xd9")
+    if mime == "image/png":
+        return (len(data) >= 45 and data.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+                and data.endswith(b"\0\0\0\0IEND\xaeB`\x82"))
+    if mime == "image/webp":
+        return (len(data) >= 20 and data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+                and data[12:16] in {b"VP8 ", b"VP8L", b"VP8X"}
+                and int.from_bytes(data[4:8], "little") == len(data) - 8)
+    return len(data) >= 14 and data[:6] in {b"GIF87a", b"GIF89a"} and data.endswith(b";")
+
+
+def attachment_fields(body, kind, allowed_types, size_limit):
+    client_id = attachment_id(body.get("id"))
+    mime = body.get("mime")
+    encoded = body.get("data")
+    if client_id is None or not isinstance(mime, str) or mime not in allowed_types or not isinstance(encoded, str):
+        raise ApiError(400, f"invalid_{kind}")
+    if len(encoded) > 4 * ((size_limit + 2) // 3):
+        raise ApiError(413, f"{kind}_too_large")
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise ApiError(400, f"invalid_{kind}") from exc
+    if len(data) > size_limit:
+        raise ApiError(413, f"{kind}_too_large")
+    return client_id, mime, data
+
+
+def photo_fields(body):
+    client_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
+    if not matches_photo_type(mime, data):
+        raise ApiError(400, "invalid_photo")
+    return client_id, Attachment(mime, data), reply_target(body)
+
+
+def matches_voice_type(mime, data):
+    if mime == "audio/mp4":
+        if len(data) < 24 or data[4:8] != b"ftyp":
+            return False
+        brand_end = int.from_bytes(data[:4], "big")
+        return 16 <= brand_end <= len(data) - 8 and brand_end % 4 == 0
+    if mime == "audio/webm":
+        return data.startswith(b"\x1a\x45\xdf\xa3") and b"\x42\x82\x84webm" in data[:128]
+    if len(data) < 29 or not data.startswith(b"OggS\0"):
+        return False
+    header_end = 27 + data[26]
+    return data[header_end:].startswith((b"OpusHead", b"\x01vorbis"))
+
+
+def voice_fields(body):
+    duration = body.get("durationMs")
+    if type(duration) is not int or not 200 <= duration <= 60_000:
+        raise ApiError(400, "invalid_voice")
+    client_id, mime, data = attachment_fields(body, "voice", VOICE_MIME_TYPES, VOICE_LIMIT)
+    if not matches_voice_type(mime, data):
+        raise ApiError(400, "invalid_voice")
+    return client_id, Attachment(mime, data, duration), reply_target(body)
 
 
 def state_fields(body):
@@ -155,6 +300,7 @@ class Store:
     def __init__(self, path):
         self.path = path
         self.updated = Condition()
+        self.push = None
         with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
@@ -164,11 +310,15 @@ class Store:
                 for column, definition in definitions.items():
                     if column not in existing:
                         db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+            db.execute(PHOTO_SCHEMA)
+            db.execute(VOICE_SCHEMA)
+            db.execute("CREATE INDEX IF NOT EXISTS room_retractions ON messages (room_id, retract_version) WHERE retract_version > 0")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys = ON")
+        db.execute("PRAGMA secure_delete = ON")
         return db
 
     def new_invite(self, db):
@@ -252,7 +402,17 @@ class Store:
         return {"invite": invite, "paired": False}
 
     def post_message(self, member, body):
-        client_id, kind, text, reply_to = message_fields(body)
+        return self.publish_message(member, *message_fields(body))
+
+    def post_photo(self, member, body):
+        client_id, attachment, reply_to = photo_fields(body)
+        return self.publish_message(member, client_id, "photo", "照片", reply_to, attachment)
+
+    def post_voice(self, member, body):
+        client_id, attachment, reply_to = voice_fields(body)
+        return self.publish_message(member, client_id, "voice", "语音", reply_to, attachment)
+
+    def publish_message(self, member, client_id, kind, text, reply_to, attachment=None):
         room_id = member["room_id"]
         member_id = member["id"]
         with closing(self.connect()) as db, db:
@@ -262,7 +422,11 @@ class Store:
                 (room_id, member_id, client_id),
             ).fetchone()
             if previous is not None:
+                if previous["kind"] == "retracted":
+                    return {"message": serialize_message(previous, member_id)}
                 if (previous["kind"], previous["text"], previous["reply_to"]) != (kind, text, reply_to):
+                    raise ApiError(409, "message_conflict")
+                if attachment is not None and not self.same_attachment(db, previous, kind, attachment):
                     raise ApiError(409, "message_conflict")
                 return {"message": serialize_message(previous, member_id)}
             if reply_to is not None and db.execute(
@@ -278,11 +442,108 @@ class Store:
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (room_id, seq, member_id, client_id, kind, text, at, reply_to),
             )
+            if attachment is not None:
+                self.save_attachment(db, room_id, seq, client_id, kind, attachment)
             published = db.execute(
                 MESSAGE_QUERY + " WHERE message.room_id = ? AND message.seq = ?", (room_id, seq)
             ).fetchone()
         self.notify_update()
+        if self.push is not None:
+            self.push.notify(room_id, member_id, seq)
         return {"message": serialize_message(published, member_id)}
+
+    def same_attachment(self, db, previous, kind, attachment):
+        if previous[f"{kind}_mime"] != attachment.mime:
+            return False
+        if kind == "voice" and previous["voice_duration"] != attachment.duration_ms:
+            return False
+        table = ATTACHMENT_TABLES[kind]
+        stored = db.execute(
+            f"SELECT data FROM {table} WHERE room_id = ? AND seq = ?", (previous["room_id"], previous["seq"])
+        ).fetchone()
+        return stored is not None and stored[0] == attachment.data
+
+    def save_attachment(self, db, room_id, seq, client_id, kind, attachment):
+        table = ATTACHMENT_TABLES[kind]
+        if db.execute(f"SELECT 1 FROM {table} WHERE room_id = ? AND id = ?", (room_id, client_id)).fetchone():
+            raise ApiError(409, "message_conflict")
+        used = db.execute(f"SELECT COALESCE(SUM(bytes), 0) FROM {table} WHERE room_id = ?", (room_id,)).fetchone()[0]
+        quota = VOICE_ROOM_QUOTA if kind == "voice" else PHOTO_ROOM_QUOTA
+        if used + len(attachment.data) > quota:
+            raise ApiError(413, f"{kind}_quota_exceeded")
+        values = (room_id, seq, client_id, attachment.mime, len(attachment.data), attachment.data)
+        if kind == "voice":
+            db.execute(
+                "INSERT INTO voices (room_id, seq, id, mime, bytes, data, duration_ms) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (*values, attachment.duration_ms),
+            )
+        else:
+            db.execute("INSERT INTO photos (room_id, seq, id, mime, bytes, data) VALUES (?, ?, ?, ?, ?, ?)", values)
+
+    def read_attachment(self, member, value, kind):
+        client_id = attachment_id(value)
+        if client_id is None:
+            raise ApiError(404, f"{kind}_not_found")
+        table = ATTACHMENT_TABLES[kind]
+        with closing(self.connect()) as db:
+            attachment = db.execute(
+                f"SELECT mime, data FROM {table} WHERE room_id = ? AND id = ? AND bytes > 0", (member["room_id"], client_id)
+            ).fetchone()
+        if attachment is None:
+            raise ApiError(404, f"{kind}_not_found")
+        return AttachmentPayload(attachment["mime"], attachment["data"])
+
+    def retract_message(self, member, body):
+        seq = body.get("seq")
+        if not valid_sequence(seq):
+            raise ApiError(400, "invalid_message")
+        room_id = member["room_id"]
+        member_id = member["id"]
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            query = MESSAGE_QUERY + " WHERE message.room_id = ? AND message.seq = ?"
+            current = db.execute(query, (room_id, seq)).fetchone()
+            if current is None:
+                raise ApiError(404, "message_not_found")
+            if current["sender_id"] != member_id:
+                raise ApiError(403, "not_message_author")
+            if current["kind"] == "retracted":
+                return {"message": serialize_message(current, member_id)}
+            db.execute(
+                "UPDATE rooms SET retraction_version = retraction_version + 1, state_version = state_version + 1 WHERE id = ?",
+                (room_id,),
+            )
+            version = db.execute("SELECT retraction_version FROM rooms WHERE id = ?", (room_id,)).fetchone()[0]
+            db.execute(
+                "UPDATE messages SET kind = 'retracted', text = '', reply_to = NULL, retract_version = ? "
+                "WHERE room_id = ? AND seq = ?",
+                (version, room_id, seq),
+            )
+            if current["photo_id"] is not None:
+                # Reserve the old URL without keeping its MIME type, bytes or quota.
+                db.execute("UPDATE photos SET mime = '', bytes = 0, data = X'' WHERE room_id = ? AND seq = ?", (room_id, seq))
+            if current["voice_id"] is not None:
+                db.execute(
+                    "UPDATE voices SET mime = '', bytes = 0, data = X'', duration_ms = 0 WHERE room_id = ? AND seq = ?",
+                    (room_id, seq),
+                )
+            retracted = db.execute(query, (room_id, seq)).fetchone()
+        self.notify_update()
+        return {"message": serialize_message(retracted, member_id)}
+
+    def retractions(self, member, after):
+        room_id = member["room_id"]
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            rows = db.execute(
+                "SELECT seq, retract_version FROM messages WHERE room_id = ? AND retract_version > ? "
+                "ORDER BY retract_version LIMIT ?",
+                (room_id, after, RETRACTION_PAGE_LIMIT),
+            ).fetchall()
+            version = rows[-1]["retract_version"] if rows else db.execute(
+                "SELECT retraction_version FROM rooms WHERE id = ?", (room_id,)
+            ).fetchone()[0]
+        return {"retractions": [row["seq"] for row in rows], "version": version}
 
     def read_messages(self, member, after, before=None):
         room_id = member["room_id"]
@@ -323,7 +584,7 @@ class Store:
     def room_state_row(self, db, member):
         row = db.execute(
             """
-            SELECT room.state_version, room.anniversary, COALESCE(peer.read_seq, 0) AS peer_read,
+            SELECT room.state_version, room.retraction_version, room.anniversary, COALESCE(peer.read_seq, 0) AS peer_read,
                    COALESCE(peer.typing_until, 0) AS peer_typing_until,
                    (SELECT MIN(typing_until) FROM members
                     WHERE room_id = room.id AND typing_until > 0) AS next_expiry
@@ -340,6 +601,7 @@ class Store:
     def serialize_state(self, row, now):
         return {
             "version": row["state_version"],
+            "retractionVersion": row["retraction_version"],
             "peerRead": row["peer_read"],
             "peerTyping": row["peer_typing_until"] > now,
             "anniversary": row["anniversary"],
@@ -466,7 +728,10 @@ class Handler(BaseHTTPRequestHandler):
     def serve_api(self):
         try:
             result = self.dispatch()
-            self.send_json(200, result)
+            if isinstance(result, AttachmentPayload):
+                self.send_bytes(200, result.mime, result.data, private_resource=True)
+            else:
+                self.send_json(200, result)
         except ApiError as exc:
             self.send_json(exc.status, {"error": exc.code})
         except ValueError:
@@ -483,6 +748,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path.startswith("/push/"):
+            return self.dispatch_push(path, store.push)
         if self.command == "POST":
             if path == "/rooms":
                 self.read_json()
@@ -491,13 +758,29 @@ class Handler(BaseHTTPRequestHandler):
                 return store.join_room(self.read_json().get("invite"))
             if path == "/messages":
                 return store.post_message(self.member(), self.read_json())
+            if path == "/messages/retract":
+                return store.retract_message(self.member(), self.read_json())
+            if path == "/photos":
+                return store.post_photo(self.member(), self.read_json(PHOTO_BODY_LIMIT, "photo_too_large"))
+            if path == "/voices":
+                return store.post_voice(self.member(), self.read_json(VOICE_BODY_LIMIT, "voice_too_large"))
             if path == "/state":
                 return store.post_state(self.member(), self.read_json())
+        if path.startswith(("/photos/", "/voices/")):
+            if self.command in {"GET", "HEAD"}:
+                _, media, media_id = path.split("/", 2)
+                return store.read_attachment(self.member(), media_id, media.removesuffix("s"))
+            raise ApiError(405, "method_not_allowed")
         if self.command == "GET":
             if path == "/room":
                 return store.room(self.member())
             if path == "/state":
                 return store.read_state(self.member())[0]
+            if path == "/retractions":
+                member = self.member()
+                query = parse_qs(route.query, keep_blank_values=True, max_num_fields=8)
+                after = self.query_integer(query, "after", 0, SQLITE_MAX_INTEGER)
+                return store.retractions(member, after)
             if path == "/messages":
                 member = self.member()
                 query = parse_qs(route.query, keep_blank_values=True, max_num_fields=8)
@@ -508,8 +791,34 @@ class Handler(BaseHTTPRequestHandler):
                 wait = self.query_integer(query, "wait", 0, 25, clamp=True) if after is not None else 0
                 known_version = self.query_integer(query, "state", None, SQLITE_MAX_INTEGER)
                 return store.messages(member, after, wait, before, known_version)
-        if path in {"/rooms", "/join", "/room", "/messages", "/state", "/healthz"}:
+        if path in {"/rooms", "/join", "/room", "/messages", "/messages/retract", "/photos", "/voices", "/retractions", "/state", "/healthz"}:
             raise ApiError(405, "method_not_allowed")
+        raise ApiError(404, "not_found")
+
+    def dispatch_push(self, path, push):
+        if push is None:
+            raise ApiError(503, "push_unavailable")
+        from heart_push import PushError
+
+        try:
+            if self.command == "GET" and path == "/push/key":
+                return {"publicKey": push.public_key}
+            if self.command == "POST":
+                if path == "/push/subscribe":
+                    return push.subscribe(self.member(), self.read_json())
+                if path == "/push/link":
+                    member = self.member()
+                    self.read_json()
+                    return push.create_link(member)
+                if path == "/push/claim":
+                    return push.claim(self.read_json())
+                if path == "/push/remove":
+                    member = self.member()
+                    return push.remove(self.read_json(), member)
+                if path == "/push/remove-companion":
+                    return push.remove(self.read_json())
+        except PushError as error:
+            raise ApiError(error.status, error.code) from error
         raise ApiError(404, "not_found")
 
     def query_integer(self, query, key, default, maximum, clamp=False):
@@ -531,13 +840,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(401, "unauthorized")
         return self.server.store.authenticate(parts[1])
 
-    def read_json(self):
+    def read_json(self, limit=BODY_LIMIT, oversized_error="body_too_large"):
         content_length = self.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,10}", content_length):
             raise ApiError(400, "invalid_request")
         size = int(content_length)
-        if size > BODY_LIMIT:
-            raise ApiError(413, "body_too_large")
+        if size > limit:
+            raise ApiError(413, oversized_error)
         try:
             data = json.loads(self.rfile.read(size).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TimeoutError) as exc:
@@ -547,12 +856,16 @@ class Handler(BaseHTTPRequestHandler):
         return data
 
     def send_json(self, status, data):
-        payload = encode_json(data)
+        self.send_bytes(status, "application/json; charset=utf-8", encode_json(data))
+
+    def send_bytes(self, status, mime, payload, private_resource=False):
         self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if private_resource:
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.end_headers()
         if getattr(self, "command", None) != "HEAD":
             self.wfile.write(payload)
@@ -563,12 +876,18 @@ def main():
     parser.add_argument("--host", default=os.getenv("HEART_NOTE_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=os.getenv("HEART_NOTE_PORT", "8317"))
     parser.add_argument("--db", type=Path, default=os.getenv("HEART_NOTE_DB", "heart-note.sqlite3"))
+    parser.add_argument("--push-key", type=Path)
     args = parser.parse_args()
     if args.host != "127.0.0.1":
         parser.error("the server must be bound to 127.0.0.1")
     os.umask(0o077)
     args.db.parent.mkdir(parents=True, exist_ok=True)
-    with Server((args.host, args.port), Store(args.db)) as server:
+    store = Store(args.db)
+    if args.push_key is not None:
+        from heart_push import PushManager
+
+        store.push = PushManager(store, args.push_key)
+    with Server((args.host, args.port), store) as server:
         try:
             server.serve_forever()
         except KeyboardInterrupt:

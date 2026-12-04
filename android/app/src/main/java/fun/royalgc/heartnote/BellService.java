@@ -16,11 +16,12 @@ import org.json.JSONObject;
 
 public final class BellService extends Service {
     private static final String SERVICE_CHANNEL = "mailbox";
-    private static final String LETTER_CHANNEL = "letters";
+    static final String LETTER_CHANNEL = "letters";
     private static final int SERVICE_NOTIFICATION = 1000;
     private static final int LETTER_NOTIFICATION = 1001;
     private final Handler main = new Handler(Looper.getMainLooper());
     private volatile boolean running;
+    private static volatile boolean active;
     private Thread worker;
 
     static void channels(Context context) {
@@ -38,6 +39,7 @@ public final class BellService extends Service {
         Notification status = notification(SERVICE_CHANNEL, "心上铃正在收信", "点这里打开信箱")
                 .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false).build();
         startForeground(SERVICE_NOTIFICATION, status);
+        active = true;
         if (!HeartApi.settings(this).getBoolean(HeartApi.BACKGROUND, false)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -70,7 +72,7 @@ public final class BellService extends Service {
                 for (int index = 0; index < messages.length(); index++) {
                     JSONObject message = messages.getJSONObject(index);
                     long sequence = message.getLong("seq");
-                    if (!first && sequence > cursor && !message.getBoolean("mine")) {
+                    if (!first && sequence > cursor && !message.getBoolean("mine") && !"retracted".equals(message.optString("kind"))) {
                         incoming++;
                         latest = message;
                     }
@@ -102,15 +104,28 @@ public final class BellService extends Service {
     }
 
     private void announce(JSONObject message, int count) {
-        String text = count > 1 ? "对方给你寄来了 " + count + " 条消息" :
-                "note".equals(message.optString("kind")) ? "对方给你寄来一封短笺" : HeartApi.caption(message);
+        String kind = message.optString("kind");
+        if ("retracted".equals(kind)) return;
+        boolean hide = HeartApi.settings(this).getBoolean(HeartApi.PRIVATE_NOTIFY, false);
+        String text = hide ? "打开信箱查看" : count > 1 ? "对方寄来了 " + count + " 条消息" :
+                "note".equals(kind) ? "对方寄来一条消息" : "photo".equals(kind) ? "对方发来一张照片"
+                        : "voice".equals(kind) ? "对方发来一条语音" : HeartApi.caption(message);
+        Notification privateVersion = notification(LETTER_CHANNEL, "心上铃", "收到一条新消息")
+                .setVisibility(Notification.VISIBILITY_PUBLIC).build();
         Notification bell = notification(LETTER_CHANNEL, "心上铃 · 收到新信", text)
-                .setCategory(Notification.CATEGORY_MESSAGE).setAutoCancel(true).build();
+                .setCategory(Notification.CATEGORY_MESSAGE).setPublicVersion(privateVersion).setAutoCancel(true).build();
         getSystemService(NotificationManager.class).notify(LETTER_NOTIFICATION, bell);
     }
 
+    static boolean isActive() { return active; }
+
+    static void clearLetter(Context context) {
+        context.getSystemService(NotificationManager.class).cancel(LETTER_NOTIFICATION);
+    }
+
     private Notification.Builder notification(String channel, String title, String text) {
-        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        Intent open = new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(MainActivity.OPEN_CHAT, true);
         PendingIntent target = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, channel).setContentTitle(title).setContentText(text)
                 .setSmallIcon(R.drawable.bell).setColor(0xFFAC4262).setContentIntent(target)
@@ -118,6 +133,7 @@ public final class BellService extends Service {
     }
 
     @Override public void onDestroy() {
+        active = false;
         running = false;
         if (worker != null) worker.interrupt();
         stopForeground(STOP_FOREGROUND_REMOVE);

@@ -1,0 +1,8 @@
+html, body { touch-action: manipulation; }
+.push-panel { display: grid; gap: 12px; padding: 21px; }
+.push-panel h1 { font-size: 27px; color: var(--ink); }
+.push-panel p, .notify-setup p { color: var(--muted); line-height: 1.55; font-size: 13px; }
+.push-panel form, .notify-setup { display: grid; gap: 8px; }
+.push-open { display: grid; text-decoration: none; place-items: center; }
+.notify-setup { padding: 10px; border: 1px solid #ebcfd0; border-radius: 10px; }
+.notify-setup output { color: var(--berry); font-size: 19px; letter-spacing: .07em; font-weight: 700; }

@@ -5,7 +5,6 @@ const tokenKey = 'heart-note-session';
 const draftKey = 'heart-note-draft-v2';
 const quickLabels = { miss: '想你了', hug: '抱抱', goodnight: '晚安', home: '到家啦' };
 const reactionIcons = { miss: '♡', hug: '✿', goodnight: '☾', home: '⌂' };
-const emojis = ['❤️', '🥰', '😘', '🫂', '🥺', '🌷', '✨', '🫶', '💕', '💌', '🌙', '☀️', '🧸', '🍓', '🤍', '🐾', '😊', '😚', '😴', '🌸', '🎀'];
 const errorLabels = {
   unauthorized: '这个登录已失效，请重新配对。',
   invalid_invite: '没找到这个配对码，请核对一下。',
@@ -17,6 +16,14 @@ const errorLabels = {
   invalid_request: '请检查输入的内容。',
   invalid_state: '请检查选中的日期。',
   invalid_anniversary: '纪念日不能晚于今天。',
+  invalid_photo: '这张图片打不开，请换一张照片。',
+  invalid_voice: '语音无法发送或播放，请重试。',
+  voice_too_large: '语音太长，请录短一点。',
+  voice_quota_exceeded: '信箱的语音空间已用完。',
+  photo_too_large: '这张照片太大，请选一张较小的。',
+  photo_quota_exceeded: '信箱的照片空间已用完。',
+  message_not_found: '找不到这条消息。',
+  not_message_author: '只能撤回自己发的消息。',
   body_too_large: '内容有点长，请缩短后再试。',
   rate_limited: '操作有点快，稍等一下再试。',
   internal_error: '信箱暂时连不上，请稍后再试。'
@@ -26,6 +33,30 @@ const dayFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'lo
 const chinaDateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' });
 const sendButtons = Array.from(document.querySelectorAll('[data-send]'));
 const allMessages = new Map();
+const retracted = new Set();
+const photos = new Map();
+const supportedPhotos = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
+const photoLimit = 3 * 1024 * 1024;
+const settings = readSettings();
+const tabPanels = { chat: $('chat'), album: $('album'), settings: $('settings-panel') };
+const tabButtons = Array.from(document.querySelectorAll('[data-tab]'));
+const wallpaperKey = 'heart-note-wallpaper';
+let wallpaper = readWallpaper();
+let currentTab = 'chat';
+let chatPosition = 0;
+let nativeKeyboard = false;
+let nativeHeight;
+const voiceMimes = new Set(['audio/mp4', 'audio/webm', 'audio/ogg']);
+const voicePlayer = new Audio();
+const recording = { phase: 'idle', started: 0, timer: null, recorder: null, generation: 0 };
+let voiceTrack = null;
+let pendingVoice = null;
+let retractedCursor = 0;
+let syncingRetractions = false;
+let retractionRetry;
+let preview = null;
+let dismissPreview = null;
+let retractTarget = null;
 const viewport = $('messages');
 const messageList = $('message-list');
 const note = $('note');
@@ -53,6 +84,7 @@ let typingSentAt = 0;
 let typingIdle;
 let typingPing;
 let keepFollowing = true;
+let viewportHeight;
 
 function readToken() {
   try { return localStorage.getItem(tokenKey) || ''; } catch { return ''; }
@@ -108,9 +140,12 @@ function displayRoom(room) {
   invite = room.invite || '';
   $('invite-code').textContent = invite;
   $('invitation').hidden = !invite || paired;
-  $('chat').hidden = !paired;
   document.body.classList.toggle('room-active', paired);
-  if (paired) resizeViewport();
+  showTab(currentTab);
+  if (paired) {
+    resizeViewport();
+    updateComposer();
+  }
   setConnection(paired ? '已配对' : invite ? '等待配对' : '连接中');
   updateActions();
 }
@@ -124,13 +159,87 @@ function setConnection(label) {
 
 function updateActions() {
   const blocked = !paired || sending;
-  for (const button of sendButtons) button.disabled = blocked;
+  const recordingBusy = recording.phase !== 'idle';
+  for (const button of sendButtons) button.disabled = blocked || recordingBusy;
   note.disabled = !paired;
-  $('send-note').disabled = blocked || !note.value.trim();
-  $('emoji-toggle').disabled = !paired;
+  $('send-note').disabled = blocked || recordingBusy || !note.value.trim();
+  $('voice-toggle').disabled = blocked || ['requesting', 'preparing'].includes(recording.phase);
+  $('photo-pick').disabled = blocked || recordingBusy;
+  $('album-send').disabled = blocked || recordingBusy;
+}
+
+function readSettings() {
+  try { return JSON.parse(localStorage.getItem('heart-note-appearance') || '{}') || {}; } catch { return {}; }
+}
+
+function writeSettings() {
+  try { localStorage.setItem('heart-note-appearance', JSON.stringify(settings)); } catch { /* Keep this session usable. */ }
+}
+
+function readWallpaper() {
+  try {
+    const stored = localStorage.getItem(wallpaperKey) || '';
+    return /^data:image\/jpeg;base64,[\w+/=]+$/.test(stored) ? stored : '';
+  } catch { return ''; }
+}
+
+function applySettings() {
+  const { dataset, style } = document.documentElement;
+  const anchor = keepFollowing || currentTab !== 'chat' ? null : scrollAnchor();
+  const previous = viewport.scrollTop;
+  dataset.chatFont = settings.font || 'normal';
+  dataset.chatBackground = settings.background || 'petals';
+  dataset.chatDensity = settings.density || 'compact';
+  dataset.chatMetadata = settings.metadata === false ? 'off' : 'on';
+  $('font-setting').value = dataset.chatFont;
+  $('background-setting').value = dataset.chatBackground;
+  $('density-setting').value = dataset.chatDensity;
+  $('metadata-setting').checked = settings.metadata !== false;
+  $('haptics-setting').checked = settings.haptics !== false;
+  const color = /^#[a-f0-9]{6}$/i.test(settings.wallpaperColor) ? settings.wallpaperColor : '#f5e2e7';
+  $('wallpaper-color').value = color;
+  $('wallpaper-color-row').hidden = dataset.chatBackground !== 'color';
+  $('wallpaper-photo-row').hidden = dataset.chatBackground !== 'photo';
+  $('wallpaper-pick').textContent = wallpaper ? '更换照片' : '选择照片';
+  style.setProperty('--wallpaper-color', color);
+  if (wallpaper) style.setProperty('--wallpaper-photo', `url("${wallpaper}")`);
+  else style.removeProperty('--wallpaper-photo');
+  if (currentTab === 'chat' && paired) {
+    if (keepFollowing) scrollLatest();
+    else restoreAnchor(anchor, previous);
+  }
+}
+
+function showTab(tab) {
+  for (const [name, panel] of Object.entries(tabPanels)) panel.hidden = !paired || name !== tab;
+  $('bottom-tabs').hidden = !paired;
+  for (const button of tabButtons) {
+    if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+}
+
+function selectTab(tab) {
+  if (!paired || !tabPanels[tab] || tab === currentTab) return;
+  if (currentTab === 'chat') {
+    chatPosition = viewport.scrollTop;
+    note.blur();
+    stopRecording(true);
+  }
+  currentTab = tab;
+  showTab(tab);
+  if (tab === 'chat') {
+    if (keepFollowing) scrollLatest();
+    else viewport.scrollTop = chatPosition;
+    scheduleRead();
+  } else if (tab === 'album') renderAlbum();
+  vibration('select');
 }
 
 function messageText(message) {
+  if (message.kind === 'retracted') return '消息已撤回';
+  if (message.kind === 'photo') return '照片';
+  if (message.kind === 'voice') return '语音';
   return message.kind === 'note' ? message.text : quickLabels[message.kind] || '';
 }
 
@@ -154,15 +263,19 @@ function messageNode(message) {
     bubble.append(quote);
   }
   const body = document.createElement('p');
-  if (message.kind !== 'note') {
+  if (reactionIcons[message.kind]) {
     body.className = 'reaction-line';
     const icon = document.createElement('span');
     icon.setAttribute('aria-hidden', 'true');
     icon.textContent = reactionIcons[message.kind] || '';
     body.append(icon);
   }
-  body.append(document.createTextNode(messageText(message)));
-  bubble.append(body);
+  if (message.photo) bubble.append(photoButton(message));
+  else if (message.voice) bubble.append(voiceButton(message));
+  else {
+    body.append(document.createTextNode(messageText(message)));
+    bubble.append(body);
+  }
   const info = document.createElement('div');
   info.className = 'message-info';
   const time = document.createElement('time');
@@ -176,14 +289,514 @@ function messageNode(message) {
     receipt.textContent = message.seq <= roomState.peerRead ? '已读' : '已发送';
     info.append(receipt);
   }
-  const replyButton = document.createElement('button');
-  replyButton.type = 'button';
-  replyButton.className = 'reply-action';
-  replyButton.dataset.reply = String(message.seq);
-  replyButton.textContent = '回复';
-  info.append(replyButton);
+  if (message.kind !== 'retracted') {
+    info.append(messageAction('reply', '回复', message.seq));
+    if (message.mine) info.append(messageAction('retract', '撤回', message.seq));
+  }
   item.append(bubble, info);
   return item;
+}
+
+function messageAction(name, label, seq) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `${name}-action`;
+  button.dataset[name] = String(seq);
+  button.textContent = label;
+  return button;
+}
+
+function observePhotos(root) {
+  return new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      void loadThumb(entry.target);
+    }
+  }, { root, rootMargin: '170px 0px' });
+}
+
+const photoObserver = observePhotos(viewport);
+const albumObserver = observePhotos($('album'));
+
+function renderAlbum() {
+  if (currentTab !== 'album') return;
+  const list = $('album-list');
+  const album = $('album');
+  const scroll = album.scrollTop;
+  const pictures = [...allMessages.values()].filter((message) => message.photo).sort((a, b) => b.seq - a.seq);
+  const fragment = document.createDocumentFragment();
+  for (const message of pictures) {
+    const item = document.createElement('li');
+    item.append(photoButton(message));
+    fragment.append(item);
+  }
+  albumObserver.disconnect();
+  list.replaceChildren(fragment);
+  for (const button of list.querySelectorAll('.photo-thumb')) albumObserver.observe(button);
+  album.scrollTop = scroll;
+  $('album-empty').hidden = Boolean(pictures.length);
+  $('album-older').hidden = !hasOlder;
+}
+
+function photoButton(message) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'photo-thumb';
+  button.setAttribute('aria-label', '打开聊天照片');
+  button.dataset.photo = String(message.seq);
+  button.textContent = '照片加载中…';
+  return button;
+}
+
+function photoObject(photo) {
+  if (!/^\/heart-note\/api\/photos\/[0-9a-f-]{36}$/i.test(photo.url)) return Promise.reject(new Error('invalid_photo'));
+  const existing = photos.get(photo.url);
+  if (existing) {
+    existing.usedAt = Date.now();
+    return existing.promise;
+  }
+  const controller = new AbortController();
+  const entry = { controller, url: '', promise: null, usedAt: Date.now() };
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  entry.promise = fetch(photo.url, { headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store', signal: controller.signal })
+    .then(async (response) => {
+      if (!response.ok || !supportedPhotos.has(response.headers.get('content-type')?.split(';')[0])) throw new Error('invalid_photo');
+      const blob = await response.blob();
+      if (controller.signal.aborted) throw new Error('invalid_photo');
+      entry.url = URL.createObjectURL(blob);
+      return { blob, url: entry.url };
+    }).catch((error) => {
+      if (photos.get(photo.url) === entry) photos.delete(photo.url);
+      throw error;
+    }).finally(() => clearTimeout(timeout));
+  photos.set(photo.url, entry);
+  return entry.promise;
+}
+
+function discardPhoto(path) {
+  if (preview?.path === path) closePhoto();
+  const entry = photos.get(path);
+  if (!entry) return;
+  entry.controller.abort();
+  if (entry.url) URL.revokeObjectURL(entry.url);
+  photos.delete(path);
+}
+
+function clearPhotos() {
+  photoObserver.disconnect();
+  albumObserver.disconnect();
+  for (const path of photos.keys()) discardPhoto(path);
+  closePhoto();
+}
+
+function trimPhotos() {
+  if (!photos.size || !paired || document.hidden) return;
+  const cutoff = Date.now() - 3 * 60000;
+  const region = currentTab === 'chat' ? viewport : currentTab === 'album' ? $('album') : null;
+  const rect = region?.getBoundingClientRect();
+  const keep = new Set();
+  for (const button of region?.querySelectorAll('.photo-thumb') || []) {
+    const bounds = button.getBoundingClientRect();
+    if (bounds.top < rect.bottom + 170 && bounds.bottom > rect.top - 170) keep.add(Number(button.dataset.photo));
+  }
+  for (const [path, entry] of photos) {
+    if (!entry.url || entry.usedAt >= cutoff || preview?.path === path) continue;
+    const message = [...allMessages.values()].find(({ photo }) => photo?.url === path);
+    if (!keep.has(message?.seq)) discardPhoto(path);
+  }
+  for (const button of document.querySelectorAll('.photo-thumb')) {
+    const photo = allMessages.get(Number(button.dataset.photo))?.photo;
+    if (!photo || photos.has(photo.url) || !button.querySelector('img')) continue;
+    button.textContent = '照片加载中…';
+    (button.closest('#album') ? albumObserver : photoObserver).observe(button);
+  }
+}
+
+async function loadThumb(button) {
+  const message = allMessages.get(Number(button.dataset.photo));
+  if (!button.isConnected || !message?.photo) return;
+  try {
+    const { url } = await photoObject(message.photo);
+    if (!button.isConnected) return;
+    const image = document.createElement('img');
+    image.alt = '';
+    image.src = url;
+    button.replaceChildren(image);
+  } catch { if (button.isConnected) button.textContent = '点按重试照片'; }
+}
+
+async function openPhoto(seq, button) {
+  const photo = allMessages.get(seq)?.photo;
+  if (!photo) return;
+  dismissPreview = button;
+  try {
+    const { url, blob } = await photoObject(photo);
+    if (allMessages.get(seq)?.photo?.url !== photo.url) return;
+    preview = { path: photo.url, url, blob, mime: photo.mime };
+    $('photo-full').src = url;
+    $('photo-preview').hidden = false;
+    $('photo-close').focus();
+    if (button.isConnected && !button.querySelector('img')) void loadThumb(button);
+  } catch { flash('照片没有加载成功，请重试。'); }
+}
+
+function closePhoto() {
+  const wasOpen = !$('photo-preview').hidden;
+  $('photo-preview').hidden = true;
+  $('photo-full').removeAttribute('src');
+  preview = null;
+  if (wasOpen && dismissPreview?.isConnected) dismissPreview.focus({ preventScroll: true });
+  dismissPreview = null;
+}
+
+async function savePhoto() {
+  const photo = preview;
+  if (!photo) return;
+  const native = window.webkit?.messageHandlers?.heartPhotoSave;
+  try {
+    if (native) {
+      const data = await toBase64(photo.blob);
+      if (photo === preview) native.postMessage({ mime: photo.mime, data });
+      return;
+    }
+    const extension = photo.mime === 'image/jpeg' ? 'jpg' : photo.mime.split('/')[1];
+    const link = document.createElement('a');
+    link.href = photo.url;
+    link.download = `心上铃照片.${extension}`;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } catch { flash('照片保存失败，请重试。'); }
+}
+
+function toBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('invalid_photo'));
+    reader.onload = () => resolve(String(reader.result).split(',', 2)[1]);
+    reader.readAsDataURL(blob);
+  });
+}
+
+async function identifyPhoto(file) {
+  const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
+  const prefix = String.fromCharCode(...bytes);
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (prefix.startsWith('\u0089PNG\r\n\u001a\n')) return 'image/png';
+  if (/^GIF8[79]a/.test(prefix)) return 'image/gif';
+  if (prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP') return 'image/webp';
+  return '';
+}
+
+async function preparePhoto(file, { limit = photoLimit, wallpaper: local = false } = {}) {
+  if (!file.size) throw new Error('invalid_photo');
+  const actualType = await identifyPhoto(file);
+  if (!local && actualType && file.size <= limit) {
+    return file.type === actualType ? file : new Blob([file], { type: actualType });
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('invalid_photo'));
+      image.src = objectUrl;
+    });
+    const canvas = document.createElement('canvas');
+    const dimensions = local ? [1440, 1080, 768, 480] : [2048, 1536, 1024, 640];
+    for (const dimension of dimensions) {
+      const scale = Math.min(1, dimension / Math.max(image.naturalWidth, image.naturalHeight));
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const context = canvas.getContext('2d', { alpha: false });
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', local ? .75 : .85));
+      if (blob?.size && blob.size <= limit) return blob;
+    }
+    throw new Error('photo_too_large');
+  } finally { URL.revokeObjectURL(objectUrl); }
+}
+
+async function saveWallpaper(file) {
+  if (!file) return;
+  try {
+    const picture = await preparePhoto(file, { limit: 768 * 1024, wallpaper: true });
+    wallpaper = `data:image/jpeg;base64,${await toBase64(picture)}`;
+    settings.background = 'photo';
+    writeSettings();
+    applySettings();
+    try { localStorage.setItem(wallpaperKey, wallpaper); }
+    catch { flash('壁纸已应用，本次打开期间有效。'); }
+  } catch (error) { flash(errorText(error)); }
+}
+
+function pickPhoto(purpose) {
+  const native = window.webkit?.messageHandlers?.heartPhotoPick;
+  if (native) {
+    native.postMessage(purpose);
+    return;
+  }
+  $(purpose === 'wallpaper' ? 'wallpaper-input' : 'photo-input').click();
+}
+
+function decodeNativePhoto(detail) {
+  if (!detail?.data || typeof detail.data !== 'string' || detail.data.length > 6 * 1024 * 1024) throw new Error('invalid_photo');
+  const data = Uint8Array.from(atob(detail.data), (unit) => unit.charCodeAt(0));
+  return new File([data], detail.name || '照片.jpg', { type: detail.mime || 'image/jpeg' });
+}
+
+async function sendPhoto(file) {
+  if (!file || !paired || sending) return;
+  const session = token;
+  const target = reply;
+  const tag = `${file.name}:${file.size}:${file.lastModified}`;
+  const id = lastSend?.kind === 'photo' && lastSend.text === tag && lastSend.replyTo === target?.seq ? lastSend.id : messageId();
+  lastSend = { id, kind: 'photo', text: tag, replyTo: target?.seq };
+  sending = true;
+  updateActions();
+  flash('正在发送照片…', true);
+  try {
+    const blob = await preparePhoto(file);
+    const payload = { id, mime: blob.type, data: await toBase64(blob) };
+    if (target) payload.replyTo = target.seq;
+    if (session !== token) return;
+    const { message } = await api('/photos', { data: payload, session, timeout: 45000 });
+    if (session !== token) return;
+    if (target === reply) setReply(null);
+    writeDraft({ text: note.value, reply });
+    lastSend = null;
+    flash('');
+    displayMessages([message]);
+    scrollLatest();
+    vibration('send');
+  } catch (error) {
+    if (session === token) flash(errorText(error), true);
+  } finally {
+    sending = false;
+    updateActions();
+  }
+}
+
+function voiceTime(milliseconds) {
+  const seconds = Math.ceil(milliseconds / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
+function voiceButton(message) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'voice-play';
+  button.dataset.voice = String(message.seq);
+  const symbol = document.createElement('span');
+  symbol.className = 'voice-symbol';
+  symbol.setAttribute('aria-hidden', 'true');
+  const wave = document.createElement('span');
+  wave.className = 'voice-wave';
+  wave.setAttribute('aria-hidden', 'true');
+  button.append(symbol, wave, voiceTime(message.voice.durationMs));
+  labelVoiceButton(button);
+  return button;
+}
+
+function labelVoiceButton(button) {
+  const seq = Number(button.dataset.voice);
+  const playing = voiceTrack?.seq === seq && !voicePlayer.paused;
+  const busy = pendingVoice?.seq === seq;
+  button.querySelector('.voice-symbol').textContent = playing ? 'Ⅱ' : busy ? '…' : '▶';
+  button.setAttribute('aria-label', `${playing ? '暂停语音' : busy ? '正在加载语音' : '播放语音'} ${button.lastChild.textContent}`);
+}
+
+function updateVoicePlayers() {
+  for (const button of messageList.querySelectorAll('.voice-play')) labelVoiceButton(button);
+}
+
+function closeVoice() {
+  pendingVoice?.controller.abort();
+  pendingVoice = null;
+  if (voiceTrack) URL.revokeObjectURL(voiceTrack.url);
+  voiceTrack = null;
+  voicePlayer.pause();
+  voicePlayer.removeAttribute('src');
+  updateVoicePlayers();
+}
+
+function playLoadedVoice() {
+  void voicePlayer.play().catch((error) => {
+    if (error.name === 'NotAllowedError') flash('语音已加载，再点一下即可播放。');
+    else if (error.name !== 'AbortError') flash(errorText(new Error('invalid_voice')));
+  });
+}
+
+async function toggleVoice(seq) {
+  if (voiceTrack?.seq === seq) {
+    if (voicePlayer.paused) playLoadedVoice();
+    else voicePlayer.pause();
+    return;
+  }
+  const voice = allMessages.get(seq)?.voice;
+  if (!voice || pendingVoice?.seq === seq || !/^\/heart-note\/api\/voices\/[0-9a-f-]{36}$/i.test(voice.url)) return;
+  closeVoice();
+  const controller = new AbortController();
+  pendingVoice = { seq, controller };
+  updateVoicePlayers();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  try {
+    const response = await fetch(voice.url, { headers: { Authorization: `Bearer ${token}` }, credentials: 'omit', cache: 'no-store', signal: controller.signal });
+    if (!response.ok || !voiceMimes.has(response.headers.get('Content-Type')?.split(';')[0])) throw new Error('invalid_voice');
+    const blob = await response.blob();
+    if (pendingVoice?.controller !== controller) return;
+    const url = URL.createObjectURL(blob);
+    voiceTrack = { seq, url };
+    voicePlayer.src = url;
+    playLoadedVoice();
+  } catch (error) {
+    if (pendingVoice?.controller === controller) flash(errorText(error));
+  } finally {
+    clearTimeout(timeout);
+    if (pendingVoice?.controller === controller) pendingVoice = null;
+    updateVoicePlayers();
+  }
+}
+
+function nativeVoice() {
+  return window.webkit?.messageHandlers?.heartVoice;
+}
+
+function setRecording(phase) {
+  if (phase === 'recording') recording.started = Date.now();
+  recording.phase = phase;
+  $('voice-tray').hidden = phase === 'idle';
+  $('voice-toggle').setAttribute('aria-pressed', String(phase === 'recording'));
+  $('voice-toggle').setAttribute('aria-label', phase === 'recording' ? '停止并发送语音' : '录音');
+  $('voice-cancel').disabled = phase === 'preparing';
+  clearInterval(recording.timer);
+  if (phase === 'recording') {
+    const tick = () => {
+      const duration = Math.min(60000, Date.now() - recording.started);
+      $('voice-duration').textContent = `录制 ${voiceTime(duration)} · 点麦克风发送`;
+      if (duration >= 60000) stopRecording();
+    };
+    tick();
+    recording.timer = setInterval(tick, 250);
+  } else $('voice-duration').textContent = phase === 'requesting' ? '正在打开麦克风…' : '正在准备语音…';
+  if (currentTab === 'chat' && keepFollowing && paired) scrollLatest();
+  updateActions();
+}
+
+async function beginRecording() {
+  if (!paired || sending || recording.phase !== 'idle') return;
+  note.blur();
+  closeVoice();
+  const generation = ++recording.generation;
+  setRecording('requesting');
+  const bridge = nativeVoice();
+  if (bridge) {
+    bridge.postMessage('start');
+    return;
+  }
+  let stream;
+  try {
+    if (!window.MediaRecorder || !navigator.mediaDevices?.getUserMedia) throw new Error('unsupported');
+    const mimeType = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/ogg;codecs=opus'].find((kind) => MediaRecorder.isTypeSupported(kind));
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (recording.generation !== generation || !paired) {
+      for (const track of stream.getTracks()) track.stop();
+      return;
+    }
+    const chunks = [];
+    const recorder = new MediaRecorder(stream, mimeType ? { mimeType, audioBitsPerSecond: 48000 } : {});
+    recording.recorder = recorder;
+    recorder.addEventListener('dataavailable', (event) => { if (event.data.size) chunks.push(event.data); });
+    recorder.addEventListener('stop', () => {
+      for (const track of stream.getTracks()) track.stop();
+      if (recording.generation !== generation) return;
+      recording.recorder = null;
+      const durationMs = Math.min(60000, Date.now() - recording.started);
+      const mime = (recorder.mimeType || chunks[0]?.type || mimeType || '').split(';')[0];
+      void finishRecordedVoice(new Blob(chunks, { type: mime }), durationMs);
+    });
+    recorder.addEventListener('error', () => {
+      if (recording.generation === generation) {
+        stopRecording(true);
+        flash('录音中断，请重试。');
+      }
+    });
+    recorder.start();
+    setRecording('recording');
+  } catch (error) {
+    for (const track of stream?.getTracks() || []) track.stop();
+    if (recording.generation !== generation) return;
+    setRecording('idle');
+    flash(error.message === 'unsupported' ? '当前浏览器无法录音。' : '未能开启麦克风，请检查权限。');
+  }
+}
+
+function stopRecording(cancel = false) {
+  const previous = recording.phase;
+  if (previous === 'idle' || (previous === 'preparing' && !cancel)) return;
+  if (cancel) recording.generation += 1;
+  setRecording(cancel ? 'idle' : 'preparing');
+  const bridge = nativeVoice();
+  if (bridge) bridge.postMessage(cancel ? 'cancel' : 'stop');
+  else if (recording.recorder?.state === 'recording') recording.recorder.stop();
+  if (cancel) recording.recorder = null;
+}
+
+async function finishRecordedVoice(blob, durationMs) {
+  if (!paired || recording.phase === 'idle') return;
+  if (durationMs < 200) {
+    setRecording('idle');
+    flash('这段录音太短，请再试一次。');
+    return;
+  }
+  if (!voiceMimes.has(blob.type) || !blob.size || blob.size > 2 * 1024 * 1024) {
+    setRecording('idle');
+    flash(errorText(new Error(blob.size > 2 * 1024 * 1024 ? 'voice_too_large' : 'invalid_voice')));
+    return;
+  }
+  const session = token;
+  const target = reply;
+  sending = true;
+  setRecording('idle');
+  flash('正在发送语音…', true);
+  try {
+    const payload = { id: messageId(), mime: blob.type, data: await toBase64(blob), durationMs };
+    if (target) payload.replyTo = target.seq;
+    if (session !== token) return;
+    const { message } = await api('/voices', { data: payload, session, timeout: 35000 });
+    if (session !== token) return;
+    if (target === reply) setReply(null);
+    writeDraft({ text: note.value, reply });
+    flash('');
+    displayMessages([message]);
+    scrollLatest();
+    vibration('send');
+  } catch (error) {
+    if (session === token) flash(errorText(error), true);
+  } finally {
+    sending = false;
+    updateActions();
+  }
+}
+
+function receiveNativeVoice(event) {
+  const detail = event.detail;
+  if (!detail || recording.phase === 'idle') return;
+  if (detail.status === 'recording') {
+    if (recording.phase === 'requesting') setRecording('recording');
+  } else if (detail.status === 'ready') {
+    try {
+      const data = Uint8Array.from(atob(detail.data), (unit) => unit.charCodeAt(0));
+      const durationMs = Math.max(0, Math.min(60000, Math.round(detail.durationMs || 0)));
+      void finishRecordedVoice(new Blob([data], { type: detail.mime }), durationMs);
+    } catch { setRecording('idle'); flash(errorText(new Error('invalid_voice'))); }
+  } else if (detail.status === 'cancelled' || detail.status === 'error') {
+    setRecording('idle');
+    if (detail.error) flash(detail.error);
+  }
 }
 
 function nearEnd() {
@@ -191,9 +804,10 @@ function nearEnd() {
 }
 
 function scrollLatest() {
-  viewport.scrollTop = viewport.scrollHeight;
   keepFollowing = true;
   newCount = 0;
+  if (currentTab !== 'chat') return;
+  viewport.scrollTop = viewport.scrollHeight;
   updateLatestButton();
   scheduleRead();
 }
@@ -203,6 +817,79 @@ function updateLatestButton() {
   const label = newCount ? `${newCount} 条新消息` : '回到最新';
   button.lastChild.textContent = ` ${label}`;
   button.hidden = keepFollowing || !allMessages.size;
+}
+
+function normalizeMessage(message) {
+  if (retracted.has(message.seq) && message.kind !== 'retracted') {
+    return { ...message, kind: 'retracted', text: '', reply: null, photo: null, voice: null };
+  }
+  if (message.reply && retracted.has(message.reply.seq)) {
+    return { ...message, reply: { ...message.reply, kind: 'retracted', text: '' } };
+  }
+  return message;
+}
+
+function retractLocal(sequences) {
+  for (const seq of sequences) {
+    retracted.add(seq);
+    const message = allMessages.get(seq);
+    if (message?.photo) discardPhoto(message.photo.url);
+    if (voiceTrack?.seq === seq || pendingVoice?.seq === seq) closeVoice();
+    if (reply?.seq === seq) {
+      setReply(null);
+      writeDraft({ text: note.value, reply });
+    }
+  }
+  for (const [seq, message] of allMessages) allMessages.set(seq, normalizeMessage(message));
+  if (allMessages.size) displayMessages([], { refresh: true });
+}
+
+async function syncRetractions() {
+  if (!token || syncingRetractions) return;
+  const session = token;
+  syncingRetractions = true;
+  clearTimeout(retractionRetry);
+  try {
+    while (session === token && retractedCursor < (roomState.retractionVersion || 0)) {
+      const page = await api(`/retractions?after=${retractedCursor}`, { session });
+      if (session !== token || page.version <= retractedCursor) return;
+      retractedCursor = page.version;
+      retractLocal(page.retractions);
+    }
+  } catch {
+    if (session === token && !document.hidden) retractionRetry = setTimeout(() => void syncRetractions(), 2800);
+  }
+  finally { syncingRetractions = false; }
+}
+
+function openRetract(seq, button) {
+  if (!allMessages.get(seq)?.mine) return;
+  retractTarget = { seq, button };
+  $('retract-confirm').hidden = false;
+  $('retract-cancel').focus();
+}
+
+function closeRetract() {
+  $('retract-confirm').hidden = true;
+  if (retractTarget?.button.isConnected) retractTarget.button.focus({ preventScroll: true });
+  retractTarget = null;
+}
+
+async function retractMessage() {
+  if (!retractTarget) return;
+  const { seq, button } = retractTarget;
+  closeRetract();
+  const session = token;
+  button.disabled = true;
+  try {
+    const { message } = await api('/messages/retract', { data: { seq }, session });
+    if (session !== token) return;
+    retractLocal([seq]);
+    displayMessages([message]);
+    vibration('select');
+  } catch (error) {
+    if (session === token) flash(errorText(error), true);
+  } finally { button.disabled = false; }
 }
 
 function findMessage(seq) {
@@ -226,14 +913,15 @@ function restoreAnchor(anchor, previous) {
   else viewport.scrollTop = previous;
 }
 
-function displayMessages(newMessages, { older = false, initial = false, available } = {}) {
-  if (!newMessages.length && available === undefined) return;
-  const follow = !older && (initial || nearEnd());
-  const anchor = follow ? null : scrollAnchor();
+function displayMessages(newMessages, { older = false, initial = false, available, refresh = false } = {}) {
+  if (!newMessages.length && available === undefined && !refresh) return;
+  const visible = currentTab === 'chat';
+  const follow = visible && !older && (initial || nearEnd());
+  const anchor = visible && !follow ? scrollAnchor() : null;
   const previous = viewport.scrollTop;
   if (available !== undefined) hasOlder = available;
   const newIncoming = newMessages.filter((message) => !message.mine && !allMessages.has(message.seq)).length;
-  for (const message of newMessages) allMessages.set(message.seq, message);
+  for (const message of newMessages) allMessages.set(message.seq, normalizeMessage(message));
   const messages = [...allMessages.values()].sort((a, b) => a.seq - b.seq);
   const today = localDay(new Date());
   const fragment = document.createDocumentFragment();
@@ -252,7 +940,13 @@ function displayMessages(newMessages, { older = false, initial = false, availabl
   }
   $('empty').hidden = Boolean(messages.length);
   $('older').hidden = !hasOlder;
+  photoObserver.disconnect();
   messageList.replaceChildren(fragment);
+  for (const button of messageList.querySelectorAll('.photo-thumb')) photoObserver.observe(button);
+  if (!visible) {
+    renderAlbum();
+    return;
+  }
   if (follow) scrollLatest();
   else {
     restoreAnchor(anchor, previous);
@@ -267,7 +961,7 @@ async function loadOlder() {
   if (!allMessages.size || !hasOlder || loadingOlder) return;
   const session = token;
   const first = Math.min(...allMessages.keys());
-  const older = $('older');
+  const older = currentTab === 'album' ? $('album-older') : $('older');
   loadingOlder = true;
   older.disabled = true;
   older.textContent = '正在加载…';
@@ -281,7 +975,7 @@ async function loadOlder() {
   } finally {
     loadingOlder = false;
     older.disabled = false;
-    older.textContent = '更早的消息';
+    older.textContent = older.id === 'album-older' ? '向前查找照片' : '更早的消息';
   }
 }
 
@@ -294,6 +988,9 @@ function showWelcome() {
   stopWatching();
   stopTyping();
   document.body.classList.remove('room-active');
+  clearPhotos();
+  closeVoice();
+  stopRecording(true);
   $('welcome').hidden = false;
   $('inbox').hidden = true;
   $('room-state').hidden = true;
@@ -312,14 +1009,18 @@ function openInbox(newToken, newInvite = '', restoreDraft = false) {
   token = newToken;
   saveToken(token);
   allMessages.clear();
+  clearPhotos();
+  closeVoice();
+  retracted.clear();
+  retractedCursor = 0;
   messageList.replaceChildren();
   $('empty').hidden = false;
   $('older').hidden = true;
   note.value = '';
   reply = null;
   setReply(null);
-  setEmoji(false);
   setDateForm(false);
+  currentTab = 'chat';
   if (restoreDraft) {
     const draft = readDraft();
     note.value = draft?.text || '';
@@ -421,10 +1122,11 @@ function updateAnniversary() {
 
 function applyState(state) {
   if (!state || state.version < roomState.version) return;
-  const keep = nearEnd();
+  const keep = currentTab === 'chat' && nearEnd();
   roomState = state;
   $('typing').hidden = !state.peerTyping;
   updateAnniversary();
+  if ((state.retractionVersion || 0) > retractedCursor) void syncRetractions();
   for (const item of messageList.querySelectorAll('.message.mine')) {
     item.querySelector('.receipt').textContent = Number(item.dataset.seq) <= state.peerRead ? '已读' : '已发送';
   }
@@ -448,7 +1150,7 @@ function setDateForm(open) {
 }
 
 function scheduleRead() {
-  if (readTimer || readInFlight || !paired || document.hidden) return;
+  if (readTimer || readInFlight || !paired || document.hidden || currentTab !== 'chat') return;
   readTimer = setTimeout(() => {
     readTimer = null;
     void readVisible();
@@ -456,7 +1158,7 @@ function scheduleRead() {
 }
 
 async function readVisible() {
-  if (!paired || document.hidden || readInFlight) return;
+  if (!paired || document.hidden || readInFlight || currentTab !== 'chat') return;
   const rect = viewport.getBoundingClientRect();
   if (rect.height < 1) return;
   let highest = readSent;
@@ -481,7 +1183,7 @@ async function readVisible() {
 }
 
 function updateComposer() {
-  const keep = keepFollowing;
+  const keep = keepFollowing && nearEnd();
   const length = Array.from(note.value).length;
   note.style.height = '0';
   note.style.height = `${Math.max(43, Math.min(114, note.scrollHeight + 2))}px`;
@@ -492,9 +1194,30 @@ function updateComposer() {
 }
 
 function resizeViewport() {
+  if (document.body.dataset.native === 'ios') return;
   const height = Math.round(window.visualViewport?.height || window.innerHeight);
+  const keyboardRoom = document.activeElement === note && height < 500;
+  if (height === viewportHeight && keyboardRoom === document.body.classList.contains('keyboard-room')) return;
+  const keep = keepFollowing && nearEnd();
+  viewportHeight = height;
   document.documentElement.style.setProperty('--app-height', `${height}px`);
-  if (keepFollowing && paired) scrollLatest();
+  document.body.classList.toggle('keyboard-room', keyboardRoom);
+  if (keep && paired) scrollLatest();
+  else scheduleRead();
+}
+
+function applyNativeLayout(event) {
+  const height = Math.round(Number(event.detail?.height));
+  if (!Number.isFinite(height) || height <= 80 || height > 4000) return;
+  const keyboard = Boolean(event.detail.keyboard);
+  if (nativeHeight === height && nativeKeyboard === keyboard) return;
+  const keep = currentTab === 'chat' && keepFollowing && nearEnd();
+  document.body.dataset.native = 'ios';
+  nativeHeight = height;
+  nativeKeyboard = keyboard;
+  document.documentElement.style.setProperty('--native-content-height', `${height}px`);
+  document.body.classList.toggle('keyboard-room', keyboard);
+  if (keep && paired) scrollLatest();
   else scheduleRead();
 }
 
@@ -537,13 +1260,6 @@ function jumpToMessage(seq) {
   viewport.scrollTop += item.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 20;
   item.classList.add('highlighted');
   setTimeout(() => item.classList.remove('highlighted'), 1400);
-}
-
-function setEmoji(open) {
-  $('emoji-picker').hidden = !open;
-  $('emoji-toggle').setAttribute('aria-expanded', String(open));
-  if (open) vibration('select');
-  if (keepFollowing && paired) scrollLatest();
 }
 
 function inputActivity({ cap = true } = {}) {
@@ -591,7 +1307,7 @@ function driveTyping() {
 }
 
 function vibration(kind) {
-  window.webkit?.messageHandlers?.heartFeedback?.postMessage(kind);
+  if (settings.haptics !== false) window.webkit?.messageHandlers?.heartFeedback?.postMessage(kind);
 }
 
 function playHeart() {
@@ -635,7 +1351,7 @@ function messageId() {
 }
 
 async function send(kind, text = '') {
-  if (!paired || sending) return;
+  if (!paired || sending || recording.phase !== 'idle') return;
   if (kind === 'note' && (!text || Array.from(text).length > 1000)) {
     flash('每条消息最多写 1000 个字。');
     return;
@@ -714,7 +1430,8 @@ for (const button of sendButtons) {
 }
 note.addEventListener('input', (event) => inputActivity({ cap: !event.isComposing }));
 note.addEventListener('compositionend', () => inputActivity());
-note.addEventListener('blur', stopTyping);
+note.addEventListener('focus', resizeViewport);
+note.addEventListener('blur', () => { stopTyping(); resizeViewport(); });
 note.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.isComposing && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
@@ -725,21 +1442,13 @@ $('note-form').addEventListener('submit', (event) => {
   event.preventDefault();
   void send('note', note.value.trim());
 });
-for (const emoji of emojis) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.textContent = emoji;
-  button.addEventListener('click', () => {
-    const start = note.selectionStart;
-    const end = note.selectionEnd;
-    if (Array.from(note.value.slice(0, start) + emoji + note.value.slice(end)).length > 1000) return;
-    note.setRangeText(emoji, start, end, 'end');
-    inputActivity();
-    vibration('select');
-  });
-  $('emoji-picker').append(button);
-}
-$('emoji-toggle').addEventListener('click', () => setEmoji($('emoji-picker').hidden));
+$('voice-toggle').addEventListener('click', () => {
+  if (recording.phase === 'recording') stopRecording();
+  else void beginRecording();
+});
+$('voice-cancel').addEventListener('click', () => stopRecording(true));
+for (const action of ['play', 'pause', 'ended']) voicePlayer.addEventListener(action, updateVoicePlayers);
+window.addEventListener('heart-note-native-voice', receiveNativeVoice);
 $('reply-close').addEventListener('click', () => {
   setReply(null);
   writeDraft({ text: note.value, reply });
@@ -763,14 +1472,99 @@ $('date-form').addEventListener('submit', async (event) => {
   }
 });
 $('older').addEventListener('click', () => void loadOlder());
+$('album-older').addEventListener('click', () => void loadOlder());
 $('latest').addEventListener('click', scrollLatest);
 messageList.addEventListener('click', (event) => {
-  const action = event.target.closest('button[data-reply], button[data-jump]');
+  const action = event.target.closest('button[data-reply], button[data-jump], button[data-photo], button[data-voice], button[data-retract]');
   if (!action) return;
   if (action.dataset.reply) chooseReply(Number(action.dataset.reply));
   else if (action.dataset.jump) jumpToMessage(Number(action.dataset.jump));
+  else if (action.dataset.photo) void openPhoto(Number(action.dataset.photo), action);
+  else if (action.dataset.voice) void toggleVoice(Number(action.dataset.voice));
+  else if (action.dataset.retract) openRetract(Number(action.dataset.retract), action);
 });
+$('album-list').addEventListener('click', (event) => {
+  const button = event.target.closest('button[data-photo]');
+  if (button) void openPhoto(Number(button.dataset.photo), button);
+});
+$('retract-accept').addEventListener('click', () => void retractMessage());
+$('retract-cancel').addEventListener('click', closeRetract);
+$('photo-pick').addEventListener('click', () => pickPhoto('chat'));
+$('album-send').addEventListener('click', () => pickPhoto('chat'));
+$('wallpaper-pick').addEventListener('click', () => pickPhoto('wallpaper'));
+for (const [control, consume] of [[$('photo-input'), sendPhoto], [$('wallpaper-input'), saveWallpaper]]) {
+  control.addEventListener('change', () => {
+    const file = control.files[0];
+    control.value = '';
+    if (file) void consume(file);
+  });
+}
+window.addEventListener('heart-note-native-photo', (event) => {
+  const detail = event.detail;
+  if (detail?.error) {
+    flash(detail.error);
+    return;
+  }
+  try {
+    const file = decodeNativePhoto(detail);
+    if (detail.purpose === 'wallpaper') void saveWallpaper(file);
+    else void sendPhoto(file);
+  } catch (error) { flash(errorText(error)); }
+});
+$('photo-close').addEventListener('click', closePhoto);
+$('photo-save').addEventListener('click', () => void savePhoto());
+$('photo-preview').addEventListener('click', (event) => { if (event.target === event.currentTarget) closePhoto(); });
+for (const button of tabButtons) button.addEventListener('click', () => selectTab(button.dataset.tab));
+for (const key of ['font', 'background', 'density', 'metadata', 'haptics']) {
+  const control = $(`${key}-setting`);
+  control.addEventListener('change', () => {
+    settings[key] = control.type === 'checkbox' ? control.checked : control.value;
+    writeSettings();
+    applySettings();
+  });
+}
+$('wallpaper-color').addEventListener('change', (event) => {
+  settings.wallpaperColor = event.target.value;
+  writeSettings();
+  applySettings();
+});
+$('notify-enable').addEventListener('click', () => {
+  window.dispatchEvent(new Event('heart-note-enable-notifications'));
+});
+window.addEventListener('heart-note-photo-save-result', (event) => {
+  flash(event.detail?.ok ? '照片已存到相册。' : event.detail?.message || '照片保存失败，请重试。');
+});
+window.addEventListener('heart-note-notification-status', (event) => {
+  if (event.detail?.label) $('notify-enable').textContent = event.detail.label;
+  if (event.detail?.message) flash(event.detail.message, true);
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  if (!$('retract-confirm').hidden) closeRetract();
+  else if (!$('photo-preview').hidden) closePhoto();
+  else if (recording.phase !== 'idle') stopRecording(true);
+});
+for (const name of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(name, (event) => event.preventDefault(), { passive: false });
+}
+let lastTap;
+document.addEventListener('touchend', (event) => {
+  const point = event.changedTouches[0];
+  const excluded = event.target.closest?.('button, input, select, textarea, a, label');
+  if (excluded || !point || event.changedTouches.length !== 1) {
+    lastTap = null;
+    return;
+  }
+  const now = event.timeStamp;
+  if (lastTap && now - lastTap.time < 340 && Math.hypot(point.clientX - lastTap.x, point.clientY - lastTap.y) < 29) {
+    event.preventDefault();
+    lastTap = null;
+  } else {
+    lastTap = { time: now, x: point.clientX, y: point.clientY };
+  }
+}, { passive: false });
 viewport.addEventListener('scroll', () => {
+  if (currentTab !== 'chat') return;
   keepFollowing = nearEnd();
   if (keepFollowing) newCount = 0;
   updateLatestButton();
@@ -778,11 +1572,13 @@ viewport.addEventListener('scroll', () => {
 }, { passive: true });
 window.addEventListener('resize', resizeViewport);
 window.visualViewport?.addEventListener('resize', resizeViewport);
+window.addEventListener('heart-note-native-layout', applyNativeLayout);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) suspend();
   else resume();
 });
 function suspend() {
+  clearTimeout(retractionRetry);
   stopTyping();
   stopWatching();
 }
@@ -791,6 +1587,7 @@ function resume() {
   resizeViewport();
   startWatching();
   scheduleRead();
+  if ((roomState.retractionVersion || 0) > retractedCursor) void syncRetractions();
 }
 window.addEventListener('pagehide', suspend);
 window.addEventListener('pageshow', resume);
@@ -803,4 +1600,6 @@ if (sharedInvite) {
   history.replaceState(null, '', location.pathname + location.search);
 }
 if (token) openInbox(token, '', true);
+applySettings();
 resizeViewport();
+setInterval(trimPhotos, 60000);

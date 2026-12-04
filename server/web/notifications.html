@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#fff8f3">
+  <meta name="robots" content="noindex, nofollow">
+  <title>心上铃提醒</title>
+  <link rel="manifest" href="notifications.webmanifest">
+  <link rel="apple-touch-icon" href="push-icon.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="push.css">
+  <script src="push.js" defer></script>
+</head>
+<body>
+  <main class="shell" id="notify-companion">
+    <header class="topbar"><div class="wordmark"><span class="mark" aria-hidden="true">♡</span><span>心上铃提醒</span></div></header>
+    <section class="paper onboarding push-panel">
+      <h1>收到消息，响一声。</h1>
+      <p id="notify-status" role="status">输入心上铃 App 里生成的通知连接码。</p>
+      <form>
+        <label for="notify-companion-code">通知连接码</label>
+        <input id="notify-companion-code" name="code" type="text" required maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="12 位连接码">
+        <button class="primary" type="submit">开启系统通知</button>
+      </form>
+      <a class="secondary push-open" href="heartnote://inbox">打开聊天 App</a>
+      <button class="secondary" data-disable type="button" hidden>关闭本机提醒</button>
+    </section>
+  </main>
+</body>
+</html>

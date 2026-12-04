@@ -4,19 +4,27 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DatePickerDialog;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.media.AudioAttributes;
+import android.media.MediaPlayer;
+import android.media.MediaRecorder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.net.Uri;
+import android.provider.MediaStore;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.Gravity;
@@ -24,17 +32,24 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -49,12 +64,30 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private static final int CARD = 0xFFFFFBF7;
     private static final String DRAFT = "chat-draft";
     private static final String DRAFT_QUOTE = "chat-draft-quote";
+    private static final int PICK_PHOTO = 46;
+    private static final int SAVE_PHOTO = 47;
+    private static final int PICK_WALLPAPER = 48;
+    private static final int REQUEST_MIC = 49;
+    private static final int VOICE_LIMIT = 2 * 1024 * 1024;
+    private static final int TAB_CHAT = 0;
+    private static final int TAB_ANNIVERSARY = 1;
+    private static final int TAB_SETTINGS = 2;
+    private static final int[] WALL_COLORS = {PAPER, 0xFFFFE9EE, 0xFFF2ECFA, 0xFFE9F4ED, 0xFFEBF4FF, 0xFFF8ECDD};
+    private static final String[] WALL_NAMES = {"奶油白", "莓果粉", "浅薰衣草", "薄荷绿", "晴空蓝", "暖杏色"};
+    static final String OPEN_CHAT = "open-chat";
+    private static final String NOTIFICATION_ASKED = "notification-permission-asked";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ExecutorService writes = Executors.newSingleThreadExecutor();
     private final ExecutorService pages = Executors.newSingleThreadExecutor();
     private final ExecutorService states = Executors.newSingleThreadExecutor();
+    private final ExecutorService photos = Executors.newFixedThreadPool(2);
+    private final android.util.LruCache<String, Bitmap> thumbnails = new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
+    };
+    private final HashMap<String, ArrayList<Consumer<Bitmap>>> loadingPhotos = new HashMap<>();
+    private final HashSet<Long> retractedRows = new HashSet<>();
     private final TreeMap<Long, JSONObject> history = new TreeMap<>();
     private SharedPreferences prefs;
     private String token = "";
@@ -88,6 +121,30 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private boolean typingSent;
     private long lastTyping;
     private long lastEdit;
+    private long retractionVersion;
+    private long appliedRetractionVersion;
+    private boolean fetchingRetractions;
+    private AlertDialog photoViewer;
+    private long viewedPhotoSeq;
+    private JSONObject photoToSave;
+    private HeartPhotos.Image photoToSaveBytes;
+    private FrameLayout pagesHost;
+    private View conversationPage;
+    private View settingsPage;
+    private View anniversaryPage;
+    private TextView anniversaryDays;
+    private TextView anniversaryValue;
+    private TextView anniversaryEdit;
+    private final TextView[] tabs = new TextView[3];
+    private int selectedTab;
+    private Bitmap customWallpaper;
+    private MediaRecorder recorder;
+    private java.io.File recordingFile;
+    private long recordingStart;
+    private MediaPlayer player;
+    private long playingSequence;
+    private int playRequest;
+    private final Runnable recordingLimit = () -> finishRecording(true);
     private final Runnable submitRead = this::saveRead;
     private final Runnable stopTyping = this::stopTypingNow;
     private final Runnable sendTyping = this::updateTyping;
@@ -105,16 +162,34 @@ public final class MainActivity extends Activity implements ChatView.Actions {
             quote = null;
         }
         BellService.channels(this);
+        if (state != null) {
+            selectedTab = state.getInt("selected-tab", TAB_CHAT);
+            try {
+                photoToSave = new JSONObject(state.getString("photo-to-save", ""));
+            } catch (JSONException ignored) {}
+        }
+        if (getIntent().getBooleanExtra(OPEN_CHAT, false)) selectedTab = TAB_CHAT;
+        ensureShell();
         render();
+        if ("photo".equals(prefs.getString(HeartApi.WALLPAPER_MODE, ""))) loadWallpaper();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("selected-tab", selectedTab);
+        if (photoToSave != null) state.putString("photo-to-save", photoToSave.toString());
     }
 
     @Override protected void onResume() {
         super.onResume();
-        visible = true;
         resumed = true;
+        visible = selectedTab == TAB_CHAT && paired;
         if (canNotify() && prefs.getBoolean(HeartApi.BACKGROUND, false) && !token.isEmpty()) startBell();
+        else if (BellService.isActive()) stopService(new Intent(this, BellService.class));
         poll();
+        if (retractionVersion > appliedRetractionVersion) reconcileRetractions();
         if (chat != null) chat.queueRead();
+        refreshSettings();
     }
 
     @Override protected void onPause() {
@@ -123,13 +198,18 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         screenGeneration++;
         main.removeCallbacks(refresh);
         stopTypingNow();
+        finishRecording(false);
+        stopVoice();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
+        finishRecording(false);
+        stopVoice();
         main.removeCallbacksAndMessages(null);
         reads.shutdownNow();
         pages.shutdownNow();
+        photos.shutdownNow();
         states.shutdown();
         writes.shutdown();
         super.onDestroy();
@@ -139,7 +219,8 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         if (paired) {
             if (chat == null) {
                 chat = new ChatView(this, this, draft, quote);
-                setContentView(chat);
+                setConversationPage(chat);
+                updateChatAppearance();
                 showState();
                 renderMessages(true, false);
             }
@@ -153,7 +234,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         LinearLayout content = column();
         content.setPadding(dp(23), dp(22), dp(23), dp(25));
         scroll.addView(content, new ScrollView.LayoutParams(-1, -2));
-        setContentView(scroll);
+        setConversationPage(scroll);
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
@@ -207,6 +288,128 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setGravity(Gravity.CENTER);
         add(content, status, 8);
+        refreshAnniversary();
+    }
+
+    private void ensureShell() {
+        LinearLayout shell = column();
+        shell.setBackgroundColor(PAPER);
+        pagesHost = new FrameLayout(this);
+        shell.addView(pagesHost, new LinearLayout.LayoutParams(-1, 0, 1));
+        View separator = new View(this);
+        separator.setBackgroundColor(LINE);
+        shell.addView(separator, new LinearLayout.LayoutParams(-1, dp(1)));
+        LinearLayout navigation = new LinearLayout(this);
+        navigation.setBackgroundColor(CARD);
+        navigation.setPadding(dp(14), dp(3), dp(14), dp(4));
+        String[] labels = {"对话", "纪念日", "设置"};
+        String[] icons = {"♡", "♥", "⚙"};
+        for (int index = 0; index < labels.length; index++) {
+            final int tab = index;
+            TextView item = button(icons[index] + "\n" + labels[index], false, () -> selectTab(tab));
+            item.setTextSize(12);
+            item.setContentDescription(labels[index]);
+            item.setMinHeight(dp(52));
+            LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
+            if (index > 0) cell.leftMargin = dp(7);
+            navigation.addView(item, cell);
+            tabs[index] = item;
+        }
+        shell.addView(navigation);
+        anniversaryPage = makeAnniversaryPage();
+        pagesHost.addView(anniversaryPage, new FrameLayout.LayoutParams(-1, -1));
+        settingsPage = makeSettingsPage();
+        pagesHost.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(shell);
+    }
+
+    private void setConversationPage(View page) {
+        if (conversationPage != null) pagesHost.removeView(conversationPage);
+        conversationPage = page;
+        pagesHost.addView(page, 0, new FrameLayout.LayoutParams(-1, -1));
+        selectTab(selectedTab);
+    }
+
+    private void selectTab(int tab) {
+        if (selectedTab == TAB_CHAT && tab != TAB_CHAT && chat != null) {
+            View focus = getCurrentFocus();
+            if (focus != null) focus.clearFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .hideSoftInputFromWindow(chat.getWindowToken(), 0);
+            stopTypingNow();
+            finishRecording(false);
+            stopVoice();
+        }
+        selectedTab = tab;
+        if (conversationPage != null) conversationPage.setVisibility(tab == TAB_CHAT ? View.VISIBLE : View.GONE);
+        anniversaryPage.setVisibility(tab == TAB_ANNIVERSARY ? View.VISIBLE : View.GONE);
+        settingsPage.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        for (int index = 0; index < tabs.length; index++) {
+            TextView item = tabs[index];
+            boolean isSelected = tab == index;
+            item.setSelected(isSelected);
+            item.setTextColor(isSelected ? WINE : MUTED);
+            item.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24942F51),
+                    surface(isSelected ? 0xFFF7E1E4 : CARD, 15, 0), null));
+        }
+        visible = resumed && tab == TAB_CHAT && paired;
+        if (tab == TAB_CHAT && chat != null) chat.queueRead();
+        else if (tab == TAB_SETTINGS) refreshSettings();
+        else if (tab == TAB_ANNIVERSARY) refreshAnniversary();
+    }
+
+    @Override public void onBackPressed() {
+        if (selectedTab == TAB_CHAT) super.onBackPressed();
+        else selectTab(TAB_CHAT);
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.getBooleanExtra(OPEN_CHAT, false)) selectTab(TAB_CHAT);
+    }
+
+    private View makeAnniversaryPage() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout panel = column();
+        panel.setPadding(dp(22), dp(17), dp(22), dp(22));
+        scroll.addView(panel);
+        TextView heading = label("我们的纪念日", 25, INK);
+        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        add(panel, heading, 0);
+        LinearLayout card = column();
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(18), dp(18), dp(18), dp(20));
+        card.setBackground(new HeartStyle(this).ribbon(0xFFFFE7DC, 0xFFF3D5DC, 24));
+        TextView heart = label("♡", 34, WINE);
+        heart.setGravity(Gravity.CENTER);
+        heart.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        add(card, heart, 0);
+        anniversaryDays = label("", 29, INK);
+        anniversaryDays.setGravity(Gravity.CENTER);
+        anniversaryDays.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        add(card, anniversaryDays, 6);
+        anniversaryValue = label("", 14, MUTED);
+        anniversaryValue.setGravity(Gravity.CENTER);
+        add(card, anniversaryValue, 8);
+        add(panel, card, 15);
+        anniversaryEdit = button("设置纪念日", true, this::editAnniversary);
+        add(panel, anniversaryEdit, 15);
+        return scroll;
+    }
+
+    private void refreshAnniversary() {
+        if (anniversaryDays == null) return;
+        if (anniversary == null) {
+            anniversaryDays.setText("一起选个日子");
+            anniversaryValue.setText(paired ? "设置后，对方也能看到。" : "配对后可以一起设置纪念日。");
+        } else {
+            long days = Math.max(1, ChronoUnit.DAYS.between(anniversary, LocalDate.now(ChatView.ANNIVERSARY_ZONE)) + 1);
+            anniversaryDays.setText("在一起的第 " + days + " 天");
+            anniversaryValue.setText(anniversary.format(DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)));
+        }
+        anniversaryEdit.setEnabled(paired);
+        anniversaryEdit.setAlpha(paired ? 1 : 0.6f);
+        anniversaryEdit.setText(anniversary == null ? "设置纪念日" : "修改纪念日");
     }
 
     private void poll() {
@@ -273,7 +476,15 @@ public final class MainActivity extends Activity implements ChatView.Actions {
             if (message == null) continue;
             long seq = message.optLong("seq");
             if (seq <= 0) continue;
-            changed |= history.put(seq, message) == null;
+            if (retractedRows.contains(seq) || "retracted".equals(message.optString("kind"))) {
+                changed |= !retractedRows.contains(seq);
+                retractInMemory(seq);
+                message = tombstone(message);
+            }
+            JSONObject reply = message.optJSONObject("reply");
+            if (reply != null && retractedRows.contains(reply.optLong("seq"))) message = redactReply(message, reply);
+            JSONObject previous = history.put(seq, message);
+            changed |= previous == null || !previous.toString().equals(message.toString());
             if (advance) cursor = Math.max(cursor, seq);
         }
         return changed;
@@ -286,6 +497,8 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private boolean applyState(JSONObject state) {
         if (state == null || state.optLong("version") < roomVersion) return false;
         roomVersion = state.optLong("version");
+        retractionVersion = Math.max(retractionVersion, state.optLong("retractionVersion"));
+        reconcileRetractions();
         long updatedRead = state.optLong("peerRead");
         boolean readChanged = peerRead != updatedRead;
         peerRead = updatedRead;
@@ -296,9 +509,9 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     }
 
     private void showState() {
+        refreshAnniversary();
         if (chat == null) return;
         chat.showConnection("已配对", peerTyping);
-        chat.showAnniversary(anniversary);
     }
 
     private static boolean unauthorized(Exception error) {
@@ -326,6 +539,14 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         nextRead = 0;
         readSaved = 0;
         history.clear();
+        thumbnails.evictAll();
+        retractedRows.clear();
+        retractionVersion = 0;
+        appliedRetractionVersion = 0;
+        fetchingRetractions = false;
+        photoToSave = null;
+        photoToSaveBytes = null;
+        if (photoViewer != null) photoViewer.dismiss();
         render();
         status.setText("信箱凭证已失效，请重新配对。");
     }
@@ -362,7 +583,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     }
 
     @Override public void send(String kind) {
-        if (chat == null || sending) return;
+        if (chat == null || sending || recorder != null) return;
         boolean note = "note".equals(kind);
         String text = note ? chat.draft().trim() : "";
         long replyTo = note && quote != null ? quote.optLong("seq") : 0;
@@ -401,10 +622,10 @@ public final class MainActivity extends Activity implements ChatView.Actions {
                         if (quote != null && quote.optLong("seq") == replyTo) clearQuote();
                         persistDraft();
                     }
-                    history.put(message.optLong("seq"), message);
+                    merge(new JSONArray().put(message), false);
                     chat.setSending(false);
                     chat.showFeedback("");
-                    chat.performHapticFeedback("miss".equals(kind) ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.CLOCK_TICK);
+                    feedbackOnSend("miss".equals(kind));
                     renderMessages(true, true);
                 });
             } catch (Exception error) {
@@ -457,18 +678,853 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         });
     }
 
-    @Override public void showMenu(View anchor) {
-        String status = canNotify() && prefs.getBoolean(HeartApi.BACKGROUND, false) ? "管理后台提醒" : "开启后台提醒";
-        android.widget.PopupMenu menu = new android.widget.PopupMenu(this, anchor);
-        menu.getMenu().add(status);
-        menu.setOnMenuItemClickListener(item -> {
-            notificationDialog();
-            return true;
-        });
-        menu.show();
+    private void applyAppearance() {
+        updateChatAppearance();
+        renderMessages(false, false);
+        refreshSettings();
     }
 
-    @Override public void editAnniversary() {
+    private void updateChatAppearance() {
+        if (chat == null) return;
+        String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
+        chat.applyAppearance(prefs.getInt(HeartApi.CHAT_FONT, 16), wallpaperColor(mode),
+                "photo".equals(mode) ? customWallpaper : null, prefs.getBoolean(HeartApi.CHAT_COMPACT, false));
+    }
+
+    private int wallpaperColor(String mode) {
+        if ("color".equals(mode)) return prefs.getInt(HeartApi.WALLPAPER_COLOR, PAPER);
+        if ("photo".equals(mode)) return PAPER;
+        return WALL_COLORS[wallpaperPreset()];
+    }
+
+    private int wallpaperPreset() {
+        return Math.max(0, Math.min(WALL_COLORS.length - 1, prefs.getInt(HeartApi.CHAT_BACKGROUND, 0)));
+    }
+
+    private View makeSettingsPage() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout options = column();
+        options.setPadding(dp(20), dp(17), dp(20), dp(18));
+        scroll.addView(options);
+
+        TextView heading = label("设置", 25, INK);
+        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        add(options, heading, 0);
+        add(options, label("聊天外观", 15, MUTED), 16);
+        TextView size = button("", false, () -> new AlertDialog.Builder(this).setTitle("聊天字号")
+                .setSingleChoiceItems(new String[]{"小", "标准", "大", "特大"}, fontChoice(), (dialog, selected) -> {
+                    prefs.edit().putInt(HeartApi.CHAT_FONT, new int[]{14, 16, 19, 22}[selected]).apply();
+                    applyAppearance();
+                    dialog.dismiss();
+                }).show());
+        size.setTag("font");
+        add(options, size, 4);
+        TextView background = button("", false, this::chooseWallpaper);
+        background.setTag("background");
+        add(options, background, 8);
+        add(options, settingSwitch("紧凑消息间距", HeartApi.CHAT_COMPACT, false, this::applyAppearance), 10);
+        add(options, settingSwitch("发送时触感", HeartApi.HAPTICS, true, () -> {}), 4);
+        add(options, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false, () -> BellService.clearLetter(this)), 4);
+
+        TextView notification = label("", 13, MUTED);
+        notification.setTag("notification");
+        add(options, notification, 14);
+        add(options, button("管理后台提醒", false, this::notificationDialog), 6);
+        add(options, button("Android 通知设置", false, this::openNotificationSettings), 7);
+        return scroll;
+    }
+
+    private android.widget.Switch settingSwitch(String title, String key, boolean defaultValue, Runnable changed) {
+        android.widget.Switch toggle = new android.widget.Switch(this);
+        toggle.setText(title);
+        toggle.setTextColor(INK);
+        toggle.setTextSize(15);
+        toggle.setMinHeight(dp(48));
+        toggle.setChecked(prefs.getBoolean(key, defaultValue));
+        toggle.setOnCheckedChangeListener((button, value) -> {
+            prefs.edit().putBoolean(key, value).apply();
+            changed.run();
+        });
+        return toggle;
+    }
+
+    private int fontChoice() {
+        switch (prefs.getInt(HeartApi.CHAT_FONT, 16)) {
+            case 14: return 0;
+            case 19: return 2;
+            case 22: return 3;
+            default: return 1;
+        }
+    }
+
+    private void refreshSettings() {
+        if (settingsPage == null) return;
+        TextView size = settingsPage.findViewWithTag("font");
+        TextView background = settingsPage.findViewWithTag("background");
+        TextView notification = settingsPage.findViewWithTag("notification");
+        if (size != null) size.setText("聊天字号  ·  " + new String[]{"小", "标准", "大", "特大"}[fontChoice()]);
+        String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
+        String choice = "photo".equals(mode) ? "自选照片" : "color".equals(mode) ? colorHex(wallpaperColor(mode)) : WALL_NAMES[wallpaperPreset()];
+        if (background != null) background.setText("聊天背景  ·  " + choice);
+        if (notification != null) notification.setText(!canNotify() ? "通知状态：系统权限关闭"
+                : BellService.isActive() ? "通知状态：正在后台收信"
+                : prefs.getBoolean(HeartApi.BACKGROUND, false) ? "通知状态：正在开启"
+                : "通知状态：后台提醒未开启");
+    }
+
+    private void chooseWallpaper() {
+        new AlertDialog.Builder(this).setTitle("聊天背景")
+                .setItems(new String[]{"选择预设", "自选颜色", "自选照片"}, (dialog, option) -> {
+                    if (option == 0) {
+                        new AlertDialog.Builder(this).setTitle("预设背景").setSingleChoiceItems(WALL_NAMES, wallpaperPreset(),
+                                (presets, selected) -> {
+                                    prefs.edit().putString(HeartApi.WALLPAPER_MODE, "preset")
+                                            .putInt(HeartApi.CHAT_BACKGROUND, selected).apply();
+                                    applyAppearance();
+                                    presets.dismiss();
+                                }).show();
+                    } else if (option == 1) chooseWallpaperColor();
+                    else showPhotoSources(PICK_WALLPAPER);
+                }).show();
+    }
+
+    private static String colorHex(int color) {
+        return String.format(Locale.ROOT, "#%06X", color & 0x00FFFFFF);
+    }
+
+    private static Integer parseColor(String value) {
+        String text = value.trim();
+        if (!text.matches("#?[0-9a-fA-F]{6}")) return null;
+        return Color.parseColor(text.charAt(0) == '#' ? text : "#" + text);
+    }
+
+    private void chooseWallpaperColor() {
+        int current = prefs.getInt(HeartApi.WALLPAPER_COLOR, wallpaperColor(prefs.getString(HeartApi.WALLPAPER_MODE, "")));
+        LinearLayout content = column();
+        content.setPadding(dp(20), dp(8), dp(20), dp(7));
+        View preview = new View(this);
+        preview.setBackground(surface(current, 12, LINE));
+        content.addView(preview, new LinearLayout.LayoutParams(-1, dp(48)));
+        EditText hex = new EditText(this);
+        hex.setSingleLine(true);
+        hex.setContentDescription("十六进制颜色");
+        hex.setText(colorHex(current));
+        hex.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        hex.setFilters(new InputFilter[]{new InputFilter.LengthFilter(7)});
+        add(content, hex, 5);
+        android.widget.SeekBar[] sliders = new android.widget.SeekBar[3];
+        int[] parts = {Color.red(current), Color.green(current), Color.blue(current)};
+        String[] names = {"红", "绿", "蓝"};
+        boolean[] syncing = {false};
+        for (int i = 0; i < sliders.length; i++) {
+            android.widget.SeekBar slider = new android.widget.SeekBar(this);
+            slider.setMax(255);
+            slider.setProgress(parts[i]);
+            slider.setContentDescription(names[i]);
+            sliders[i] = slider;
+            add(content, label(names[i], 12, MUTED), 4);
+            content.addView(slider);
+        }
+        for (android.widget.SeekBar slider : sliders) {
+            slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(android.widget.SeekBar view, int progress, boolean fromUser) {
+                    if (!fromUser) return;
+                    int color = Color.rgb(sliders[0].getProgress(), sliders[1].getProgress(), sliders[2].getProgress());
+                    syncing[0] = true;
+                    hex.setText(colorHex(color));
+                    syncing[0] = false;
+                    preview.setBackground(surface(color, 12, LINE));
+                }
+                @Override public void onStartTrackingTouch(android.widget.SeekBar view) {}
+                @Override public void onStopTrackingTouch(android.widget.SeekBar view) {}
+            });
+        }
+        hex.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+            @Override public void afterTextChanged(android.text.Editable text) {}
+            @Override public void onTextChanged(CharSequence value, int start, int before, int count) {
+                Integer color = syncing[0] ? null : parseColor(value.toString());
+                if (color == null) return;
+                sliders[0].setProgress(Color.red(color));
+                sliders[1].setProgress(Color.green(color));
+                sliders[2].setProgress(Color.blue(color));
+                preview.setBackground(surface(color, 12, LINE));
+            }
+        });
+        content.setFocusableInTouchMode(true);
+        content.requestFocus();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("自选颜色").setView(content)
+                .setNegativeButton("取消", null).setPositiveButton("使用", null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+            Integer color = parseColor(hex.getText().toString());
+            if (color == null) {
+                hex.setError("请输入 6 位十六进制颜色");
+                return;
+            }
+            prefs.edit().putString(HeartApi.WALLPAPER_MODE, "color").putInt(HeartApi.WALLPAPER_COLOR, color).apply();
+            applyAppearance();
+            dialog.dismiss();
+        });
+    }
+
+    private android.util.AtomicFile wallpaperFile() {
+        return new android.util.AtomicFile(new java.io.File(getFilesDir(), "chat-wallpaper.jpg"));
+    }
+
+    private void loadWallpaper() {
+        photos.execute(() -> {
+            try (java.io.FileInputStream file = wallpaperFile().openRead()) {
+                Bitmap image = android.graphics.BitmapFactory.decodeStream(file);
+                main.post(() -> {
+                    if (!isDestroyed() && "photo".equals(prefs.getString(HeartApi.WALLPAPER_MODE, ""))) {
+                        customWallpaper = image;
+                        applyAppearance();
+                    }
+                });
+            } catch (java.io.IOException ignored) {
+                // A missing local wallpaper is displayed against the default cream surface.
+            }
+        });
+    }
+
+    private void saveWallpaper(Uri uri) {
+        photos.execute(() -> {
+            android.util.AtomicFile file = wallpaperFile();
+            java.io.FileOutputStream output = null;
+            try {
+                Bitmap bitmap = HeartPhotos.decodeForDisplay(getContentResolver(), uri, 1280);
+                output = file.startWrite();
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 84, output)) throw new java.io.IOException("Wallpaper encoding failed");
+                file.finishWrite(output);
+                output = null;
+                main.post(() -> {
+                    if (isDestroyed()) return;
+                    customWallpaper = bitmap;
+                    prefs.edit().putString(HeartApi.WALLPAPER_MODE, "photo").apply();
+                    applyAppearance();
+                    selectTab(TAB_CHAT);
+                });
+            } catch (Exception error) {
+                if (output != null) file.failWrite(output);
+                main.post(() -> Toast.makeText(this, "读不到这张背景照片，请换一张", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private void feedbackOnSend(boolean emphasize) {
+        if (prefs.getBoolean(HeartApi.HAPTICS, true)) {
+            chat.performHapticFeedback(emphasize ? HapticFeedbackConstants.LONG_PRESS : HapticFeedbackConstants.CLOCK_TICK);
+        }
+    }
+
+    @Override public void choosePhoto() {
+        if (chat == null || sending || recorder != null) return;
+        showPhotoSources(PICK_PHOTO);
+    }
+
+    private void showPhotoSources(int request) {
+        new AlertDialog.Builder(this).setTitle(request == PICK_WALLPAPER ? "选择背景照片" : "选择照片")
+                .setItems(new String[]{"从相册选", "从文件选"}, (dialog, option) -> {
+                    if (option == 0) openImagePicker(request);
+                    else openDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), request);
+                }).show();
+    }
+
+    private void openImagePicker(int request) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            Intent picker = new Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*");
+            try {
+                startActivityForResult(picker, request);
+                return;
+            } catch (android.content.ActivityNotFoundException ignored) {
+                // The document picker also works on Android builds without the photo picker.
+            }
+        }
+        openDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), request);
+    }
+
+    private void openDocument(Intent intent, int request) {
+        try {
+            startActivityForResult(intent, request);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "这部手机暂时没有可用的文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        Uri uri = data == null ? null : data.getData();
+        if (request == PICK_WALLPAPER && result == RESULT_OK && uri != null) {
+            saveWallpaper(uri);
+        } else if (request == PICK_PHOTO && result == RESULT_OK && uri != null && chat != null) {
+            sendPhoto(uri);
+        } else if (request == SAVE_PHOTO) {
+            JSONObject message = photoToSave;
+            HeartPhotos.Image bytes = photoToSaveBytes;
+            photoToSave = null;
+            photoToSaveBytes = null;
+            if (result == RESULT_OK && uri != null && message != null) savePhoto(uri, message, bytes);
+        }
+    }
+
+    private void sendPhoto(Uri uri) {
+        sending = true;
+        chat.setSending(true);
+        chat.showFeedback("正在准备照片…");
+        String credential = token;
+        long reply = quote == null ? 0 : quote.optLong("seq");
+        String id = UUID.randomUUID().toString();
+        writes.execute(() -> {
+            try {
+                HeartPhotos.Image image = HeartPhotos.prepare(getContentResolver(), uri);
+                JSONObject body = new JSONObject().put("id", id).put("mime", image.mime)
+                        .put("data", android.util.Base64.encodeToString(image.bytes, android.util.Base64.NO_WRAP));
+                if (reply > 0) body.put("replyTo", reply);
+                main.post(() -> {
+                    if (activeSession(credential)) chat.showFeedback("正在发送照片…");
+                });
+                uploadPhoto(credential, body, reply, true);
+            } catch (Exception error) {
+                main.post(() -> {
+                    sending = false;
+                    if (!activeSession(credential)) return;
+                    chat.setSending(false);
+                    chat.showFeedback("读不到这张图片，请换一张试试");
+                });
+            }
+        });
+    }
+
+    private void uploadPhoto(String credential, JSONObject body, long reply, boolean mayRetry) {
+        try {
+            JSONObject message = HeartApi.request("/photos", credential, body).getJSONObject("message");
+            main.post(() -> {
+                sending = false;
+                if (!activeSession(credential)) return;
+                if (quote != null && quote.optLong("seq") == reply) clearQuote();
+                merge(new JSONArray().put(message), false);
+                chat.setSending(false);
+                chat.showFeedback("");
+                feedbackOnSend(false);
+                renderMessages(true, true);
+            });
+        } catch (Exception error) {
+            main.post(() -> {
+                sending = false;
+                if (!activeSession(credential)) return;
+                chat.setSending(false);
+                if (unauthorized(error)) {
+                    expireSession();
+                    return;
+                }
+                if (error instanceof HeartApi.ApiException && ((HeartApi.ApiException) error).status < 500
+                        && ((HeartApi.ApiException) error).status != 429) {
+                    chat.showFeedback(HeartApi.explain(error, "这张照片无法发送"));
+                    return;
+                }
+                chat.showFeedback("照片发送未确认");
+                if (mayRetry && resumed) new AlertDialog.Builder(this).setTitle("重试发送照片？")
+                        .setMessage("原照片会用同一个消息编号重试。")
+                        .setNegativeButton("稍后", null)
+                        .setPositiveButton("重试", (dialog, which) -> {
+                            if (!activeSession(credential) || sending) return;
+                            sending = true;
+                            chat.setSending(true);
+                            chat.showFeedback("正在发送照片…");
+                            writes.execute(() -> uploadPhoto(credential, body, reply, false));
+                        }).show();
+            });
+        }
+    }
+
+    @Override public void toggleRecording() {
+        if (recorder != null) {
+            finishRecording(true);
+            return;
+        }
+        if (!resumed || chat == null || sending) return;
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
+            return;
+        }
+        startRecording();
+    }
+
+    private void startRecording() {
+        if (!resumed || selectedTab != TAB_CHAT || chat == null || recorder != null || sending) return;
+        stopVoice();
+        MediaRecorder next = Build.VERSION.SDK_INT >= 31 ? new MediaRecorder(this) : new MediaRecorder();
+        java.io.File file = null;
+        try {
+            file = java.io.File.createTempFile("voice-", ".m4a", getCacheDir());
+            next.setAudioSource(MediaRecorder.AudioSource.MIC);
+            next.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
+            next.setAudioEncoder(MediaRecorder.AudioEncoder.AAC);
+            next.setAudioChannels(1);
+            next.setAudioSamplingRate(32000);
+            next.setAudioEncodingBitRate(48000);
+            next.setOutputFile(file.getAbsolutePath());
+            next.prepare();
+            next.start();
+            recorder = next;
+            recordingFile = file;
+            recordingStart = SystemClock.elapsedRealtime();
+            chat.setRecording(true);
+            chat.showFeedback("正在录音，再点一次结束并发送（最长 60 秒）");
+            main.postDelayed(recordingLimit, 59_800);
+        } catch (Exception error) {
+            next.release();
+            if (file != null) file.delete();
+            chat.showFeedback("当前无法录音，请检查麦克风权限与占用情况");
+        }
+    }
+
+    private void finishRecording(boolean sendRecorded) {
+        MediaRecorder current = recorder;
+        if (current == null) return;
+        recorder = null;
+        main.removeCallbacks(recordingLimit);
+        java.io.File file = recordingFile;
+        recordingFile = null;
+        long duration = Math.min(60_000, SystemClock.elapsedRealtime() - recordingStart);
+        boolean valid = false;
+        try {
+            current.stop();
+            valid = duration >= 250 && file != null && file.length() > 0 && file.length() <= VOICE_LIMIT;
+        } catch (RuntimeException ignored) {
+            // Android rejects recordings stopped before the encoder produced usable samples.
+        } finally {
+            current.release();
+        }
+        if (chat != null) {
+            chat.setRecording(false);
+            chat.showFeedback(sendRecorded && !valid ? "录音太短或未录到声音，再试一次" : "");
+        }
+        if (valid && sendRecorded && chat != null) sendVoice(file, duration);
+        else if (file != null) file.delete();
+    }
+
+    private void sendVoice(java.io.File file, long duration) {
+        sending = true;
+        chat.setSending(true);
+        chat.showFeedback("正在发送语音…");
+        String credential = token;
+        long reply = quote == null ? 0 : quote.optLong("seq");
+        writes.execute(() -> {
+            try {
+                byte[] data = java.nio.file.Files.readAllBytes(file.toPath());
+                JSONObject body = new JSONObject().put("id", UUID.randomUUID().toString()).put("mime", "audio/mp4")
+                        .put("durationMs", duration).put("data", android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP));
+                if (reply > 0) body.put("replyTo", reply);
+                uploadVoice(credential, body, reply, true);
+            } catch (Exception error) {
+                main.post(() -> {
+                    sending = false;
+                    if (!activeSession(credential)) return;
+                    chat.setSending(false);
+                    chat.showFeedback("无法读取录音，请重录一段");
+                });
+            } finally {
+                file.delete();
+            }
+        });
+    }
+
+    private void uploadVoice(String credential, JSONObject body, long reply, boolean mayRetry) {
+        try {
+            JSONObject message = HeartApi.request("/voices", credential, body).getJSONObject("message");
+            main.post(() -> {
+                sending = false;
+                if (!activeSession(credential)) return;
+                if (quote != null && quote.optLong("seq") == reply) clearQuote();
+                merge(new JSONArray().put(message), false);
+                chat.setSending(false);
+                chat.showFeedback("");
+                feedbackOnSend(false);
+                renderMessages(true, true);
+            });
+        } catch (Exception error) {
+            main.post(() -> {
+                sending = false;
+                if (!activeSession(credential)) return;
+                chat.setSending(false);
+                if (unauthorized(error)) {
+                    expireSession();
+                    return;
+                }
+                chat.showFeedback(HeartApi.explain(error, "语音发送未确认"));
+                boolean transientError = !(error instanceof HeartApi.ApiException) || ((HeartApi.ApiException) error).status >= 500
+                        || ((HeartApi.ApiException) error).status == 429;
+                if (transientError && mayRetry && resumed) new AlertDialog.Builder(this).setTitle("重试发送语音？")
+                        .setNegativeButton("稍后", null)
+                        .setPositiveButton("重试", (dialog, which) -> {
+                            if (!activeSession(credential) || sending || recorder != null) return;
+                            sending = true;
+                            chat.setSending(true);
+                            chat.showFeedback("正在发送语音…");
+                            writes.execute(() -> uploadVoice(credential, body, reply, false));
+                        }).show();
+            });
+        }
+    }
+
+    @Override public void playVoice(JSONObject message) {
+        long sequence = message.optLong("seq");
+        JSONObject voice = message.optJSONObject("voice");
+        if (sequence <= 0 || voice == null || retractedRows.contains(sequence) || recorder != null) return;
+        boolean alreadyPlaying = playingSequence == sequence;
+        stopVoice();
+        if (alreadyPlaying) return;
+        String route = voice.optString("url");
+        if (!route.matches("/heart-note/api/voices/[0-9a-fA-F-]{36}")) return;
+        String credential = token;
+        int request = ++playRequest;
+        playingSequence = sequence;
+        chat.setPlayingVoice(sequence);
+        chat.showFeedback("");
+        photos.execute(() -> {
+            java.io.File cached = null;
+            try {
+                cached = java.io.File.createTempFile("voice-play-", ".media", getCacheDir());
+                downloadVoice(route, credential, cached);
+                java.io.File complete = cached;
+                main.post(() -> {
+                    if (request == playRequest && activeSession(credential) && !retractedRows.contains(sequence)) {
+                        playCachedVoice(complete);
+                    } else complete.delete();
+                });
+            } catch (Exception error) {
+                if (cached != null) cached.delete();
+                main.post(() -> {
+                    if (request != playRequest || !activeSession(credential)) return;
+                    stopVoice();
+                    chat.showFeedback("语音暂时无法播放，可以再点一次");
+                });
+            }
+        });
+    }
+
+    private static void downloadVoice(String route, String credential, java.io.File output) throws java.io.IOException {
+        java.net.URL url = new java.net.URL(new java.net.URL(HeartApi.SITE), route);
+        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) url.openConnection();
+        try {
+            connection.setConnectTimeout(8000);
+            connection.setReadTimeout(15000);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Authorization", "Bearer " + credential);
+            if (connection.getResponseCode() != 200) throw new java.io.IOException("Voice unavailable");
+            String mime = connection.getContentType();
+            if (!"audio/mp4".equals(mime) && !"audio/webm".equals(mime) && !"audio/ogg".equals(mime)) {
+                throw new java.io.IOException("Unexpected voice type");
+            }
+            try (java.io.InputStream stream = connection.getInputStream();
+                 java.io.FileOutputStream file = new java.io.FileOutputStream(output)) {
+                byte[] block = new byte[8192];
+                int total = 0;
+                for (int count; (count = stream.read(block)) != -1; ) {
+                    total += count;
+                    if (total > VOICE_LIMIT) throw new java.io.IOException("Voice too large");
+                    file.write(block, 0, count);
+                }
+                if (total == 0) throw new java.io.IOException("Empty voice");
+            }
+        } finally {
+            connection.disconnect();
+        }
+    }
+
+    private void playCachedVoice(java.io.File file) {
+        MediaPlayer source = new MediaPlayer();
+        try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
+            source.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            source.setDataSource(input.getFD());
+            source.setOnPreparedListener(ready -> {
+                if (player == ready) {
+                    try {
+                        ready.start();
+                    } catch (IllegalStateException unusable) {
+                        stopVoice();
+                        if (chat != null) chat.showFeedback("语音暂时无法播放，可以再点一次");
+                    }
+                }
+            });
+            source.setOnCompletionListener(ended -> {
+                if (player == ended) stopVoice();
+            });
+            source.setOnErrorListener((failed, category, detail) -> {
+                if (player == failed) {
+                    stopVoice();
+                    if (chat != null) chat.showFeedback("语音暂时无法播放，可以再点一次");
+                }
+                return true;
+            });
+            player = source;
+            source.prepareAsync();
+        } catch (Exception error) {
+            if (player != source) source.release();
+            stopVoice();
+            if (chat != null) chat.showFeedback("语音暂时无法播放，可以再点一次");
+        } finally {
+            file.delete();
+        }
+    }
+
+    private void stopVoice() {
+        playRequest++;
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        playingSequence = 0;
+        if (chat != null) chat.setPlayingVoice(0);
+    }
+
+    @Override public void thumbnail(JSONObject photo, Consumer<Bitmap> receive) {
+        String id = photo.optString("id");
+        if (id.isEmpty()) return;
+        Bitmap image = thumbnails.get(id);
+        if (image != null) {
+            receive.accept(image);
+            return;
+        }
+        ArrayList<Consumer<Bitmap>> existing = loadingPhotos.get(id);
+        if (existing != null) {
+            if (existing.size() < 16) existing.add(receive);
+            return;
+        }
+        ArrayList<Consumer<Bitmap>> callbacks = new ArrayList<>();
+        callbacks.add(receive);
+        loadingPhotos.put(id, callbacks);
+        String credential = token;
+        photos.execute(() -> {
+            Bitmap bitmap = null;
+            try {
+                bitmap = HeartPhotos.preview(HeartPhotos.fetch(photo, credential), 220);
+            } catch (Exception ignored) {
+                // The user can retry a photo download by opening the message.
+            }
+            Bitmap result = bitmap;
+            main.post(() -> {
+                if (loadingPhotos.get(id) == callbacks) loadingPhotos.remove(id);
+                if (result == null || !activeSession(credential) || !photoStillVisible(id)) return;
+                thumbnails.put(id, result);
+                for (Consumer<Bitmap> callback : callbacks) callback.accept(result);
+            });
+        });
+    }
+
+    private boolean photoStillVisible(String id) {
+        for (JSONObject message : history.values()) {
+            JSONObject photo = message.optJSONObject("photo");
+            if (photo != null && id.equals(photo.optString("id"))) return true;
+        }
+        return false;
+    }
+
+    @Override public void openPhoto(JSONObject message) {
+        JSONObject photo = message.optJSONObject("photo");
+        long seq = message.optLong("seq");
+        if (photo == null || retractedRows.contains(seq)) return;
+        if (photoViewer != null) photoViewer.dismiss();
+        LinearLayout content = column();
+        content.setPadding(dp(14), dp(4), dp(14), dp(10));
+        TextView feedback = label("正在打开照片…", 14, MUTED);
+        feedback.setGravity(Gravity.CENTER);
+        add(content, feedback, 0);
+        ImageView full = new ImageView(this);
+        full.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        full.setVisibility(View.GONE);
+        full.setContentDescription("照片");
+        content.addView(full, new LinearLayout.LayoutParams(-1, Math.min(dp(480), Math.round(getResources().getDisplayMetrics().heightPixels * 0.58f))));
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("照片").setView(content)
+                .setNegativeButton("关闭", null).setPositiveButton("保存照片", null).create();
+        photoViewer = dialog;
+        viewedPhotoSeq = seq;
+        dialog.setOnDismissListener(closed -> {
+            if (photoViewer == dialog) {
+                photoViewer = null;
+                viewedPhotoSeq = 0;
+            }
+        });
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        String credential = token;
+        photos.execute(() -> {
+            try {
+                HeartPhotos.Image original = HeartPhotos.fetch(photo, credential);
+                Bitmap preview = HeartPhotos.preview(original, 1200);
+                main.post(() -> {
+                    if (photoViewer != dialog || !activeSession(credential) || retractedRows.contains(seq)) return;
+                    feedback.setVisibility(View.GONE);
+                    full.setImageBitmap(preview);
+                    full.setVisibility(View.VISIBLE);
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> {
+                        photoToSave = message;
+                        photoToSaveBytes = original;
+                        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                .setType(original.mime).putExtra(Intent.EXTRA_TITLE, HeartPhotos.fileName(original));
+                        openDocument(save, SAVE_PHOTO);
+                    });
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (photoViewer == dialog) feedback.setText("照片暂时打不开，关闭后可以再试一次。");
+                });
+            }
+        });
+    }
+
+    private void savePhoto(Uri uri, JSONObject message, HeartPhotos.Image cached) {
+        JSONObject photo = message.optJSONObject("photo");
+        if (photo == null || retractedRows.contains(message.optLong("seq"))) return;
+        String credential = token;
+        photos.execute(() -> {
+            try {
+                HeartPhotos.Image original = cached == null ? HeartPhotos.fetch(photo, credential) : cached;
+                HeartPhotos.save(getContentResolver(), uri, original);
+                main.post(() -> Toast.makeText(this, "照片已保存", Toast.LENGTH_SHORT).show());
+            } catch (Exception error) {
+                main.post(() -> Toast.makeText(this, "照片保存失败，请重试", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    @Override public void messageMenu(JSONObject message) {
+        long seq = message.optLong("seq");
+        if (retractedRows.contains(seq)) return;
+        boolean mine = message.optBoolean("mine");
+        boolean photo = "photo".equals(message.optString("kind"));
+        ArrayList<String> options = new ArrayList<>();
+        options.add("引用回复");
+        if (photo) options.add("查看照片");
+        if (mine) options.add("撤回消息");
+        new AlertDialog.Builder(this).setTitle("消息操作").setItems(options.toArray(new String[0]), (dialog, index) -> {
+            switch (options.get(index)) {
+                case "引用回复": quote(message); break;
+                case "查看照片": openPhoto(message); break;
+                case "撤回消息": confirmRetraction(seq); break;
+            }
+        }).show();
+    }
+
+    private void confirmRetraction(long seq) {
+        new AlertDialog.Builder(this).setTitle("撤回这条消息？")
+                .setMessage("双方的对话里都会显示消息已撤回。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("撤回", (dialog, index) -> retract(seq)).show();
+    }
+
+    private void retract(long seq) {
+        String credential = token;
+        writes.execute(() -> {
+            try {
+                JSONObject response = HeartApi.request("/messages/retract", credential, json("seq", seq));
+                JSONObject message = response.getJSONObject("message");
+                main.post(() -> {
+                    if (!activeSession(credential)) return;
+                    retractInMemory(seq);
+                    merge(new JSONArray().put(message), false);
+                    renderMessages(false, false);
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (activeSession(credential)) chat.showFeedback(HeartApi.explain(error, "暂时无法撤回，稍后再试"));
+                });
+            }
+        });
+    }
+
+    private void reconcileRetractions() {
+        if (fetchingRetractions || !resumed || !paired || appliedRetractionVersion >= retractionVersion) return;
+        fetchingRetractions = true;
+        String credential = token;
+        long after = appliedRetractionVersion;
+        pages.execute(() -> {
+            try {
+                JSONObject result = HeartApi.request("/retractions?after=" + after, credential, null);
+                JSONArray rows = result.optJSONArray("retractions");
+                long updated = result.optLong("version", after);
+                main.post(() -> {
+                    if (!activeSession(credential)) return;
+                    fetchingRetractions = false;
+                    if (rows != null && rows.length() > 0) {
+                        for (int i = 0; i < rows.length(); i++) retractInMemory(rows.optLong(i));
+                        renderMessages(false, false);
+                    }
+                    appliedRetractionVersion = Math.max(appliedRetractionVersion, updated);
+                    if (updated > after) reconcileRetractions();
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (!activeSession(credential)) return;
+                    fetchingRetractions = false;
+                    main.postDelayed(this::reconcileRetractions, 3800);
+                });
+            }
+        });
+    }
+
+    private void retractInMemory(long seq) {
+        if (seq <= 0 || !retractedRows.add(seq)) return;
+        JSONObject original = history.get(seq);
+        if (original != null) {
+            JSONObject photo = original.optJSONObject("photo");
+            if (photo != null) thumbnails.remove(photo.optString("id"));
+            history.put(seq, tombstone(original));
+        }
+        for (java.util.Map.Entry<Long, JSONObject> entry : history.entrySet()) {
+            JSONObject message = entry.getValue();
+            JSONObject reply = message.optJSONObject("reply");
+            if (reply != null && reply.optLong("seq") == seq) entry.setValue(redactReply(message, reply));
+        }
+        if (quote != null && quote.optLong("seq") == seq) {
+            quote = tombstone(quote);
+            if (chat != null) chat.showReply(quote);
+            persistDraft();
+        }
+        if (viewedPhotoSeq == seq && photoViewer != null) photoViewer.dismiss();
+        if (playingSequence == seq) stopVoice();
+        if (photoToSave != null && photoToSave.optLong("seq") == seq) {
+            photoToSave = null;
+            photoToSaveBytes = null;
+        }
+    }
+
+    private static JSONObject tombstone(JSONObject message) {
+        JSONObject result = copyMessage(message);
+        result.remove("photo");
+        result.remove("reply");
+        try {
+            result.put("kind", "retracted").put("text", "");
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        return result;
+    }
+
+    private static JSONObject redactReply(JSONObject message, JSONObject reply) {
+        JSONObject result = copyMessage(message);
+        try {
+            result.put("reply", tombstone(reply));
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+        return result;
+    }
+
+    private static JSONObject copyMessage(JSONObject message) {
+        try {
+            return new JSONObject(message.toString());
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    private void editAnniversary() {
+        if (!paired) return;
         LocalDate today = LocalDate.now(ChatView.ANNIVERSARY_ZONE);
         LocalDate initial = anniversary == null ? today : anniversary;
         DatePickerDialog dialog = new DatePickerDialog(this, (picker, year, month, day) -> {
@@ -484,7 +1540,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         dialog.show();
     }
 
-    @Override public void quote(JSONObject message) {
+    private void quote(JSONObject message) {
         quote = message;
         chat.showReply(quote);
         persistDraft();
@@ -542,6 +1598,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     }
 
     @Override public void read(long seq) {
+        BellService.clearLetter(this);
         nextRead = Math.max(nextRead, seq);
         scheduleRead();
     }
@@ -655,8 +1712,26 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     }
 
     private boolean canNotify() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(BellService.LETTER_CHANNEL);
         return (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-                && getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+                && manager.areNotificationsEnabled() && (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
+    }
+
+    private void openNotificationSettings() {
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        NotificationChannel channel = manager.getNotificationChannel(BellService.LETTER_CHANNEL);
+        boolean letterBlocked = manager.areNotificationsEnabled() && channel != null
+                && channel.getImportance() == NotificationManager.IMPORTANCE_NONE;
+        Intent settings = new Intent(letterBlocked ? android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+                : android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+        if (letterBlocked) settings.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, BellService.LETTER_CHANNEL);
+        try {
+            startActivity(settings);
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            Toast.makeText(this, "请在系统设置中打开应用通知", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void notificationDialog() {
@@ -666,6 +1741,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
                     .setNegativeButton("继续开启", null).setPositiveButton("关闭提醒", (dialog, which) -> {
                         prefs.edit().putBoolean(HeartApi.BACKGROUND, false).apply();
                         stopService(new Intent(this, BellService.class));
+                        main.postDelayed(this::refreshSettings, 250);
                     }).show();
             return;
         }
@@ -673,12 +1749,14 @@ public final class MainActivity extends Activity implements ChatView.Actions {
                 .setMessage("对方寄来消息时，手机会提醒你。开启后通知栏会常驻一条收信状态，可随时回来关闭。")
                 .setNegativeButton("稍后", null).setPositiveButton("开启", (dialog, which) -> {
                     if (canNotify()) enableBell();
-                    else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            && (!prefs.getBoolean(NOTIFICATION_ASKED, false)
+                            || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+                        prefs.edit().putBoolean(NOTIFICATION_ASKED, true).apply();
                         requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 22);
                     } else {
-                        Intent settings = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
-                        startActivity(settings);
+                        prefs.edit().putBoolean(HeartApi.BACKGROUND, true).apply();
+                        openNotificationSettings();
                     }
                 }).show();
     }
@@ -686,6 +1764,10 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(request, permissions, results);
         if (request == 22 && canNotify()) enableBell();
+        if (request == REQUEST_MIC && chat != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) main.post(this::startRecording);
+            else chat.showFeedback("开启麦克风权限后就能发送语音");
+        }
     }
 
     private void enableBell() {
@@ -693,6 +1775,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         if (!initialHistory) editor.putLong(HeartApi.NOTIFIED, cursor);
         editor.apply();
         startBell();
+        main.postDelayed(this::refreshSettings, 280);
     }
 
     private void startBell() {

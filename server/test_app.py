@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import sqlite3
@@ -12,6 +13,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import API_ROOT, MESSAGE_LIMIT, MESSAGE_PAGE_MAX_BYTES, SCHEMA, Server, Store, encode_json, token_hash
+
+
+PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p1sAAAAASUVORK5CYII=")
+GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+MP4 = b"\0\0\0\x18ftypM4A \0\0\0\0M4A mp42\0\0\0\x0cmdat\x11\x22\x33\x44"
+WEBM = b"\x1a\x45\xdf\xa3\x87\x42\x82\x84webm\x18\x53\x80\x67"
+OGG = b"OggS\0\2" + bytes(20) + b"\x01\x13OpusHead\x01\x01\0\0\x80\xbb\0\0\0\0\0"
 
 
 class ApiTests(unittest.TestCase):
@@ -39,6 +47,10 @@ class ApiTests(unittest.TestCase):
             connection.request(method, f"{API_ROOT}{path}", body=data, headers=headers)
             response = connection.getresponse()
             self.assertEqual(response.getheader("Cache-Control"), "no-store")
+            if response.getheader("Content-Type").startswith(("image/", "audio/")):
+                self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(response.getheader("Cross-Origin-Resource-Policy"), "same-origin")
+                return response.status, response.read()
             return response.status, json.load(response)
 
     def create_pair(self):
@@ -239,7 +251,7 @@ class ApiTests(unittest.TestCase):
     def test_state_tracks_monotonic_read_and_persistent_anniversary(self):
         first, second, _ = self.create_pair()
         self.assertEqual(self.request("GET", "/state"), (401, {"error": "unauthorized"}))
-        baseline = {"version": 0, "peerRead": 0, "peerTyping": False, "anniversary": None}
+        baseline = {"version": 0, "retractionVersion": 0, "peerRead": 0, "peerTyping": False, "anniversary": None}
         self.assertEqual(self.request("GET", "/state", token=first), (200, baseline))
         self.request("POST", "/messages", token=first, body={"id": str(uuid.uuid4()), "kind": "miss"})
         for invalid in ({"read": 2}, {"read": True}, {"read": None}, {"typing": 1},
@@ -306,10 +318,158 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(snapshot["messages"], [{
             "id": sample_id, "seq": 1, "kind": "miss", "text": "", "at": "2026-12-03T10:00:00.000Z", "mine": False,
         }])
-        self.assertEqual(snapshot["state"], {"version": 0, "peerRead": 0, "peerTyping": False, "anniversary": None})
+        self.assertEqual(snapshot["state"], {
+            "version": 0, "retractionVersion": 0, "peerRead": 0, "peerTyping": False, "anniversary": None,
+        })
         reply = upgraded.post_message(recipient, {"id": str(uuid.uuid4()), "kind": "hug", "replyTo": 1})
         self.assertEqual(reply["message"]["reply"], {"seq": 1, "kind": "miss", "text": "", "mine": False})
         self.assertEqual(Store(legacy_db).authenticate(legacy_first)["id"], 1)
+
+    def make_photo(self, data=PNG, mime="image/png", **other_fields):
+        return {"id": str(uuid.uuid4()), "mime": mime, "data": base64.b64encode(data).decode(), **other_fields}
+
+    def test_photo_upload_is_private_and_idempotent(self):
+        first, second, _ = self.create_pair()
+        outsider = self.request("POST", "/rooms", body={})[1]["token"]
+        body = self.make_photo()
+        self.assertEqual(self.request("POST", "/photos", body=body), (401, {"error": "unauthorized"}))
+        status, result = self.request("POST", "/photos", body=body, token=first)
+        self.assertEqual(status, 200)
+        message = result["message"]
+        path = f"/photos/{body['id']}"
+        self.assertEqual(message["kind"], "photo")
+        self.assertEqual(message["text"], "照片")
+        self.assertEqual(message["photo"], {
+            "id": body["id"], "mime": body["mime"], "bytes": len(PNG), "url": f"{API_ROOT}{path}",
+        })
+        self.assertEqual(self.request("POST", "/photos", body=body, token=first), (200, result))
+        different_image = self.make_photo(GIF, "image/gif", id=body["id"])
+        self.assertEqual(
+            self.request("POST", "/photos", body=different_image, token=first), (409, {"error": "message_conflict"})
+        )
+        self.assertEqual(self.request("POST", "/photos", body=body, token=second), (409, {"error": "message_conflict"}))
+        self.assertEqual(self.request("GET", path), (401, {"error": "unauthorized"}))
+        self.assertEqual(self.request("GET", path, token=outsider), (404, {"error": "photo_not_found"}))
+        self.assertEqual(self.request("GET", path, token=second), (200, PNG))
+        self.assertEqual(self.request("GET", path + "/extra", token=second), (404, {"error": "photo_not_found"}))
+        self.assertEqual(self.request("GET", "/messages", token=second)[1]["messages"], [{**message, "mine": False}])
+
+    def test_photo_validation_and_room_quota_rollback(self):
+        first, second, _ = self.create_pair()
+        for body in (
+            self.make_photo(PNG, "image/svg+xml"), self.make_photo(PNG, "image/gif"),
+            self.make_photo(b"<svg></svg>"), self.make_photo(data=b""),
+            {**self.make_photo(), "id": str(uuid.uuid1())},
+            {**self.make_photo(), "data": "data:image/png;base64," + self.make_photo()["data"]},
+        ):
+            self.assertEqual(self.request("POST", "/photos", body=body, token=first), (400, {"error": "invalid_photo"}))
+        with patch("app.PHOTO_LIMIT", len(PNG) - 5):
+            self.assertEqual(
+                self.request("POST", "/photos", body=self.make_photo(), token=first), (413, {"error": "photo_too_large"})
+            )
+        with patch("app.PHOTO_ROOM_QUOTA", len(PNG)):
+            sent = self.request("POST", "/photos", body=self.make_photo(), token=first)[1]["message"]
+            self.assertEqual(
+                self.request("POST", "/photos", body=self.make_photo(), token=second), (413, {"error": "photo_quota_exceeded"})
+            )
+            self.assertEqual(self.request("POST", "/messages/retract", body={"seq": sent["seq"]}, token=first)[0], 200)
+            status, sent_again = self.request("POST", "/photos", body=self.make_photo(), token=second)
+            self.assertEqual(status, 200)
+            self.assertEqual(sent_again["message"]["seq"], 2)
+
+    def test_retract_removes_photo_bytes_and_updates_reply_and_cursor(self):
+        first, second, _ = self.create_pair()
+        photo = self.make_photo()
+        sent = self.request("POST", "/photos", body=photo, token=first)[1]["message"]
+        note = {"id": str(uuid.uuid4()), "kind": "note", "text": "原短笺", "replyTo": sent["seq"]}
+        reply = self.request("POST", "/messages", body=note, token=second)[1]["message"]
+        seq = sent["seq"]
+        self.assertEqual(reply["reply"]["kind"], "photo")
+        self.assertEqual(
+            self.request("POST", "/messages/retract", body={"seq": seq}, token=second), (403, {"error": "not_message_author"})
+        )
+        tombstone = {"id": sent["id"], "seq": seq, "kind": "retracted", "text": "", "at": sent["at"], "mine": True}
+        with ThreadPoolExecutor() as pool:
+            pending = pool.submit(self.request, "GET", "/messages?after=2&state=0&wait=4", token=second)
+            self.assertEqual(self.request("POST", "/messages/retract", body={"seq": seq}, token=first), (200, {"message": tombstone}))
+            self.assertEqual(pending.result(timeout=2)[1]["state"]["retractionVersion"], 1)
+        self.assertEqual(self.request("POST", "/messages/retract", body={"seq": seq}, token=first), (200, {"message": tombstone}))
+        self.assertEqual(self.request("POST", "/photos", body=photo, token=first), (200, {"message": tombstone}))
+        self.assertEqual(self.request("POST", "/photos", body=photo, token=second), (409, {"error": "message_conflict"}))
+        self.assertEqual(self.request("GET", f"/photos/{sent['id']}", token=second), (404, {"error": "photo_not_found"}))
+        updated = self.request("GET", "/messages", token=second)[1]
+        self.assertEqual(updated["messages"][0], {**tombstone, "mine": False})
+        self.assertEqual(updated["messages"][1]["reply"], {"seq": seq, "kind": "retracted", "text": "", "mine": False})
+        self.assertEqual(updated["state"]["version"], 1)
+        self.assertEqual(self.request("GET", "/retractions", token=first), (200, {"retractions": [seq], "version": 1}))
+        with closing(self.store.connect()) as db:
+            self.assertEqual(len(db.execute("SELECT data FROM photos").fetchone()[0]), 0)
+        self.assertEqual(self.request("POST", "/messages/retract", body={"seq": 2}, token=second)[0], 200)
+        self.assertEqual(self.request("GET", "/retractions?after=1", token=first), (200, {"retractions": [2], "version": 2}))
+        self.assertEqual(self.request("GET", "/retractions?after=2", token=first), (200, {"retractions": [], "version": 2}))
+        self.assertEqual(self.request("GET", "/messages", token=first)[1]["messages"][1]["text"], "")
+
+    def make_voice(self, data=MP4, mime="audio/mp4", **other_fields):
+        return {
+            "id": str(uuid.uuid4()), "mime": mime, "data": base64.b64encode(data).decode(), "durationMs": 1450,
+            **other_fields,
+        }
+
+    def test_voice_upload_preserves_private_media_and_reply(self):
+        first, second, _ = self.create_pair()
+        other_room = self.request("POST", "/rooms", body={})[1]["token"]
+        photo = self.request("POST", "/photos", body=self.make_photo(), token=first)[1]["message"]
+        self.assertEqual(photo["seq"], 1)
+        voice = self.make_voice(replyTo=1)
+        path = f"/voices/{voice['id']}"
+        self.assertEqual(self.request("POST", "/voices", body=voice), (401, {"error": "unauthorized"}))
+        status, delivered = self.request("POST", "/voices", body=voice, token=second)
+        self.assertEqual(status, 200)
+        message = delivered["message"]
+        self.assertEqual((message["seq"], message["kind"], message["text"]), (2, "voice", "语音"))
+        self.assertEqual(message["voice"], {
+            "id": voice["id"], "mime": "audio/mp4", "bytes": len(MP4), "url": f"{API_ROOT}{path}", "durationMs": 1450,
+        })
+        self.assertEqual(message["reply"], {"seq": 1, "kind": "photo", "text": "照片", "mine": False})
+        self.assertEqual(self.request("POST", "/voices", body=voice, token=second), (200, delivered))
+        self.assertEqual(self.request("POST", "/voices", body={**voice, "durationMs": 200}, token=second),
+                         (409, {"error": "message_conflict"}))
+        self.assertEqual(self.request("GET", path), (401, {"error": "unauthorized"}))
+        self.assertEqual(self.request("GET", path, token=other_room), (404, {"error": "voice_not_found"}))
+        self.assertEqual(self.request("GET", path, token=first), (200, MP4))
+        self.assertEqual(self.request("GET", f"/photos/{photo['id']}", token=second), (200, PNG))
+
+    def test_validate_voice_containers_size_and_duration(self):
+        first, _, _ = self.create_pair()
+        for body in (
+            self.make_voice(PNG, "audio/mp4"), self.make_voice(MP4, "audio/webm"),
+            self.make_voice(MP4, "audio/ogg"), self.make_voice(MP4, "audio/wav"),
+            self.make_voice(durationMs=199), self.make_voice(durationMs=60_001), self.make_voice(durationMs=True),
+        ):
+            self.assertEqual(self.request("POST", "/voices", body=body, token=first), (400, {"error": "invalid_voice"}))
+        for data, mime in ((WEBM, "audio/webm"), (OGG, "audio/ogg")):
+            upload = self.make_voice(data, mime, durationMs=60_000)
+            self.assertEqual(self.request("POST", "/voices", body=upload, token=first)[0], 200)
+            self.assertEqual(self.request("GET", f"/voices/{upload['id']}", token=first), (200, data))
+        with patch("app.VOICE_LIMIT", len(MP4) - 1):
+            self.assertEqual(self.request("POST", "/voices", body=self.make_voice(), token=first),
+                             (413, {"error": "voice_too_large"}))
+
+    def test_retracting_voice_reserves_url_and_frees_quota(self):
+        first, second, _ = self.create_pair()
+        voice = self.make_voice()
+        with patch("app.VOICE_ROOM_QUOTA", len(MP4)):
+            original = self.request("POST", "/voices", body=voice, token=first)[1]["message"]
+            self.assertEqual(self.request("POST", "/voices", body=self.make_voice(), token=second),
+                             (413, {"error": "voice_quota_exceeded"}))
+            self.assertEqual(self.request("POST", "/messages/retract", body={"seq": original["seq"]}, token=first)[0], 200)
+            with closing(self.store.connect()) as db:
+                self.assertEqual(tuple(db.execute("SELECT bytes, data, duration_ms FROM voices").fetchone()), (0, b"", 0))
+            self.assertEqual(self.request("GET", f"/voices/{voice['id']}", token=second), (404, {"error": "voice_not_found"}))
+            self.assertEqual(self.request("POST", "/voices", body=voice, token=second), (409, {"error": "message_conflict"}))
+            status, published = self.request("POST", "/voices", body=self.make_voice(), token=second)
+            self.assertEqual(status, 200)
+            self.assertEqual(published["message"]["seq"], 2)
 
 
 if __name__ == "__main__":

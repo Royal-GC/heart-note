@@ -16,6 +16,13 @@ final class HeartApi {
     static final String TOKEN = "token";
     static final String BACKGROUND = "background";
     static final String NOTIFIED = "notified";
+    static final String CHAT_FONT = "chat-font";
+    static final String CHAT_BACKGROUND = "chat-background";
+    static final String WALLPAPER_MODE = "wallpaper-mode";
+    static final String WALLPAPER_COLOR = "wallpaper-color";
+    static final String CHAT_COMPACT = "chat-compact";
+    static final String HAPTICS = "haptics";
+    static final String PRIVATE_NOTIFY = "private-notify";
 
     static SharedPreferences settings(Context context) {
         return context.getSharedPreferences("inbox", Context.MODE_PRIVATE);
@@ -70,6 +77,9 @@ final class HeartApi {
             case "hug": return "抱抱你";
             case "goodnight": return "晚安，好梦";
             case "home": return "我到家啦";
+            case "photo": return "照片";
+            case "voice": return "语音";
+            case "retracted": return "消息已撤回";
             default: return message.optString("text");
         }
     }
@@ -85,6 +95,14 @@ final class HeartApi {
                 case "not_paired": return "先等对方完成配对。";
                 case "unauthorized": return "信箱凭证已失效。";
                 case "rate_limited": return "操作有点频繁，稍等一下再试。";
+                case "photo_too_large": return "图片太大，请选一张较小的图片。";
+                case "invalid_photo": return "这张图片无法发送，请换一张试试。";
+                case "photo_quota_exceeded": return "双人信箱的照片空间已用完。";
+                case "invalid_voice": return "这段录音无法发送，请重录一段。";
+                case "voice_too_large": return "录音文件太大，请录短一些。";
+                case "voice_quota_exceeded": return "双人信箱的语音空间已用完。";
+                case "message_not_found": return "这条消息已经找不到了。";
+                case "not_message_author": return "只能撤回自己发出的消息。";
             }
             if (api.status == 429 || api.status == 503) return "稍等一下再试。";
         }

@@ -11,6 +11,7 @@ import static fun.royalgc.heartnote.HeartStyle.WINE_INK;
 
 import android.content.Context;
 import android.graphics.Color;
+import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.text.Editable;
@@ -21,11 +22,11 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.TextView;
@@ -34,19 +35,22 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Locale;
+import java.util.function.Consumer;
 import org.json.JSONObject;
 
 final class ChatView extends LinearLayout {
     interface Actions {
         void send(String kind);
-        void showMenu(View anchor);
-        void editAnniversary();
         void loadOlder();
-        void quote(JSONObject message);
+        void messageMenu(JSONObject message);
+        void choosePhoto();
+        void toggleRecording();
+        void playVoice(JSONObject message);
+        void openPhoto(JSONObject message);
+        void thumbnail(JSONObject photo, Consumer<Bitmap> receive);
         void clearQuote();
         void draftChanged(String text);
         void editorFocusChanged(boolean focused);
@@ -58,10 +62,6 @@ final class ChatView extends LinearLayout {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE);
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE);
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE);
-    private static final String[][] EMOJI = {
-            {"❤️", "🥰", "😘", "🫂", "🌙", "✨"},
-            {"🍓", "💌", "🐱", "🐶", "☀️", "🌷"}
-    };
 
     private final HeartStyle style;
     private final Actions actions;
@@ -70,20 +70,23 @@ final class ChatView extends LinearLayout {
     private final TextView empty;
     private final TextView jump;
     private final TextView connection;
-    private final LinearLayout anniversaryCard;
-    private final TextView anniversaryTitle;
-    private final TextView anniversaryDetails;
-    private final LinearLayout emojiPanel;
+    private final FrameLayout conversation;
+    private final ImageView wallpaper;
     private final LinearLayout replyBar;
     private final TextView replyLabel;
     private final TextView feedback;
     private final EditText editor;
     private final TextView sendButton;
+    private final TextView recordButton;
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
     private int listUpdate;
     private long peerRead;
+    private int chatFont = 16;
+    private boolean compact;
+    private int wallpaperText = MUTED;
+    private long playingVoice;
 
     ChatView(Context context, Actions actions, String draft, JSONObject reply) {
         super(context);
@@ -110,42 +113,14 @@ final class ChatView extends LinearLayout {
         connection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         title.addView(connection);
         header.addView(title, new LayoutParams(0, -2, 1));
-        TextView menu = style.button("⋯", false, () -> {});
-        menu.setTextSize(24);
-        menu.setContentDescription("对话设置");
-        menu.setOnClickListener(actions::showMenu);
-        header.addView(menu, new LayoutParams(dp(48), -2));
         addView(header);
 
-        anniversaryCard = new LinearLayout(context);
-        anniversaryCard.setGravity(Gravity.CENTER_VERTICAL);
-        anniversaryCard.setPadding(dp(12), dp(6), dp(12), dp(6));
-        anniversaryCard.setMinimumHeight(dp(58));
-        anniversaryCard.setBackground(style.ribbon(0xFFFFE7DC, 0xFFF3D5DC, 19));
-        TextView calendar = style.label("♥", 18, WINE);
-        calendar.setGravity(Gravity.CENTER);
-        calendar.setBackground(style.surface(0xA8FFFBF6, 12, 0));
-        calendar.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        anniversaryCard.addView(calendar, new LayoutParams(dp(34), dp(34)));
-        LinearLayout dateText = style.column();
-        dateText.setPadding(dp(10), 0, dp(3), 0);
-        anniversaryTitle = style.label("", 15, INK);
-        anniversaryTitle.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        anniversaryDetails = style.label("", 12, MUTED);
-        dateText.addView(anniversaryTitle);
-        dateText.addView(anniversaryDetails);
-        anniversaryCard.addView(dateText, new LayoutParams(0, -2, 1));
-        TextView editDate = style.label("›", 24, WINE);
-        editDate.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        anniversaryCard.addView(editDate);
-        anniversaryCard.setOnClickListener(view -> actions.editAnniversary());
-        anniversaryCard.setFocusable(true);
-        LayoutParams dateLayout = new LayoutParams(-1, -2);
-        dateLayout.setMargins(dp(17), dp(3), dp(17), dp(7));
-        addView(anniversaryCard, dateLayout);
-        showAnniversary(null);
-
-        FrameLayout conversation = new FrameLayout(context);
+        conversation = new FrameLayout(context);
+        wallpaper = new ImageView(context);
+        wallpaper.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        wallpaper.setAlpha(0.37f);
+        wallpaper.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        conversation.addView(wallpaper, new FrameLayout.LayoutParams(-1, -1));
         list = new ListView(context);
         list.setAdapter(adapter);
         list.setStackFromBottom(true);
@@ -158,11 +133,14 @@ final class ChatView extends LinearLayout {
         list.setVerticalScrollBarEnabled(false);
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (id == ChatAdapter.OLDER_ID && !adapter.loadingOlder) actions.loadOlder();
+            JSONObject message = adapter.messageAt(position);
+            if (message != null && "photo".equals(message.optString("kind"))) actions.openPhoto(message);
+            if (message != null && "voice".equals(message.optString("kind"))) actions.playVoice(message);
         });
         list.setOnItemLongClickListener((parent, view, position, id) -> {
             JSONObject message = adapter.messageAt(position);
-            if (message == null) return false;
-            actions.quote(message);
+            if (message == null || "retracted".equals(message.optString("kind"))) return false;
+            actions.messageMenu(message);
             return true;
         });
         conversation.addView(list, new FrameLayout.LayoutParams(-1, -1));
@@ -184,25 +162,7 @@ final class ChatView extends LinearLayout {
         LinearLayout controls = style.column();
         controls.setPadding(dp(14), dp(2), dp(14), dp(7));
         controls.setBackgroundColor(CARD);
-        LinearLayout quick = new LinearLayout(context);
-        quick.addView(style.button("♥ 想你了", true, () -> actions.send("miss")), chipLayout(1.33f, false));
-        quick.addView(style.button("抱抱", false, () -> actions.send("hug")), chipLayout(1, true));
-        quick.addView(style.button("晚安", false, () -> actions.send("goodnight")), chipLayout(1, true));
-        quick.addView(style.button("到家啦", false, () -> actions.send("home")), chipLayout(1, true));
-        controls.addView(quick, new LayoutParams(-1, -2));
-
-        emojiPanel = style.column();
-        emojiPanel.setVisibility(GONE);
-        for (String[] icons : EMOJI) {
-            LinearLayout line = new LinearLayout(context);
-            for (String emoji : icons) {
-                TextView button = style.button(emoji, false, () -> insertEmoji(emoji));
-                button.setTextSize(21);
-                line.addView(button, chipLayout(1, true));
-            }
-            style.add(emojiPanel, line, 4);
-        }
-        controls.addView(emojiPanel);
+        style.add(controls, style.button("♥ 想你了", true, () -> actions.send("miss")), 2);
 
         replyBar = new LinearLayout(context);
         replyBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -221,10 +181,16 @@ final class ChatView extends LinearLayout {
 
         LinearLayout compose = new LinearLayout(context);
         compose.setGravity(Gravity.BOTTOM);
-        TextView emoji = style.button("☺", false, this::toggleEmoji);
-        emoji.setTextSize(21);
-        emoji.setContentDescription("表情");
-        compose.addView(emoji, new LayoutParams(dp(47), -2));
+        recordButton = style.button("语音", false, actions::toggleRecording);
+        recordButton.setTextSize(13);
+        recordButton.setContentDescription("录制语音");
+        compose.addView(recordButton, new LayoutParams(dp(47), -2));
+        TextView photo = style.button("照片", false, actions::choosePhoto);
+        photo.setTextSize(13);
+        photo.setContentDescription("发送照片");
+        LayoutParams photoLayout = new LayoutParams(dp(47), -2);
+        photoLayout.leftMargin = dp(5);
+        compose.addView(photo, photoLayout);
         editor = new EditText(context);
         editor.setTextColor(INK);
         editor.setHintTextColor(MUTED);
@@ -279,37 +245,14 @@ final class ChatView extends LinearLayout {
         requestFocus();
     }
 
-    private LayoutParams chipLayout(float weight, boolean margin) {
-        LayoutParams params = new LayoutParams(0, -2, weight);
-        if (margin) params.leftMargin = dp(5);
-        return params;
-    }
-
     @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
         super.onSizeChanged(width, height, oldWidth, oldHeight);
-        if (anniversaryCard != null) {
-            boolean shortView = height < dp(410);
-            anniversaryCard.setVisibility(shortView ? GONE : VISIBLE);
-        }
         queueRead();
     }
 
     void showConnection(String text, boolean typing) {
         connection.setText(typing ? "对方正在输入…" : text);
         connection.setTextColor(typing ? WINE : MUTED);
-    }
-
-    void showAnniversary(LocalDate date) {
-        if (date == null) {
-            anniversaryTitle.setText("我们的纪念日");
-            anniversaryDetails.setText("一起选个日子");
-            anniversaryCard.setContentDescription("设置我们的纪念日");
-            return;
-        }
-        long days = Math.max(1, ChronoUnit.DAYS.between(date, LocalDate.now(ANNIVERSARY_ZONE)) + 1);
-        anniversaryTitle.setText("在一起的第 " + days + " 天");
-        anniversaryDetails.setText(date.format(LONG_DATE));
-        anniversaryCard.setContentDescription(anniversaryTitle.getText() + "，" + anniversaryDetails.getText() + "，编辑纪念日");
     }
 
     void showReply(JSONObject message) {
@@ -321,6 +264,16 @@ final class ChatView extends LinearLayout {
     void showFeedback(String text) {
         feedback.setText(text);
         feedback.setVisibility(text.isEmpty() ? GONE : VISIBLE);
+    }
+
+    void applyAppearance(int fontSize, int color, Bitmap photo, boolean moreCompact) {
+        chatFont = fontSize;
+        compact = moreCompact;
+        conversation.setBackgroundColor(color);
+        wallpaper.setImageBitmap(photo);
+        wallpaperText = photo == null && Color.luminance(color) < 0.3 ? Color.WHITE : WINE_INK;
+        empty.setTextColor(wallpaperText);
+        editor.setTextSize(chatFont);
     }
 
     void setSending(boolean sending) {
@@ -335,29 +288,29 @@ final class ChatView extends LinearLayout {
     }
 
     String draft() { return editor.getText().toString(); }
-    boolean editorFocused() { return editor.hasFocus() || emojiPanel.getVisibility() == VISIBLE; }
+    boolean editorFocused() { return editor.hasFocus(); }
+
+    void setRecording(boolean active) {
+        recordButton.setText(active ? "结束" : "语音");
+        recordButton.setContentDescription(active ? "结束录音并发送" : "录制语音");
+    }
+
+    void setPlayingVoice(long sequence) {
+        playingVoice = sequence;
+        int first = list.getFirstVisiblePosition();
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View row = list.getChildAt(i);
+            JSONObject message = adapter.messageAt(first + i);
+            if (row instanceof MessageRow && message != null && "voice".equals(message.optString("kind"))) {
+                ((MessageRow) row).bindVoice(message);
+            }
+        }
+    }
 
     void clearDraft() {
         programmaticEdit = true;
         editor.setText("");
         programmaticEdit = false;
-    }
-
-    private void toggleEmoji() {
-        boolean opening = emojiPanel.getVisibility() != VISIBLE;
-        emojiPanel.setVisibility(opening ? VISIBLE : GONE);
-        if (opening) {
-            InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
-            keyboard.hideSoftInputFromWindow(editor.getWindowToken(), 0);
-        }
-    }
-
-    private void insertEmoji(String value) {
-        editor.requestFocus();
-        int first = editor.getSelectionStart();
-        int last = editor.getSelectionEnd();
-        if (first < 0 || last < 0) editor.append(value);
-        else editor.getText().replace(Math.min(first, last), Math.max(first, last), value);
     }
 
     private boolean nearLatest() {
@@ -495,6 +448,7 @@ final class ChatView extends LinearLayout {
             if (message == null) {
                 TextView older = convert instanceof TextView ? (TextView) convert : style.label("", 13, WINE);
                 older.setGravity(Gravity.CENTER);
+                older.setTextColor(wallpaperText);
                 older.setMinHeight(dp(48));
                 older.setText(loadingOlder ? "正在加载…" : "查看更早的消息");
                 return older;
@@ -512,6 +466,8 @@ final class ChatView extends LinearLayout {
         private final TextView quoted;
         private final TextView body;
         private final TextView meta;
+        private final ImageView image;
+        private String imageId = "";
 
         MessageRow() {
             super(ChatView.this.getContext());
@@ -533,6 +489,12 @@ final class ChatView extends LinearLayout {
             body = style.label("", 16, INK);
             body.setLineSpacing(dp(2), 1);
             bubble.addView(body, new LayoutParams(-2, -2));
+            image = new ImageView(ChatView.this.getContext());
+            image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setBackground(style.surface(0xFFF0DBDF, 11, 0));
+            image.setClipToOutline(true);
+            image.setContentDescription("照片，点按查看");
+            bubble.addView(image, new LayoutParams(dp(120), dp(86)));
             meta = style.label("", 11, MUTED);
             meta.setGravity(Gravity.END);
             bubble.addView(meta, new LayoutParams(-1, -2));
@@ -540,25 +502,61 @@ final class ChatView extends LinearLayout {
             addView(aligned, new LayoutParams(-1, -2));
         }
 
+        void bindVoice(JSONObject message) {
+            JSONObject media = message.optJSONObject("voice");
+            long millis = media == null ? 0 : media.optLong("durationMs");
+            boolean active = message.optLong("seq") == playingVoice;
+            String duration = millis > 0 ? " · " + Math.max(1, Math.round(millis / 1000.0)) + " 秒" : "";
+            body.setText((active ? "■  停止语音" : "▶  播放语音") + duration);
+        }
+
         void bind(JSONObject message, JSONObject previous) {
+            setPadding(0, dp(compact ? 1 : 3), 0, dp(compact ? 2 : 4));
+            bubble.setPadding(dp(12), dp(compact ? 4 : 7), dp(12), dp(compact ? 4 : 6));
             ZonedDateTime currentTime = timestamp(message);
             ZonedDateTime previousTime = previous == null ? null : timestamp(previous);
             boolean showDay = currentTime != null
                     && (previousTime == null || !currentTime.toLocalDate().equals(previousTime.toLocalDate()));
             day.setVisibility(showDay ? VISIBLE : GONE);
+            day.setTextColor(wallpaperText);
             if (showDay) day.setText(dayLabel(currentTime.toLocalDate()));
 
             boolean mine = message.optBoolean("mine");
             boolean miss = "miss".equals(message.optString("kind"));
+            boolean removed = "retracted".equals(message.optString("kind"));
             aligned.setGravity(mine ? Gravity.END : Gravity.START);
             int maxText = Math.min(dp(480), Math.max(dp(104), (list.getWidth() - dp(32)) * 79 / 100 - dp(24)));
             body.setMaxWidth(maxText);
             quoted.setMaxWidth(maxText);
             bubble.setMinimumWidth(dp(mine ? 110 : 78));
             bubble.setBackground(style.surface(mine ? WINE : miss ? BLUSH : CARD, 17, mine ? 0 : LINE));
-            body.setTextColor(mine ? Color.WHITE : miss ? WINE_INK : INK);
+            if (removed) bubble.setBackground(style.surface(Color.TRANSPARENT, 17, 0));
+            body.setTextSize(chatFont);
+            body.setTextColor(removed ? wallpaperText : mine ? Color.WHITE : miss ? WINE_INK : INK);
             body.setText((miss ? "♥  " : "") + HeartApi.caption(message));
             body.setTypeface(miss ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            if ("voice".equals(message.optString("kind"))) bindVoice(message);
+            JSONObject photo = message.optJSONObject("photo");
+            String id = photo == null || removed ? "" : photo.optString("id");
+            boolean changedPhoto = !id.equals(imageId);
+            imageId = id;
+            image.setVisibility(id.isEmpty() ? GONE : VISIBLE);
+            body.setVisibility(id.isEmpty() ? VISIBLE : GONE);
+            if (changedPhoto) {
+                image.setImageDrawable(null);
+                image.setLayoutParams(new LayoutParams(dp(120), dp(86)));
+            }
+            if (!id.isEmpty() && image.getDrawable() == null) {
+                actions.thumbnail(photo, bitmap -> {
+                    if (!id.equals(imageId) || bitmap == null) return;
+                    float scale = Math.min(1, Math.min((float) Math.min(maxText, dp(216)) / bitmap.getWidth(),
+                            (float) dp(214) / bitmap.getHeight()));
+                    int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
+                    int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
+                    image.setLayoutParams(new LayoutParams(width, height));
+                    image.setImageBitmap(bitmap);
+                });
+            }
 
             JSONObject reply = message.optJSONObject("reply");
             quoted.setVisibility(reply == null ? GONE : VISIBLE);
@@ -569,9 +567,9 @@ final class ChatView extends LinearLayout {
             }
 
             String time = currentTime == null ? "" : currentTime.format(TIME);
-            String receipt = mine ? (message.optLong("seq") <= peerRead ? "已读" : "已发送") : "";
+            String receipt = mine && !removed ? (message.optLong("seq") <= peerRead ? "已读" : "已发送") : "";
             meta.setText(time + (time.isEmpty() || receipt.isEmpty() ? "" : "  ·  ") + receipt);
-            meta.setTextColor(mine ? 0xFFF7DCE7 : MUTED);
+            meta.setTextColor(removed ? wallpaperText : mine ? 0xFFF7DCE7 : MUTED);
             meta.setVisibility(time.isEmpty() && receipt.isEmpty() ? GONE : VISIBLE);
         }
     }
