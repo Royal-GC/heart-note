@@ -1,4 +1,8 @@
+import ImageIO
+import Photos
+import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 @main
@@ -33,8 +37,9 @@ private final class ChatScriptBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-private final class InboxController: UIViewController, WKNavigationDelegate {
+private final class InboxController: UIViewController, WKNavigationDelegate, PHPickerViewControllerDelegate {
     private let inbox = URL(string: "https://royalgc.fun/heart-note/")!
+    private let notifications = URL(string: "https://royalgc.fun/heart-note/notifications.html")!
     private let paper = UIColor(red: 1, green: 0.966, blue: 0.946, alpha: 1)
     private let ink = UIColor(red: 0.28, green: 0.14, blue: 0.19, alpha: 1)
     private var browser: WKWebView!
@@ -44,6 +49,9 @@ private final class InboxController: UIViewController, WKNavigationDelegate {
     private let reactionFeedback = UIImpactFeedbackGenerator(style: .medium)
     private let selectionFeedback = UISelectionFeedbackGenerator()
     private var lastFeedback = -1.0
+    private var layoutHeight = 0
+    private var layoutKeyboard = false
+    private var pickerPurpose = "chat"
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
 
@@ -52,14 +60,29 @@ private final class InboxController: UIViewController, WKNavigationDelegate {
         view.backgroundColor = paper
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = "HeartNote/iOS"
+        configuration.ignoresViewportScaleLimits = false
         let bridge = ChatScriptBridge(inbox: self)
         configuration.userContentController.add(bridge, name: "heartShare")
         configuration.userContentController.add(bridge, name: "heartFeedback")
+        configuration.userContentController.add(bridge, name: "heartPhotoSave")
+        configuration.userContentController.add(bridge, name: "heartPhotoPick")
+        configuration.userContentController.add(bridge, name: "heartNotifications")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "document.documentElement.dataset.native = 'ios'; if (document.body) document.body.dataset.native = 'ios';",
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
         browser = WKWebView(frame: .zero, configuration: configuration)
         browser.isOpaque = false
         browser.backgroundColor = paper
         browser.scrollView.backgroundColor = paper
         browser.scrollView.contentInsetAdjustmentBehavior = .never
+        browser.scrollView.bounces = false
+        browser.scrollView.keyboardDismissMode = .none
+        browser.scrollView.minimumZoomScale = 1
+        browser.scrollView.maximumZoomScale = 1
+        browser.scrollView.bouncesZoom = false
+        browser.scrollView.pinchGestureRecognizer?.isEnabled = false
         browser.navigationDelegate = self
         attachBrowser()
         attachLoading()
@@ -71,12 +94,36 @@ private final class InboxController: UIViewController, WKNavigationDelegate {
         browser.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(browser)
         let edges = view.safeAreaLayoutGuide
+        let keyboard = view.keyboardLayoutGuide
         NSLayoutConstraint.activate([
             browser.topAnchor.constraint(equalTo: edges.topAnchor),
-            browser.bottomAnchor.constraint(equalTo: edges.bottomAnchor),
+            browser.bottomAnchor.constraint(equalTo: keyboard.topAnchor),
             browser.leadingAnchor.constraint(equalTo: edges.leadingAnchor),
             browser.trailingAnchor.constraint(equalTo: edges.trailingAnchor),
         ])
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updateWebLayout()
+    }
+
+    private func updateWebLayout(force: Bool = false) {
+        guard let browser, browser.bounds.height > 0 else { return }
+        let height = Int(browser.bounds.height.rounded())
+        let keyboard = view.safeAreaLayoutGuide.layoutFrame.maxY - browser.frame.maxY > 40
+        guard force || height != layoutHeight || keyboard != layoutKeyboard else { return }
+        layoutHeight = height
+        layoutKeyboard = keyboard
+        browser.scrollView.setContentOffset(.zero, animated: false)
+        let source = """
+            document.documentElement.dataset.native = 'ios';
+            if (document.body) document.body.dataset.native = 'ios';
+            document.documentElement.style.setProperty('--native-content-height', '\(height)px');
+            window.scrollTo(0, 0);
+            window.dispatchEvent(new CustomEvent('heart-note-native-layout', {detail: {height: \(height), keyboard: \(keyboard)}}));
+            """
+        browser.evaluateJavaScript(source, completionHandler: nil)
     }
 
     private func attachLoading() {
@@ -122,6 +169,7 @@ private final class InboxController: UIViewController, WKNavigationDelegate {
     }
 
     func resumeChat() {
+        updateWebLayout(force: true)
         browser?.evaluateJavaScript("window.dispatchEvent(new Event('heart-note-resume'))", completionHandler: nil)
     }
 
@@ -165,6 +213,9 @@ private final class InboxController: UIViewController, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         loading.stopAnimating()
+        webView.scrollView.setZoomScale(1, animated: false)
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+        updateWebLayout(force: true)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -186,6 +237,114 @@ private final class InboxController: UIViewController, WKNavigationDelegate {
             playFeedback(kind)
         } else if message.name == "heartShare" {
             shareInvite(message.body)
+        } else if message.name == "heartPhotoSave" {
+            savePhoto(message.body)
+        } else if message.name == "heartPhotoPick" {
+            pickPhoto(message.body)
+        } else if message.name == "heartNotifications" {
+            openNotificationSetup(message.body)
+        }
+    }
+
+    private func pickPhoto(_ payload: Any) {
+        guard let purpose = payload as? String, purpose == "chat" || purpose == "wallpaper",
+              presentedViewController == nil else { return }
+        pickerPurpose = purpose
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 1
+        configuration.preferredAssetRepresentationMode = .current
+        let picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = self
+        browser.endEditing(true)
+        present(picker, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard let provider = results.first?.itemProvider else { return }
+        let purpose = pickerPurpose
+        let type = provider.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .image) == true }
+        guard let type else {
+            sendWebEvent("heart-note-native-photo", detail: ["purpose": purpose, "error": "读取不到这张照片。"])
+            return
+        }
+        provider.loadFileRepresentation(forTypeIdentifier: type) { [weak self] url, _ in
+            let photo = url.flatMap { Self.compatibleJPEG(at: $0, purpose: purpose) }
+            guard let self else { return }
+            if let photo {
+                self.sendWebEvent("heart-note-native-photo", detail: ["purpose": purpose, "data": photo.base64EncodedString(), "mime": "image/jpeg", "name": "photo.jpg"])
+            } else {
+                self.sendWebEvent("heart-note-native-photo", detail: ["purpose": purpose, "error": "这张照片无法转换，请换一张试试。"])
+            }
+        }
+    }
+
+    private nonisolated static func compatibleJPEG(at url: URL, purpose: String) -> Data? {
+        let settings = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, settings) else { return nil }
+        let limits = purpose == "wallpaper" ? [1450, 1100] : [2400, 1800, 1300]
+        let byteLimit = purpose == "wallpaper" ? 900 * 1024 : 3 * 1024 * 1024
+        for limit in limits {
+            let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                           kCGImageSourceCreateThumbnailWithTransform: true,
+                           kCGImageSourceThumbnailMaxPixelSize: limit] as CFDictionary
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { continue }
+            for quality in [0.88, 0.74, 0.60] {
+                let output = NSMutableData()
+                guard let writer = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { continue }
+                CGImageDestinationAddImage(writer, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
+                if CGImageDestinationFinalize(writer), output.length <= byteLimit {
+                    return output as Data
+                }
+            }
+        }
+        return nil
+    }
+
+    private func openNotificationSetup(_ payload: Any) {
+        guard let data = payload as? [String: Any], data["action"] as? String == "setup",
+              let code = data["code"] as? String,
+              code.range(of: "^[2-9A-HJ-NP-Z]{12}$", options: .regularExpression) != nil else { return }
+        UIPasteboard.general.string = code
+        UIApplication.shared.open(notifications)
+    }
+
+    private func savePhoto(_ payload: Any) {
+        let fileTypes: [String: UTType] = ["image/jpeg": .jpeg, "image/png": .png, "image/gif": .gif, "image/webp": .webP]
+        guard let data = payload as? [String: Any], let mime = data["mime"] as? String,
+              let fileType = fileTypes[mime], let encoded = data["data"] as? String,
+              encoded.utf8.count <= 4 * 1024 * 1024,
+              let image = Data(base64Encoded: encoded), !image.isEmpty, image.count <= 3 * 1024 * 1024,
+              UIImage(data: image) != nil else {
+            photoResult(false, message: "这张照片无法保存。")
+            return
+        }
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { [weak self] status in
+            guard status == .authorized || status == .limited else {
+                self?.photoResult(false, message: "请在 iPhone 设置中允许心上铃添加照片。")
+                return
+            }
+            PHPhotoLibrary.shared().performChanges {
+                let request = PHAssetCreationRequest.forAsset()
+                let options = PHAssetResourceCreationOptions()
+                options.uniformTypeIdentifier = fileType.identifier
+                request.addResource(with: .photo, data: image, options: options)
+            } completionHandler: { success, _ in
+                self?.photoResult(success, message: success ? "照片已存到相册。" : "照片暂时无法保存，请重试。")
+            }
+        }
+    }
+
+    private nonisolated func photoResult(_ ok: Bool, message: String) {
+        sendWebEvent("heart-note-photo-save-result", detail: ["ok": ok, "message": message])
+    }
+
+    private nonisolated func sendWebEvent(_ name: String, detail: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: detail),
+              let value = String(data: data, encoding: .utf8) else { return }
+        DispatchQueue.main.async { [weak self] in
+            self?.browser.evaluateJavaScript("window.dispatchEvent(new CustomEvent('\(name)', {detail: \(value)}))", completionHandler: nil)
         }
     }
 

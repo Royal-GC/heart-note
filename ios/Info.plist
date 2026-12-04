@@ -9,11 +9,18 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>HeartNote</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>2.0.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>2.2.0</string>
+    <key>CFBundleVersion</key><string>4</string>
     <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>MinimumOSVersion</key><string>15.0</string>
+    <key>NSPhotoLibraryAddUsageDescription</key><string>把你选择的聊天照片保存到系统相册。</string>
+    <key>NSPhotoLibraryUsageDescription</key><string>选取你要发送给对方的照片。</string>
+    <key>NSCameraUsageDescription</key><string>拍一张你想发给对方的照片。</string>
+    <key>CFBundleURLTypes</key><array><dict>
+        <key>CFBundleURLName</key><string>fun.royalgc.heartnote</string>
+        <key>CFBundleURLSchemes</key><array><string>heartnote</string></array>
+    </dict></array>
     <key>UIApplicationSceneManifest</key>
     <dict>
         <key>UIApplicationSupportsMultipleScenes</key><false/>
