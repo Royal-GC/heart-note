@@ -2,12 +2,13 @@
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener('push', (event) => {
-  let companion = false;
-  try { companion = event.data?.json().companion === true; } catch { /* Use the main web inbox. */ }
+  let companion = false, test = false;
+  try { const data = event.data?.json(); companion = data?.companion === true; test = data?.test === true; } catch { /* Use the main web inbox. */ }
   event.waitUntil(self.registration.showNotification('心上铃', {
-    body: '你收到一条新消息',
+    body: test ? '测试成功，心上铃可以在这里提醒你。' : '对方给你发来了消息',
     icon: '/heart-note/push-icon.png',
-    tag: 'heart-note-message',
+    tag: test ? 'heart-note-self-test' : 'heart-note-message',
+    renotify: true,
     data: { path: companion ? '/heart-note/notifications.html' : '/heart-note/' }
   }));
 });

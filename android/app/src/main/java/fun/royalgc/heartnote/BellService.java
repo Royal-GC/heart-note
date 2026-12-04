@@ -64,15 +64,18 @@ public final class BellService extends Service {
             try {
                 boolean first = cursor < 0;
                 String path = first ? "/messages" : "/messages?after=" + cursor + "&wait=22";
-                JSONArray messages = HeartApi.request(path, token, null).getJSONArray("messages");
-                if (!running) return;
+                JSONObject page = HeartApi.request(path, token, null);
+                JSONArray messages = page.getJSONArray("messages");
+                if (!running || !token.equals(preferences.getString(HeartApi.TOKEN, ""))) return;
+                JSONObject state = page.optJSONObject("state");
+                long readThrough = state == null ? -1 : state.optLong("ownRead", -1);
                 int incoming = 0;
                 JSONObject latest = null;
                 cursor = Math.max(0, cursor);
                 for (int index = 0; index < messages.length(); index++) {
                     JSONObject message = messages.getJSONObject(index);
                     long sequence = message.getLong("seq");
-                    if (!first && sequence > cursor && !message.getBoolean("mine") && !"retracted".equals(message.optString("kind"))) {
+                    if ((!first || readThrough >= 0) && sequence > Math.max(cursor, readThrough) && !message.getBoolean("mine") && !"retracted".equals(message.optString("kind"))) {
                         incoming++;
                         latest = message;
                     }

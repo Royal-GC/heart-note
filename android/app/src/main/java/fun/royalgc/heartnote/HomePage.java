@@ -141,7 +141,12 @@ final class HomePage extends FrameLayout {
         switch (name) {
             case "home.html": mime = "text/html"; break;
             case "home.css": mime = "text/css"; break;
+            case "home-path.js":
             case "home.js": mime = "application/javascript"; break;
+            case "home-garden.webp":
+            case "home-cottage.webp":
+            case "home-rooms.webp":
+            case "home-seated.webp":
             case "home-furniture.webp":
             case "home-people.webp": mime = "image/webp"; break;
             default: return null;

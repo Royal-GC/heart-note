@@ -771,12 +771,13 @@ class Store:
     def room_state_row(self, db, member):
         row = db.execute(
             """
-            SELECT room.state_version, room.retraction_version, room.anniversary, COALESCE(peer.read_seq, 0) AS peer_read,
+            SELECT room.state_version, room.retraction_version, room.anniversary, self.read_seq AS own_read, COALESCE(peer.read_seq, 0) AS peer_read,
                    COALESCE(peer.typing_until, 0) AS peer_typing_until,
                    (SELECT MIN(typing_until) FROM members
                     WHERE room_id = room.id AND typing_until > 0) AS next_expiry
             FROM rooms AS room
-            LEFT JOIN members AS peer ON peer.room_id = room.id AND peer.id <> ?
+            JOIN members AS self ON self.room_id=room.id AND self.id=?
+            LEFT JOIN members AS peer ON peer.room_id = room.id AND peer.id <> self.id
             WHERE room.id = ?
             """,
             (member["id"], member["room_id"]),
@@ -789,7 +790,7 @@ class Store:
         return {
             "version": row["state_version"],
             "retractionVersion": row["retraction_version"],
-            "peerRead": row["peer_read"],
+            "peerRead": row["peer_read"], "ownRead": row["own_read"],
             "peerTyping": row["peer_typing_until"] > now,
             "anniversary": row["anniversary"],
         }
@@ -923,7 +924,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(exc.status, {"error": exc.code})
         except HomeError as exc:
             code = str(exc) or "invalid_home_action"
-            self.send_json(409 if code == "house_cell_occupied" else 400, {"error": code})
+            self.send_json(409 if code in ("house_cell_occupied", "house_layout_changed", "house_kitchen_busy") else 400, {"error": code})
         except ValueError:
             self.send_json(400, {"error": "invalid_request"})
         except sqlite3.Error:
@@ -938,9 +939,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path == "/home/notes" and self.command == "GET":
+            query = parse_qs(route.query, max_num_fields=2)
+            return store.home.notes(self.member(), self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))
         if path == "/home":
             if self.command == "GET":
-                return store.home.get(self.member())
+                query = parse_qs(route.query, keep_blank_values=True, max_num_fields=4)
+                return store.home.get(self.member(), query.get("live") == ["1"],
+                                      self.query_integer(query, "after", -1, SQLITE_MAX_INTEGER),
+                                      query.get("online", [""])[0])
             if self.command == "POST":
                 return store.home.change(self.member(), self.read_json())
             raise ApiError(405, "method_not_allowed")
@@ -1068,6 +1075,13 @@ class Handler(BaseHTTPRequestHandler):
         from heart_push import PushError
 
         try:
+            if self.command == "POST" and path == "/push/check-companion":
+                return push.check_companion(self.read_json())
+            if self.command == "GET" and path == "/push/status":
+                return push.status(self.member())
+            if self.command == "POST" and path == "/push/test":
+                self.read_json()
+                return push.test(self.member())
             if self.command == "GET" and path == "/push/key":
                 return {"publicKey": push.public_key}
             if self.command == "POST":

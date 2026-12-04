@@ -72,7 +72,7 @@ try {
         }
     }
     $webSource = Join-Path $PSScriptRoot '..\server\web'
-    foreach ($houseAsset in @('home.html', 'home.css', 'home.js', 'home-furniture.webp', 'home-people.webp')) {
+    foreach ($houseAsset in @('home.html', 'home.css', 'home.js', 'home-furniture.webp', 'home-people.webp', 'home-path.js', 'home-garden.webp', 'home-seated.webp', 'home-cottage.webp', 'home-rooms.webp')) {
         Copy-Item -LiteralPath (Join-Path $webSource $houseAsset) -Destination $houseAssets
     }
     $link += @('-A', $assets)

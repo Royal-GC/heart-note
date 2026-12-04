@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS push_devices (
     updated INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS push_devices_member ON push_devices(member_id);
+CREATE TABLE IF NOT EXISTS push_test_times (
+    member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE, at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS push_links (
     member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
     code_hash TEXT NOT NULL UNIQUE,
@@ -211,6 +214,35 @@ class PushManager:
                 db.execute("DELETE FROM push_devices WHERE endpoint=? AND removal_hash=?", (endpoint, digest(key)))
         return {"enabled": False}
 
+    def check_companion(self, body):
+        endpoint, key = body.get("endpoint"), body.get("removalKey")
+        if not isinstance(endpoint, str) or not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", key):
+            return {"enabled": False}
+        with closing(self.store.connect()) as db:
+            linked = db.execute("SELECT 1 FROM push_devices WHERE endpoint=? AND removal_hash=?", (endpoint,digest(key))).fetchone()
+        return {"enabled": linked is not None}
+
+    def status(self, member):
+        with closing(self.store.connect()) as db:
+            enabled = db.execute("SELECT 1 FROM push_devices WHERE member_id=? AND removal_hash IS NOT NULL LIMIT 1",
+                                 (member["id"],)).fetchone()
+        return {"companion": enabled is not None}
+
+    def test(self, member):
+        now = int(time.time())
+        with closing(self.store.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            recipient = db.execute("""SELECT endpoint,p256dh,auth,1 AS companion FROM push_devices
+                                      WHERE member_id=? AND removal_hash IS NOT NULL ORDER BY updated DESC LIMIT 1""",
+                                   (member["id"],)).fetchone()
+            if recipient is None:
+                return {"accepted": False}
+            recent = db.execute("SELECT at FROM push_test_times WHERE member_id=?", (member["id"],)).fetchone()
+            if recent and now - recent[0] < 30:
+                raise PushError(429, "test_too_soon")
+            db.execute("INSERT OR REPLACE INTO push_test_times(member_id,at) VALUES(?,?)", (member["id"], now))
+        return {"accepted": bool(self.deliver(recipient, test=True))}
+
     def notify(self, room_id, sender_id, seq):
         if self.slots.acquire(blocking=False):
             self.workers.submit(self.deliver_room, room_id, sender_id)
@@ -229,11 +261,14 @@ class PushManager:
         finally:
             self.slots.release()
 
-    def deliver(self, recipient):
+    def deliver(self, recipient, test=False):
         endpoint = recipient["endpoint"]
         try:
             origin = request_origin(endpoint)
-            payload = json.dumps({"companion": bool(recipient["companion"])}).encode("utf-8")
+            fields = {"companion": bool(recipient["companion"])}
+            if test:
+                fields["test"] = True
+            payload = json.dumps(fields).encode("utf-8")
             body = encrypt(payload, recipient["p256dh"], recipient["auth"])
             request = urllib.request.Request(endpoint, data=body, headers={
                 "Authorization": self.authorization(origin),
@@ -246,7 +281,7 @@ class PushManager:
             for attempt in range(2):
                 try:
                     with self.network.open(request, timeout=7):
-                        return
+                        return True
                 except urllib.error.HTTPError as error:
                     if error.code in (404, 410):
                         with closing(self.store.connect()) as db, db:

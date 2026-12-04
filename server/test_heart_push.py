@@ -72,6 +72,15 @@ class PushTests(unittest.TestCase):
             self.assertEqual(result[-1], 2)
             self.assertEqual(json.loads(result[:-1]), {"companion": True})
             self.assertTrue(request.get_header("Authorization").startswith("vapid t="))
+            self.assertEqual(push.status(sender), {"companion": False})
+            self.assertEqual(push.status(partner), {"companion": True})
+            self.assertEqual(push.test(sender), {"accepted": False})
+            self.assertTrue(push.check_companion({"endpoint": subscription["endpoint"], "removalKey": claimed["removalKey"]})["enabled"])
+            self.assertFalse(push.check_companion({"endpoint": subscription["endpoint"], "removalKey": "wrong"})["enabled"])
+            self.assertTrue(push.test(partner)["accepted"])
+            self.assertEqual(json.loads(decrypt(captured[-1].data, receiver_key, auth)[:-1]), {"companion": True, "test": True})
+            with self.assertRaises(PushError):
+                push.test(partner)
             with self.assertRaises(PushError):
                 push.remove({"endpoint": subscription["endpoint"], "removalKey": "invalid"})
             self.assertFalse(push.remove({"endpoint": subscription["endpoint"], "removalKey": claimed["removalKey"]})["enabled"])

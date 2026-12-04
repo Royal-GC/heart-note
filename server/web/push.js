@@ -92,7 +92,10 @@
       readyPush.subscription = subscription;
       const result = await api(operation, { ...body, subscription: subscription.toJSON() }, authenticated);
       if (result.removalKey) storage(result.removalKey);
-      if (companion) companion.querySelector('[data-disable]').hidden = false;
+      if (companion) {
+        companion.querySelector('[data-disable]').hidden = false;
+        companion.querySelector('form').hidden = true;
+      }
       status('系统通知已开启');
     } catch (error) {
       status(error.message === 'invalid_push_code' ? '通知连接码有误或已过期，请在心上铃生成新码。' :
@@ -168,6 +171,7 @@
         }
         storage(null);
         companion.querySelector('[data-disable]').hidden = true;
+        companion.querySelector('form').hidden = false;
         status('提醒已关闭');
       } catch { status('暂时无法关闭提醒，请到系统通知设置检查。'); }
     });
@@ -181,8 +185,14 @@
   if (!native && available() && !(appleTouch && !standalone)) {
     void prepare().then(({ subscription }) => {
       if (Notification.permission === 'granted' && subscription) {
-        if (companion) companion.querySelector('[data-disable]').hidden = false;
-        status('本机已允许通知');
+        if (companion) {
+          const key=storage();
+          const linked=key && (await api('check-companion',{endpoint:subscription.endpoint,removalKey:key},false)).enabled;
+          companion.querySelector('[data-disable]').hidden=!linked;
+          const form=companion.querySelector('form');
+          form.hidden=!!linked;
+          status(linked?'本机已连接，可以收到对方的消息提醒。':'请使用 App 的新连接码重新连接提醒。');
+        } else status('本机已允许通知');
       }
     }).catch(() => {});
   }

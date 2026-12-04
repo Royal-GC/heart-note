@@ -1,4 +1,5 @@
 import tempfile
+from uuid import uuid4
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -37,6 +38,90 @@ class LittleHomeTests(unittest.TestCase):
         restarted = Store(self.path).home.get(self.first)
         self.assertEqual(restarted["avatars"], {"1": 0, "2": 5})
         self.assertEqual(restarted["positions"]["1"], "kitchen")
+
+    def test_existing_home_survives_and_native_identity_handles_reverse_join_order(self):
+        home = self.store.home
+        home.change(self.first, {"action": "light", "place": "bedroom", "on": True})
+        home.change(self.first, {"action": "avatar", "avatar": 4})
+        fixed = home.change(self.second, {"action": "resident", "platform": "ios"})
+        self.assertEqual(fixed["boyRole"], "2")
+        self.assertEqual(fixed["avatars"], {"1": 1, "2": 0})
+        self.assertTrue(fixed["lights"]["bedroom"])
+        with self.assertRaises(HomeError):
+            home.change(self.first, {"action": "avatar", "avatar": 2})
+        home.change(self.first, {"action": "avatar", "avatar": 3})
+        home.change(self.second, {"action": "avatar", "avatar": 4})
+        moved = home.change(self.second, {"action": "walk", "place": "living", "x": 4, "y": 9, "pose": "sit"})
+        self.assertEqual(moved["actors"]["2"]["pose"], "sit")
+        self.assertEqual(Store(self.path).home.get(self.first)["avatars"], {"1": 3, "2": 4})
+
+    def test_notes_retry_reply_read_and_isolation(self):
+        home = self.store.home
+        note = {"action": "note", "id": str(uuid4()), "text": "Weekend"}
+        seq = home.change(self.first, note)["notes"][0]["seq"]
+        self.assertEqual(len(home.change(self.first, note)["notes"]), 1)
+        reply = {"action": "note", "id": str(uuid4()), "text": "Yes!", "replyTo": seq}
+        with self.assertRaises(HomeError):
+            home.change(self.guest, reply)
+        home.change(self.second, reply)
+        home.change(self.second, {"action": "read", "seq": seq})
+        after = Store(self.path).home.get(self.first)
+        self.assertEqual(after["notes"][0]["quote"], "Weekend")
+        self.assertEqual(after["readThrough"]["2"], seq)
+        self.assertFalse(home.notes(self.guest, 99)["notes"])
+        self.assertEqual(home.notes(self.first, seq+1)["notes"][0]["seq"], seq)
+
+    def test_layout_versioning_and_kitchen_relay(self):
+        home = self.store.home
+        layout = home.get(self.first)["furniture"]["living"]
+        edit = {"action": "layout", "place": "living", "layout": layout,
+                "flips": {"seat": True}, "version": 0}
+        home.change(self.first, edit)
+        with self.assertRaisesRegex(HomeError, "house_layout_changed"):
+            home.change(self.second, edit)
+        self.assertTrue(home.get(self.second)["flips"]["living"]["seat"])
+        prep = {"action": "cook", "dish": "双人饭团", "id": str(uuid4()), "step": "prepare"}
+        home.change(self.first, prep)
+        with self.assertRaises(HomeError):
+            home.change(self.first, {**prep, "step": "serve"})
+        home.change(self.second, {**prep, "step": "serve"})
+        self.assertEqual(home.get(self.first)["supper"]["step"], "serve")
+        for member in (self.first, self.first, self.second):
+            home.change(member, {"action": "enjoy", "id": prep["id"]})
+        self.assertEqual(home.get(self.first)["supper"]["diners"], ["1", "2"])
+        flowers = {"action": "bouquet", "step": "leave", "id": str(uuid4())}
+        home.change(self.first, flowers)
+        with self.assertRaises(HomeError):
+            home.change(self.first, {**flowers, "step": "keep"})
+        home.change(self.second, {**flowers, "step": "keep"})
+        history = Store(self.path).home.get(self.first)["journal"]
+        self.assertEqual(history[-1]["by"], "2")
+        self.assertEqual(history[-1]["text"], "收下了床头的花束")
+        self.assertFalse(home.get(self.guest)["journal"])
+
+    def test_frame_is_scoped_to_ready_shared_vault_photos(self):
+        from heart_vault import PrivateVault
+        from test_heart_vault import Storage
+        vault = PrivateVault(self.store.connect, Storage(), bytes(32))
+        identifier = str(uuid4())
+        vault.put(self.first["id"], identifier, "image/jpeg", b"picture")
+        frame = {"action": "frame", "photo": identifier}
+        home = self.store.home
+        with self.assertRaises(HomeError):
+            home.change(self.guest, frame)
+        home.change(self.second, frame)
+        self.assertEqual(home.get(self.first)["frame"], identifier)
+        vault.remove(self.first["id"], identifier)
+        self.assertIsNone(home.get(self.first)["frame"])
+
+    def test_live_presence_expires_and_legacy_reads_do_not_claim_presence(self):
+        from unittest.mock import patch
+        home = self.store.home
+        self.assertEqual(home.get(self.first)["online"], [])
+        with patch("heart_home.time.monotonic", return_value=100):
+            self.assertEqual(home.get(self.first, live=True)["online"], ["1"])
+        with patch("heart_home.time.monotonic", return_value=126):
+            self.assertEqual(home.get(self.second, live=True)["online"], ["2"])
 
     def test_water_is_once_per_member_per_day_and_atomic(self):
         home = self.store.home

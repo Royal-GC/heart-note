@@ -261,6 +261,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         visible = selectedTab == TAB_CHAT && paired;
         if (canNotify() && prefs.getBoolean(HeartApi.BACKGROUND, false) && !token.isEmpty()) startBell();
         else if (BellService.isActive()) stopService(new Intent(this, BellService.class));
+        offerBackgroundReminders();
         poll();
         if (retractionVersion > appliedRetractionVersion) reconcileRetractions();
         if (chat != null) chat.queueRead();
@@ -614,7 +615,16 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         return readChanged;
     }
 
+    private void offerBackgroundReminders() {
+        if (!resumed || !paired || initialHistory || prefs.contains(HeartApi.BACKGROUND)
+                || prefs.getBoolean("offered-background-reminders", false)) return;
+        prefs.edit().putBoolean("offered-background-reminders", true).apply();
+        if (canNotify()) enableBell();
+        else notificationDialog();
+    }
+
     private void showState() {
+        offerBackgroundReminders();
         refreshAnniversary();
         albums.setRole(memberRole);
         if (albums.setPaired(paired) && paired && selectedTab == TAB_PHOTOS) albums.refresh();
@@ -2556,7 +2566,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         try {
             startForegroundService(new Intent(this, BellService.class));
         } catch (RuntimeException unavailable) {
-            prefs.edit().putBoolean(HeartApi.BACKGROUND, false).apply();
             Toast.makeText(this, "手机暂时无法开启后台提醒", Toast.LENGTH_SHORT).show();
         }
     }

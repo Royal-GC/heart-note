@@ -1,5 +1,7 @@
 import json
 import re
+import time
+from threading import Condition
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
@@ -15,6 +17,13 @@ DEFAULT_FURNITURE = {
     "living": {"seat": ["loveseat", 0, 1], "table": ["coffee", 2, 1], "accent": ["bookcase", 0, 0]},
     "balcony": {"seat": ["armchair", 0, 1], "table": ["dining", 1, 0], "accent": ["plant", 0, 0]},
 }
+POSES = ("idle", "sit", "sleep", "wave")
+NOTE_LIMIT = 24
+ID_PATTERN = re.compile(r"[a-f0-9-]{36}")
+
+def valid_id(value):
+    return isinstance(value, str) and ID_PATTERN.fullmatch(value) is not None
+
 SHANGHAI = timezone(timedelta(hours=8))
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS little_homes (
@@ -22,6 +31,12 @@ CREATE TABLE IF NOT EXISTS little_homes (
     revision INTEGER NOT NULL DEFAULT 0,
     model TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS home_notes (
+    seq INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    author TEXT NOT NULL, client_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL,
+    reply_to INTEGER REFERENCES home_notes(seq), UNIQUE(room_id, author, client_id)
+);
+CREATE INDEX IF NOT EXISTS home_notes_room_seq ON home_notes(room_id,seq);
 """
 
 
@@ -32,6 +47,8 @@ class HomeError(Exception):
 class LittleHomes:
     def __init__(self, connect):
         self.connect = connect
+        self.changed = Condition()
+        self.seen = {}
         with closing(connect()) as db:
             db.executescript(SCHEMA)
 
@@ -41,32 +58,99 @@ class LittleHomes:
             raise HomeError()
         return str(row["role"])
 
+    def _photos(self, db, room, photo):
+        if not valid_id(photo):
+            return False
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='private_vault'").fetchone():
+            return False
+        return db.execute("""SELECT 1 FROM private_vault p JOIN members m ON m.id=p.owner_id
+                             WHERE p.id=? AND m.room_id=? AND p.state='ready'""", (photo, room)).fetchone() is not None
+
+    def _notes(self, db, room, before):
+        rows = db.execute("""SELECT n.seq,n.author,n.text,n.at,n.reply_to AS replyTo,p.text AS quote
+                             FROM home_notes n LEFT JOIN home_notes p ON p.seq=n.reply_to
+                             WHERE n.room_id=? AND n.seq<? ORDER BY n.seq DESC LIMIT ?""",
+                          (room, before, NOTE_LIMIT+1)).fetchall()
+        return {"notes": [dict(r) for r in rows[:NOTE_LIMIT]], "olderNotes": len(rows) > NOTE_LIMIT}
+
+    def notes(self, member, before):
+        room = member["room_id"]
+        with closing(self.connect()) as db:
+            self._role(db, member["id"], room)
+            return self._notes(db, room, before)
+
     def _view(self, db, room, role):
         row = db.execute("SELECT model,revision FROM little_homes WHERE room_id=?", (room,)).fetchone()
         model = (json.loads(row["model"]) if row is not None else
                  {"lights": {}, "positions": {"1": "living", "2": "bedroom"}, "care": {}, "careTotal": 0})
         today = datetime.now(SHANGHAI).date().isoformat()
         furniture = {place: {**DEFAULT_FURNITURE[place], **model.get("furniture", {}).get(place, {})} for place in ROOMS}
+        boy = model.get("boyRole", "1")
+        allowed = {key: ([0, 2, 4] if key == boy else [1, 3, 5]) for key in ("1", "2")}
+        chosen = model.get("avatars", {})
+        avatars = {key: chosen.get(key) if chosen.get(key) in options else options[0] for key, options in allowed.items()}
         return model, {
             "revision": row["revision"] if row is not None else 0, "role": role,
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
-            "avatars": {"1": 0, "2": 1, **model.get("avatars", {})},
+            "avatars": avatars, "boyRole": boy, "identityKnown": "boyRole" in model,
             "careTotal": model["careTotal"], "invite": model.get("invite"),
+            "actors": model.get("actors", {}), "flips": model.get("flips", {}),
+            "layoutVersions": model.get("layoutVersions", {}), "supper": model.get("supper"),
+            "frame": model.get("frame") if self._photos(db, room, model.get("frame")) else None,
+            "journal": model.get("journal", []), "bouquet": model.get("bouquet"),
+            "readThrough": model.get("readThrough", {}), **self._notes(db, room, 2**63-1),
         }
 
-    def get(self, member):
+    def _live(self, room):
+        now = time.monotonic()
+        return sorted(role for role in ("1", "2") if self.seen.get((room, role), 0) > now)
+
+    def get(self, member, live=False, after=None, online=None):
         room = member["room_id"]
-        with closing(self.connect()) as db:
-            return self._view(db, room, self._role(db, member["id"], room))[1]
+        # Hold the condition across the snapshot check and wait to avoid missing a commit.
+        with self.changed:
+            with closing(self.connect()) as db:
+                role = self._role(db, member["id"], room)
+                view = self._view(db, room, role)[1]
+            if live:
+                was_online = role in self._live(room)
+                self.seen[room, role] = time.monotonic() + 25
+                if not was_online:
+                    self.seen = {k: expiry for k, expiry in self.seen.items() if expiry > time.monotonic()}
+                    self.changed.notify_all()
+                if after == view["revision"] and online == "".join(self._live(room)):
+                    self.changed.wait(9)
+                    with closing(self.connect()) as db:
+                        view = self._view(db, room, role)[1]
+            return {**view, "online": self._live(room)}
+
+    def _layout(self, body):
+        layout, flips = body.get("layout"), body.get("flips")
+        if not isinstance(layout, dict) or set(layout) != set(FURNITURE) or not isinstance(flips, dict):
+            raise HomeError()
+        if set(flips) - set(FURNITURE) or any(type(v) is not bool for v in flips.values()):
+            raise HomeError()
+        occupied = set()
+        for slot, entry in layout.items():
+            if entry is None:
+                continue
+            if (not isinstance(entry, list) or len(entry) != 3 or entry[0] not in FURNITURE[slot]
+                    or any(type(v) is not int or not 0 <= v <= 2 for v in entry[1:])):
+                raise HomeError()
+            cell = tuple(entry[1:])
+            if cell in occupied:
+                raise HomeError("house_cell_occupied")
+            occupied.add(cell)
+        return layout, flips
 
     def change(self, member, body):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "water", "invite"):
+        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "walk", "layout", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy"):
             raise HomeError()
-        if kind in ("move", "light", "furnish", "invite") and place not in ROOMS:
+        if kind in ("move", "light", "furnish", "invite", "walk", "layout") and place not in ROOMS:
             raise HomeError()
         if kind == "light" and type(body.get("on")) is not bool:
             raise HomeError()
@@ -76,6 +160,12 @@ class LittleHomes:
                 raise HomeError()
             if any(type(body.get(axis)) is not int or not 0 <= body[axis] <= 2 for axis in ("x", "y")):
                 raise HomeError()
+        if kind == "walk" and (body.get("pose") not in POSES or
+                any(type(body.get(axis)) is not int or not 0 <= body[axis] < 16 for axis in ("x", "y"))):
+            raise HomeError()
+        if kind == "note" and (not valid_id(body.get("id")) or not isinstance(body.get("text"), str)
+                               or not 1 <= len(body["text"].strip()) <= 240):
+            raise HomeError()
         if kind == "avatar" and (type(body.get("avatar")) is not int or not 0 <= body["avatar"] < 6):
             raise HomeError()
         if kind == "invite" and (not isinstance(body.get("id"), str) or not re.fullmatch("[a-f0-9-]{36}", body["id"])):
@@ -86,8 +176,58 @@ class LittleHomes:
             role = self._role(db, member["id"], room)
             model, snapshot = self._view(db, room, role)
             before = json.dumps(model, sort_keys=True)
-            if kind == "move":
+            mutated = False
+            if kind in ("move", "walk"):
                 model["positions"][role] = place
+                actors = model.setdefault("actors", {})
+                if kind == "walk":
+                    actors[role] = {key: body[key] for key in ("x", "y", "pose")}
+                else:
+                    actors.pop(role, None)
+            elif kind == "layout":
+                layout, flips = self._layout(body)
+                version = snapshot["layoutVersions"].get(place, 0)
+                if type(body.get("version")) is not int or body["version"] != version:
+                    raise HomeError("house_layout_changed")
+                model.setdefault("furniture", {})[place] = layout
+                model.setdefault("flips", {})[place] = flips
+                model.setdefault("layoutVersions", {})[place] = version + 1
+            elif kind == "note":
+                parent = body.get("replyTo")
+                if parent is not None and (type(parent) is not int or not 0 < parent < 2**63 or not db.execute(
+                        "SELECT 1 FROM home_notes WHERE seq=? AND room_id=?", (parent, room)).fetchone()):
+                    raise HomeError()
+                inserted = db.execute("""INSERT INTO home_notes(room_id,author,client_id,text,at,reply_to)
+                                       VALUES(?,?,?,?,?,?) ON CONFLICT(room_id,author,client_id) DO NOTHING""",
+                                      (room, role, body["id"], body["text"].strip(),
+                                       datetime.now(timezone.utc).isoformat(timespec="seconds"), parent))
+                mutated = inserted.rowcount > 0
+            elif kind == "read":
+                seq = body.get("seq")
+                if type(seq) is not int or not 0 < seq < 2**63 or not db.execute(
+                        "SELECT 1 FROM home_notes WHERE seq=? AND room_id=?", (seq, room)).fetchone():
+                    raise HomeError()
+                seen = model.setdefault("readThrough", {})
+                seen[role] = max(seen.get(role, 0), seq)
+            elif kind == "frame":
+                photo = body.get("photo")
+                if photo is not None and not self._photos(db, room, photo):
+                    raise HomeError("house_photo_missing")
+                model["frame"] = photo
+            elif kind == "cook":
+                dish = body.get("dish")
+                old = model.get("supper") or {}
+                if dish not in ("番茄炒蛋", "青菜面", "双人饭团") or not valid_id(body.get("id")):
+                    raise HomeError()
+                if body.get("step") == "prepare":
+                    if old.get("id") != body["id"]:
+                        if old.get("step") == "prepare":
+                            raise HomeError("house_kitchen_busy")
+                        model["supper"] = {"id": body["id"], "dish": dish, "by": role, "step": "prepare"}
+                elif body.get("step") == "serve" and old.get("id") == body["id"] and old.get("by") != role:
+                    old.update(step="serve", cook=role)
+                else:
+                    raise HomeError("house_kitchen_busy")
             elif kind == "light":
                 model["lights"][place] = body["on"]
             elif kind == "furnish":
@@ -96,9 +236,37 @@ class LittleHomes:
                     for key, piece in snapshot["furniture"][place].items()
                 ):
                     raise HomeError("house_cell_occupied")
+                versions = model.setdefault("layoutVersions", {})
+                versions[place] = versions.get(place, 0) + 1
                 chosen = model.setdefault("furniture", {}).setdefault(place, {})
                 chosen[slot] = [body["item"], body["x"], body["y"]] if body.get("item") else None
+            elif kind == "enjoy":
+                meal = model.get("supper") or {}
+                if meal.get("step") != "serve" or body.get("id") != meal.get("id"):
+                    raise HomeError("house_kitchen_busy")
+                diners = meal.setdefault("diners", [])
+                if role not in diners:
+                    diners.append(role)
+            elif kind == "bouquet":
+                old = model.get("bouquet") or {}
+                if body.get("step") == "leave":
+                    if not valid_id(body.get("id")):
+                        raise HomeError()
+                    if old.get("id") != body["id"]:
+                        if old.get("step") == "leave":
+                            raise HomeError("house_flowers_wait")
+                        model["bouquet"] = {"id": body["id"], "by": role, "step": "leave", "day": snapshot["today"]}
+                elif body.get("step") == "keep" and old.get("by") != role and old.get("id") == body.get("id") and old:
+                    old["step"] = "keep"
+                else:
+                    raise HomeError("house_flowers_wait")
+            elif kind == "resident":
+                if body.get("platform") not in ("ios", "android"):
+                    raise HomeError()
+                model["boyRole"] = role if body["platform"] == "ios" else ("2" if role == "1" else "1")
             elif kind == "avatar":
+                if "boyRole" in model and (body["avatar"] % 2 == 0) != (role == model["boyRole"]):
+                    raise HomeError()
                 model.setdefault("avatars", {})[role] = body["avatar"]
             elif kind == "water":
                 if not snapshot["wateredToday"]:
@@ -111,11 +279,33 @@ class LittleHomes:
                         "id": body["id"], "by": role, "place": place,
                         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                     }
+            if kind in ("layout", "furnish"):
+                previous_seat = snapshot["furniture"][place].get("seat")
+                current_seat = model["furniture"][place].get("seat", previous_seat)
+                if previous_seat != current_seat:
+                    for resident, actor in model.get("actors", {}).items():
+                        if model["positions"].get(resident) == place and actor["pose"] in ("sit", "sleep"):
+                            actor["pose"] = "idle"
             updated = json.dumps(model, sort_keys=True)
-            if before != updated:
+            if mutated or before != updated:
+                events = {"water": "给院子浇了水", "frame": "换了客厅相框" if model.get("frame") else "收起了相片",
+                          "note": "在茶几上留了一张纸条", "layout": "重新布置了房间",
+                          "cook": "备好了食材" if body.get("step") == "prepare" else "把热菜端上了桌",
+                          "enjoy": "尝了你们一起做的菜",
+                          "bouquet": "给对方在床头留了一束花" if body.get("step") == "leave" else "收下了床头的花束"}
+                if kind in events:
+                    history = model.setdefault("journal", [])
+                    history.append({"by": role, "text": events[kind], "place": place if place in ROOMS else None,
+                                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+                    del history[:-60]
+                    updated = json.dumps(model, sort_keys=True)
                 db.execute(
                     """INSERT INTO little_homes(room_id, revision, model) VALUES(?, 1, ?)
                        ON CONFLICT(room_id) DO UPDATE SET revision=revision+1, model=excluded.model""",
                     (room, updated)
                 )
-            return self._view(db, room, role)[1]
+            view = self._view(db, room, role)[1]
+        with self.changed:
+            if mutated or before != updated:
+                self.changed.notify_all()
+            return {**view, "online": self._live(room)}

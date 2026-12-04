@@ -252,17 +252,17 @@ class ApiTests(unittest.TestCase):
     def test_state_tracks_monotonic_read_and_persistent_anniversary(self):
         first, second, _ = self.create_pair()
         self.assertEqual(self.request("GET", "/state"), (401, {"error": "unauthorized"}))
-        baseline = {"version": 0, "retractionVersion": 0, "peerRead": 0, "peerTyping": False, "anniversary": None}
+        baseline = {"version": 0, "retractionVersion": 0, "peerRead": 0, "ownRead": 0, "peerTyping": False, "anniversary": None}
         self.assertEqual(self.request("GET", "/state", token=first), (200, baseline))
         self.request("POST", "/messages", token=first, body={"id": str(uuid.uuid4()), "kind": "miss"})
         for invalid in ({"read": 2}, {"read": True}, {"read": None}, {"typing": 1},
                         {"anniversary": "2023-02-29"}, {"anniversary": "2024-2-9"}, {"anniversary": "9999-01-01"}):
             self.assertEqual(self.request("POST", "/state", token=second, body=invalid), (400, {"error": "invalid_state"}))
         changed = self.request("POST", "/state", token=second, body={"read": 1, "anniversary": "2024-02-29"})[1]
-        self.assertEqual(changed, {**baseline, "version": 1, "anniversary": "2024-02-29"})
+        self.assertEqual(changed, {**baseline, "version": 1, "ownRead": 1, "anniversary": "2024-02-29"})
         self.assertEqual(self.request("POST", "/state", token=second, body={"read": 0}), (200, changed))
         observed = self.request("GET", "/messages?after=1&state=0&wait=3", token=first)[1]
-        self.assertEqual(observed, {"messages": [], "state": {**changed, "peerRead": 1}})
+        self.assertEqual(observed, {"messages": [], "state": {**changed, "peerRead": 1, "ownRead": 0}})
         reopened = Store(self.db_path)
         self.assertEqual(reopened.read_state(reopened.authenticate(first))[0], observed["state"])
         cleared = self.request("POST", "/state", token=first, body={"anniversary": None})[1]
@@ -320,7 +320,7 @@ class ApiTests(unittest.TestCase):
             "id": sample_id, "seq": 1, "kind": "miss", "text": "", "at": "2026-12-03T10:00:00.000Z", "mine": False,
         }])
         self.assertEqual(snapshot["state"], {
-            "version": 0, "retractionVersion": 0, "peerRead": 0, "peerTyping": False, "anniversary": None,
+            "version": 0, "retractionVersion": 0, "peerRead": 0, "ownRead": 0, "peerTyping": False, "anniversary": None,
         })
         reply = upgraded.post_message(recipient, {"id": str(uuid.uuid4()), "kind": "hug", "replyTo": 1})
         self.assertEqual(reply["message"]["reply"], {"seq": 1, "kind": "miss", "text": "", "mine": False})
