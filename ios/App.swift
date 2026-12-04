@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import Photos
 import PhotosUI
@@ -23,6 +24,10 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         (window?.rootViewController as? InboxController)?.resumeChat()
     }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        (window?.rootViewController as? InboxController)?.cancelVoiceIfRecording()
+    }
 }
 
 private final class ChatScriptBridge: NSObject, WKScriptMessageHandler {
@@ -37,7 +42,7 @@ private final class ChatScriptBridge: NSObject, WKScriptMessageHandler {
     }
 }
 
-private final class InboxController: UIViewController, WKNavigationDelegate, PHPickerViewControllerDelegate {
+private final class InboxController: UIViewController, WKNavigationDelegate, PHPickerViewControllerDelegate, AVAudioRecorderDelegate {
     private let inbox = URL(string: "https://royalgc.fun/heart-note/")!
     private let notifications = URL(string: "https://royalgc.fun/heart-note/notifications.html")!
     private let paper = UIColor(red: 1, green: 0.966, blue: 0.946, alpha: 1)
@@ -52,6 +57,10 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
     private var layoutHeight = 0
     private var layoutKeyboard = false
     private var pickerPurpose = "chat"
+    private var recorder: AVAudioRecorder?
+    private var recordingStarted: TimeInterval = 0
+    private var voiceGeneration = 0
+    private var requestingMicrophone = false
 
     override var preferredStatusBarStyle: UIStatusBarStyle { .darkContent }
 
@@ -61,11 +70,14 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
         let configuration = WKWebViewConfiguration()
         configuration.applicationNameForUserAgent = "HeartNote/iOS"
         configuration.ignoresViewportScaleLimits = false
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         let bridge = ChatScriptBridge(inbox: self)
         configuration.userContentController.add(bridge, name: "heartShare")
         configuration.userContentController.add(bridge, name: "heartFeedback")
         configuration.userContentController.add(bridge, name: "heartPhotoSave")
         configuration.userContentController.add(bridge, name: "heartPhotoPick")
+        configuration.userContentController.add(bridge, name: "heartVoice")
         configuration.userContentController.add(bridge, name: "heartNotifications")
         configuration.userContentController.addUserScript(WKUserScript(
             source: "document.documentElement.dataset.native = 'ios'; if (document.body) document.body.dataset.native = 'ios';",
@@ -241,9 +253,107 @@ private final class InboxController: UIViewController, WKNavigationDelegate, PHP
             savePhoto(message.body)
         } else if message.name == "heartPhotoPick" {
             pickPhoto(message.body)
+        } else if message.name == "heartVoice", let action = message.body as? String {
+            if action == "start" { startVoice() }
+            if action == "stop" { finishVoice(cancelled: false) }
+            if action == "cancel" { finishVoice(cancelled: true) }
         } else if message.name == "heartNotifications" {
             openNotificationSetup(message.body)
         }
+    }
+
+    private func startVoice() {
+        guard recorder == nil, !requestingMicrophone else { return }
+        requestingMicrophone = true
+        voiceGeneration += 1
+        let generation = voiceGeneration
+        let result: (Bool) -> Void = { [weak self] allowed in
+            DispatchQueue.main.async {
+                guard let self, self.voiceGeneration == generation else { return }
+                self.requestingMicrophone = false
+                guard allowed else {
+                    self.showVoice("error", message: "请在 iPhone 设置中允许心上铃使用麦克风。")
+                    return
+                }
+                self.recordVoice()
+            }
+        }
+        if #available(iOS 17.0, *) {
+            AVAudioApplication.requestRecordPermission(completionHandler: result)
+        } else {
+            AVAudioSession.sharedInstance().requestRecordPermission(result)
+        }
+    }
+
+    private func recordVoice() {
+        let session = AVAudioSession.sharedInstance()
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("heart-note-\(UUID().uuidString).m4a")
+        do {
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+            try session.setActive(true)
+            let settings: [String: Any] = [AVFormatIDKey: kAudioFormatMPEG4AAC,
+                                          AVSampleRateKey: 24000, AVNumberOfChannelsKey: 1,
+                                          AVEncoderBitRateKey: 48000]
+            let audio = try AVAudioRecorder(url: url, settings: settings)
+            audio.delegate = self
+            guard audio.record(forDuration: 60) else {
+                try? FileManager.default.removeItem(at: url)
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                showVoice("error", message: "暂时无法开始录音，请稍后再试。")
+                return
+            }
+            recorder = audio
+            recordingStarted = ProcessInfo.processInfo.systemUptime
+            showVoice("recording")
+        } catch {
+            try? FileManager.default.removeItem(at: url)
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            showVoice("error", message: "暂时无法开始录音，请稍后再试。")
+        }
+    }
+
+    func cancelVoiceIfRecording() {
+        if recorder != nil { finishVoice(cancelled: true) }
+    }
+
+    private func finishVoice(cancelled: Bool, automatically: Bool = false) {
+        voiceGeneration += 1
+        if requestingMicrophone {
+            requestingMicrophone = false
+            showVoice("cancelled")
+            return
+        }
+        guard let audio = recorder else { return }
+        let duration = automatically ? min(60, ProcessInfo.processInfo.systemUptime - recordingStarted) : audio.currentTime
+        recorder = nil
+        audio.delegate = nil
+        audio.stop()
+        let url = audio.url
+        defer {
+            try? FileManager.default.removeItem(at: url)
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        if cancelled {
+            showVoice("cancelled")
+            return
+        }
+        let durationMs = min(60000, Int((duration * 1000).rounded()))
+        guard durationMs >= 200, let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= 2 * 1024 * 1024 else {
+            showVoice("error", message: "录音太短或无法读取，请再录一次。")
+            return
+        }
+        sendWebEvent("heart-note-native-voice", detail: ["status": "ready", "mime": "audio/mp4", "data": data.base64EncodedString(), "durationMs": durationMs])
+    }
+
+    func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        guard recorder === self.recorder else { return }
+        finishVoice(cancelled: !flag, automatically: true)
+    }
+
+    private func showVoice(_ status: String, message: String? = nil) {
+        var detail = ["status": status]
+        if let message { detail["error"] = message }
+        sendWebEvent("heart-note-native-voice", detail: detail)
     }
 
     private func pickPhoto(_ payload: Any) {
