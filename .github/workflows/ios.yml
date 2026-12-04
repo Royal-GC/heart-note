@@ -86,6 +86,7 @@ jobs:
             -target "$(uname -m)-apple-ios15.0-simulator" -O -emit-executable -parse-as-library \
             "$RUNNER_TEMP"/sim-source/*.swift -o "$bundle/HeartNote"
           codesign --force --sign - "$bundle"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$bundle"
           launch=$(SIMCTL_CHILD_TZ=UTC xcrun simctl launch "$device" fun.royalgc.heartnote -heart-note-native-token "$session" -heart-note-native-migration-v24 YES)
@@ -117,7 +118,7 @@ jobs:
           cp "$bundle/Info.plist" "$RUNNER_TEMP/sim-source/Info.plist"
           command -v xcodegen >/dev/null || brew install xcodegen
           (cd "$RUNNER_TEMP" && xcodegen generate)
-          xcodebuild -quiet -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
+          xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
           python3 - <<'PY'
           import os, sqlite3
           with sqlite3.connect(os.environ['HEART_SMOKE_DB']) as db:

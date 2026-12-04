@@ -68,7 +68,7 @@
   let camera=null, transition=null, frame=0, hits=[], trails={}, drag=null;
   let selected='seat', ambientTimer=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-  let zoom=1, panX=0, panY=0, gesture=null;
+  let zoom=1, panX=0, panY=0, gesture=null, overviewView=null;
   const pointers=new Map();
 
   let timer=0, poll=null, writing=false, intent=0;
@@ -454,6 +454,7 @@
   }
   async function visit(place) {
     if(!model || writing)return;
+    if(overview)overviewView={zoom,panX,panY};
     ++intent;closePanel();currentRoom=place;overview=false;notice='';
     zoom=1;panX=panY=0;render();animateCamera();
     if(model.positions[model.role]!==place && !await update({action:'move',place})) {
@@ -725,7 +726,8 @@
     render();draw();
   }
   function openOverview() {
-    ++intent;closePanel();overview=true;notice='';zoom=1;panX=panY=0;render();animateCamera();
+    ++intent;closePanel();overview=true;notice='';
+    ({zoom,panX,panY}=overviewView||{zoom:1,panX:0,panY:0});render();animateCamera();
   }
   async function clickControl(data) {
     if(data.command==='retry'){retryLoad();return;}
@@ -875,7 +877,7 @@
     clearTimeout(timer);if(poll)poll.abort();poll=null;writing=false;
     active=!!next;credential=next;nativePlatform=platform;target.querySelector('.house-controls').disabled=false;
     model=null;markingRead=0;photoKey='';photoBitmap=null;noteText='';noteKey='';olderNotes=[];trails={};notice='';
-    camera=null;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
+    camera=null;overviewView=null;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
     if(active)void read();
   }
   if(standalone)window.heartHomeNative=(token,platform)=>switchActivity(token,['ios','android'].includes(platform)?platform:'');
