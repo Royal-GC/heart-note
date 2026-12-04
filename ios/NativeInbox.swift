@@ -6,12 +6,16 @@ import SwiftUI
 import UIKit
 import WebKit
 
-private let paper = Color(red: 255 / 255, green: 247 / 255, blue: 240 / 255)
-private let ink = Color(red: 65 / 255, green: 42 / 255, blue: 54 / 255)
-private let berry = Color(red: 142 / 255, green: 52 / 255, blue: 86 / 255)
-private let card = Color(red: 255 / 255, green: 252 / 255, blue: 248 / 255)
-private let blush = Color(red: 248 / 255, green: 224 / 255, blue: 230 / 255)
-private let lavender = Color(red: 239 / 255, green: 227 / 255, blue: 242 / 255)
+private func rgb(_ red: Double, _ green: Double, _ blue: Double) -> Color {
+    Color(red: red / 255.0, green: green / 255.0, blue: blue / 255.0)
+}
+
+private let paper = rgb(255, 247, 240)
+private let ink = rgb(65, 42, 54)
+private let berry = rgb(142, 52, 86)
+private let card = rgb(255, 252, 248)
+private let blush = rgb(248, 224, 230)
+private let lavender = rgb(239, 227, 242)
 private let border = ink.opacity(0.10)
 
 private let nativePhotoThumbs: NSCache<NSString, UIImage> = {

@@ -12,6 +12,7 @@ actor NativePhotoCache {
 
     private let byteLimit = 128 * 1024 * 1024
     private let fileLimit = 320
+    private let maxAge: TimeInterval = 90 * 86_400
     private var requests: [URL: Request] = [:]
 
     func data(token: String, path: String, fetch: @escaping @Sendable () async throws -> Data) async throws -> Data {
@@ -62,13 +63,14 @@ actor NativePhotoCache {
     }
 
     nonisolated static func thumbnail(_ bytes: Data, maxPixels: Int) -> UIImage? {
+        let options: [String: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways as String: true,
+            kCGImageSourceCreateThumbnailWithTransform as String: true,
+            kCGImageSourceShouldCacheImmediately as String: true,
+            kCGImageSourceThumbnailMaxPixelSize as String: maxPixels
+        ]
         guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixels
-              ] as CFDictionary) else { return nil }
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
         return UIImage(cgImage: image)
     }
 
@@ -110,7 +112,7 @@ actor NativePhotoCache {
             return (url, size, values.contentModificationDate ?? .distantPast)
         }.sorted { $0.date > $1.date }
         var retainedBytes = 0
-        let cutoff = Date().addingTimeInterval(-90 * 24 * 60 * 60)
+        let cutoff = Date().addingTimeInterval(-maxAge)
         for (index, item) in entries.enumerated() {
             if index >= fileLimit || item.date < cutoff || retainedBytes + item.size > byteLimit {
                 try? FileManager.default.removeItem(at: item.url)
