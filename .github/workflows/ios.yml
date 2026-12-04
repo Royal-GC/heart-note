@@ -57,19 +57,58 @@ jobs:
           mkdir -p "$bundle" "$RUNNER_TEMP/ios-smoke"
           cp ios/Info.plist ios/AppIcon*.png "$bundle/"
           plutil -replace CFBundleSupportedPlatforms -json '["iPhoneSimulator"]' "$bundle/Info.plist"
+          cp -R ios "$RUNNER_TEMP/sim-source"
+          sed -i '' 's@https://royalgc.fun/heart-note/api@http://127.0.0.1:18317/heart-note/api@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$bundle/Info.plist"
+          export HEART_SMOKE_DB="$RUNNER_TEMP/smoke.sqlite3"
+          session=$(PYTHONPATH=server python3 - <<'PY'
+          from app import Store
+          from pathlib import Path
+          from uuid import uuid4
+          import os
+          store = Store(Path(os.environ['HEART_SMOKE_DB']))
+          room = store.create_room()
+          peer = store.join_room(room['invite'])
+          for who, at in [(room, '2021-03-06T12:34:00.123Z'), (peer, '2021-03-06T14:56:00Z')]:
+              member = store.authenticate(who['token'])
+              msg = store.post_message(member, {'id': str(uuid4()), 'kind': 'note', 'text': 'Timestamp check'})
+              with store.connect() as db:
+                  db.execute("UPDATE messages SET at=? WHERE seq=?", (at,msg['message']['seq']))
+          print(room['token'])
+          PY
+          )
+          python3 server/app.py --port 18317 --db "$HEART_SMOKE_DB" &
+          relay=$!
+          trap 'kill "$relay" 2>/dev/null || true' EXIT
           xcrun --sdk iphonesimulator swiftc \
             -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
             -target "$(uname -m)-apple-ios15.0-simulator" -O -emit-executable -parse-as-library \
-            ios/*.swift -o "$bundle/HeartNote"
+            "$RUNNER_TEMP"/sim-source/*.swift -o "$bundle/HeartNote"
           codesign --force --sign - "$bundle"
           xcrun simctl bootstatus "$device" -b
           xcrun simctl install "$device" "$bundle"
-          launch=$(xcrun simctl launch "$device" fun.royalgc.heartnote)
+          launch=$(SIMCTL_CHILD_TZ=UTC xcrun simctl launch "$device" fun.royalgc.heartnote -heart-note-native-token "$session" -heart-note-native-migration-v24 YES)
           echo "$launch"
           pid=${launch##*: }
           sleep 8
           kill -0 "$pid"
           xcrun simctl io "$device" screenshot "$RUNNER_TEMP/ios-smoke/heart-note.png"
+          cat > "$RUNNER_TEMP/verify-times.swift" <<'SWIFT'
+          import Foundation
+          import Vision
+          let url = URL(fileURLWithPath: CommandLine.arguments[1])
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          request.recognitionLanguages = ["zh-Hans","en-US"]
+          try VNImageRequestHandler(url: url).perform([request])
+          let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+          let text = lines.joined(separator: " ").replacingOccurrences(of: " ", with: "").replacingOccurrences(of: "：", with: ":")
+          guard text.contains(":34") && text.contains(":56") else {
+              print("The two fixture timestamps must both be visible. OCR output:", lines)
+              exit(1)
+          }
+          SWIFT
+          swift "$RUNNER_TEMP/verify-times.swift" "$RUNNER_TEMP/ios-smoke/heart-note.png"
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: HeartNote-iPhone-smoke
