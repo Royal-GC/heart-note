@@ -13,7 +13,7 @@ final class ChatControls: XCTestCase {
         app.activate()
         let miss = app.buttons["chat.miss"]
         XCTAssertTrue(miss.waitForExistence(timeout: 20))
-        let dated = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", ":56")).firstMatch
+        let dated = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", ":56")).firstMatch
         XCTAssertTrue(dated.waitForExistence(timeout: 12))
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "chat-times"

@@ -43,7 +43,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   simulator:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7.0.1
@@ -53,7 +53,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          device=$(xcrun simctl list devices available --json | python3 -c 'import json, sys; devices = json.load(sys.stdin)["devices"]; print(next(device["udid"] for runtime in reversed(sorted(devices)) for device in devices[runtime] if device["name"].startswith("iPhone")))')
+          # XCTest and the selected simulator must use the same iOS SDK generation.
+          device=""
+          for developer in "$(xcode-select -p)" /Applications/Xcode_*.app/Contents/Developer; do
+            export DEVELOPER_DIR="$developer"
+            sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+            device=$(xcrun simctl list devices available --json | SDK="$sdk" python3 -c 'import json,os,sys; devices=json.load(sys.stdin)["devices"]; key="com.apple.CoreSimulator.SimRuntime.iOS-"+os.environ["SDK"].replace(".","-"); print(next((d["udid"] for d in devices.get(key,[]) if d["name"].startswith("iPhone")), ""))')
+            if [[ -n "$device" ]]; then break; fi
+          done
+          test -n "$device"
+          echo "Running with iOS $sdk and $DEVELOPER_DIR"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          xcrun simctl boot "$device"
           mkdir -p "$RUNNER_TEMP/ios-smoke"
           cp -R ios "$RUNNER_TEMP/sim-source"
           sed -i '' 's@https://royalgc.fun/heart-note/api@http://127.0.0.1:18317/heart-note/api@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
@@ -78,14 +89,17 @@ jobs:
           python3 server/app.py --port 18317 --db "$HEART_SMOKE_DB" &
           relay=$!
           trap 'kill "$relay" 2>/dev/null || true' EXIT
-          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           mkdir -p "$RUNNER_TEMP/tests"
           cp ops/ios-ui/project.yml "$RUNNER_TEMP/project.yml"
           cp ops/ios-ui/ChatControls.swift "$RUNNER_TEMP/tests/"
           printf 'let fixtureSession = "%s"\n' "$session" > "$RUNNER_TEMP/tests/Fixture.swift"
           command -v xcodegen >/dev/null || brew install xcodegen
           (cd "$RUNNER_TEMP" && xcodegen generate)
-          xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
+          xcrun simctl bootstatus "$device" -b
+          if ! xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test; then
+            xcrun simctl io "$device" screenshot "$RUNNER_TEMP/ios-smoke/failure.png" || true
+            exit 1
+          fi
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/chat-controls.xcresult" --output-path "$RUNNER_TEMP/chat-attachments"
           python3 - <<'PY'
           import json, os, shutil
@@ -119,8 +133,9 @@ jobs:
               assert db.execute("SELECT count(*) FROM messages WHERE kind='miss'").fetchone()[0] == 1
           PY
       - uses: actions/upload-artifact@v7.0.2
+        if: always()
         with:
           name: HeartNote-iPhone-smoke
-          path: ${{ runner.temp }}/ios-smoke/heart-note.png
+          path: ${{ runner.temp }}/ios-smoke/*.png
           if-no-files-found: error
           retention-days: 7
