@@ -562,7 +562,9 @@ struct HeartNativeRoot: View {
                         Button("复制配对码") { UIPasteboard.general.string = invite }.buttonStyle(.bordered)
                     }.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(card, in: RoundedRectangle(cornerRadius: 15))
                 } else if model.token.isEmpty {
-                    Button { Task { await model.pair() } } label: { Text("创建两人信箱").frame(maxWidth: .infinity) }
+                    Button { Task { await model.pair() } } label: {
+                        Text("创建两人信箱").foregroundColor(.white).frame(maxWidth: .infinity)
+                    }
                         .buttonStyle(.borderedProminent).controlSize(.large)
                     TextField("输入对方的配对码", text: $inviteCode).textInputAutocapitalization(.characters).autocorrectionDisabled().textFieldStyle(.roundedBorder)
                     Button("用配对码加入") { Task { await model.pair(inviteCode.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }) } }
@@ -708,7 +710,8 @@ struct HeartNativeRoot: View {
                     .background(paper, in: RoundedRectangle(cornerRadius: 13))
                     .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(outlineColor).allowsHitTesting(false) }
                     .onChange(of: draft) { model.typingChanged($0) }.onSubmit(sendDraft)
-                Button("发送", action: sendDraft).buttonStyle(.borderedProminent)
+                Button(action: sendDraft) { Text("发送").foregroundColor(.white) }
+                    .buttonStyle(.borderedProminent)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
             }.font(.system(size: 16, weight: .medium))
         }
@@ -817,13 +820,14 @@ struct HeartNativeRoot: View {
                     .environment(\.calendar, NativeAnniversary.calendar)
                     .environment(\.timeZone, NativeAnniversary.calendar.timeZone)
                 HStack {
-                    Button("保存纪念日") {
+                    Button {
                         savingAnniversary = true
                         Task {
                             if await model.saveAnniversary(anniversary) { editingAnniversary = false }
                             savingAnniversary = false
                         }
-                    }.buttonStyle(.borderedProminent)
+                    } label: { Text("保存纪念日").foregroundColor(.white) }
+                    .buttonStyle(.borderedProminent)
                     Button("取消") { editingAnniversary = false }.buttonStyle(.bordered)
                 }.disabled(savingAnniversary)
             } else if model.roomState != nil {
@@ -1362,7 +1366,8 @@ private struct NativeVaultScreen: View {
             HStack {
                 Label("双人相册", systemImage: "photo.on.rectangle").font(.headline).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button(action: add) { Label("添加照片", systemImage: "plus") }.buttonStyle(.borderedProminent)
+                Button(action: add) { Label("添加照片", systemImage: "plus").foregroundColor(.white) }
+                    .buttonStyle(.borderedProminent)
             }
             Text("照片只对超超和萱萱可见。未备份的照片保存在本机。")
                 .foregroundColor(ink.opacity(0.72)).font(.caption)
