@@ -130,18 +130,19 @@ class PrivateVault:
         with closing(connect()) as db:
             db.executescript(SCHEMA)
 
-    def photo(self, row):
+    def photo(self, row, viewer):
         return {**{key: row[key] for key in ("id", "at", "mime", "bytes", "seq")},
-                "url": "/heart-note/api/vault/photos/" + row["id"]}
+                "url": "/heart-note/api/vault/photos/" + row["id"], "mine": row["owner_id"] == viewer}
 
     def list(self, owner, before):
         with self.lock, closing(self.connect()) as db:
             self.retry_removed(db, owner)
             rows = db.execute(
-                """SELECT * FROM private_vault WHERE owner_id=? AND state='ready' AND seq<?
-                   ORDER BY seq DESC LIMIT 41""", (owner, before)
+                """SELECT photo.* FROM private_vault AS photo JOIN members AS uploader ON uploader.id=photo.owner_id
+                   WHERE uploader.room_id=(SELECT room_id FROM members WHERE id=?) AND photo.state='ready' AND photo.seq<?
+                   ORDER BY photo.seq DESC LIMIT 41""", (owner, before)
             ).fetchall()
-            return {"photos": [self.photo(row) for row in rows[:40]], "hasOlder": len(rows) > 40,
+            return {"photos": [self.photo(row, owner) for row in rows[:40]], "hasOlder": len(rows) > 40,
                     "nextBefore": rows[39]["seq"] if len(rows) > 40 else None}
 
     def put(self, owner, id, mime, data):
@@ -154,9 +155,15 @@ class PrivateVault:
                 if row["checksum"] != checksum or row["mime"] != mime:
                     raise VaultError(409, "vault_photo_conflict")
                 if row["state"] == "ready":
-                    return {"photo": self.photo(row)}
+                    return {"photo": self.photo(row, owner)}
                 object_key = row["object_key"]
             else:
+                duplicate = db.execute(
+                    """SELECT 1 FROM private_vault AS photo JOIN members AS uploader ON uploader.id=photo.owner_id
+                       WHERE uploader.room_id=(SELECT room_id FROM members WHERE id=?) AND photo.id=?""", (owner, id)
+                ).fetchone()
+                if duplicate:
+                    raise VaultError(409, "vault_photo_conflict")
                 used = db.execute(
                     "SELECT coalesce(SUM(bytes),0) FROM private_vault WHERE owner_id=? AND state IN ('ready','pending')", (owner,)
                 ).fetchone()[0]
@@ -176,11 +183,15 @@ class PrivateVault:
             with db:
                 db.execute("UPDATE private_vault SET state='ready' WHERE owner_id=? AND id=?", (owner,id))
             stored = db.execute("SELECT * FROM private_vault WHERE owner_id=? AND id=?", (owner,id)).fetchone()
-            return {"photo": self.photo(stored)}
+            return {"photo": self.photo(stored, owner)}
 
     def read(self, owner, id):
         with self.lock, closing(self.connect()) as db:
-            row = db.execute("SELECT * FROM private_vault WHERE owner_id=? AND id=? AND state='ready'", (owner,id)).fetchone()
+            row = db.execute(
+                """SELECT photo.* FROM private_vault AS photo JOIN members AS uploader ON uploader.id=photo.owner_id
+                   WHERE uploader.room_id=(SELECT room_id FROM members WHERE id=?) AND photo.id=? AND photo.state='ready'
+                   ORDER BY photo.owner_id=? DESC, photo.seq DESC LIMIT 1""", (owner, id, owner)
+            ).fetchone()
             if row is None:
                 raise VaultError(404, "vault_photo_missing")
             key = row["object_key"]

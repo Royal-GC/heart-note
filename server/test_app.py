@@ -69,10 +69,10 @@ class ApiTests(unittest.TestCase):
         outsider = self.request("POST", "/rooms", body={})[1]["token"]
         self.assertEqual(self.request("GET", "/healthz"), (200, {"ok": True}))
         self.assertEqual(self.request("GET", "/room"), (401, {"error": "unauthorized"}))
-        for token in (first, second):
+        for role, token in enumerate((first, second), start=1):
             self.assertEqual(
                 self.request("GET", "/room", token=token),
-                (200, {"invite": None, "paired": True}),
+                (200, {"invite": None, "paired": True, "role": role}),
             )
         self.assertEqual(
             self.request("POST", "/join", body={"invite": code}),

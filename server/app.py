@@ -442,7 +442,7 @@ class Store:
             raise ApiError(401, "unauthorized")
         with closing(self.connect()) as db:
             member = db.execute(
-                "SELECT id, room_id FROM members WHERE token_hash = ?", (token_hash(token),)
+                "SELECT id, room_id, role FROM members WHERE token_hash = ?", (token_hash(token),)
             ).fetchone()
         if member is None:
             raise ApiError(401, "unauthorized")
@@ -458,7 +458,7 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if self.has_partner(db, room_id):
-                return {"invite": None, "paired": True}
+                return {"invite": None, "paired": True, "role": member["role"]}
             room = db.execute(
                 "SELECT invite, expires_at FROM rooms WHERE id = ?", (room_id,)
             ).fetchone()
@@ -470,7 +470,7 @@ class Store:
                     "UPDATE rooms SET invite = ?, expires_at = ? WHERE id = ?",
                     (invite, now + INVITE_LIFETIME, room_id),
                 )
-        return {"invite": invite, "paired": False}
+        return {"invite": invite, "paired": False, "role": member["role"]}
 
     def post_message(self, member, body):
         return self.publish_message(member, *message_fields(body))

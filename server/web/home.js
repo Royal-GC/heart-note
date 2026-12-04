@@ -3,12 +3,12 @@
 (() => {
   const target = document.querySelector('[data-heart-home]');
   if (!target) return;
-  const W = 600, H = 406;
+  const W = 600, H = 580, tileX = 33, tileY = 30, floorTop = 116;
   const places = {
-    bedroom: { name: '卧室', at: [0, 0], floor: ['#f6d8c0','#efc7ad'], wall: '#ffe8db' },
-    kitchen: { name: '厨房', at: [4, 0], floor: ['#dde4f2','#ced9eb'], wall: '#eaf1fb' },
-    living: { name: '客厅', at: [0, 4], floor: ['#f2dec5','#e9cfac'], wall: '#fff3df' },
-    balcony: { name: '阳台', at: [4, 4], floor: ['#dcd9ee','#cfcee7'], wall: '#ede8fd' },
+    bedroom: { name: '卧室', at: [0, 0], rug: ['#c3c6d9','#f1e7da'] },
+    kitchen: { name: '厨房', at: [4, 0], rug: ['#c7a09f','#fff0d9'] },
+    living: { name: '客厅', at: [0, 4], rug: ['#aebdd3','#f4e8d8'] },
+    balcony: { name: '阳台', at: [4, 4], rug: ['#d5b8bd','#f8eada'] },
   };
   const categories = {
     seat: { name: '座椅与床', items: [['loveseat','雾蓝沙发'],['armchair','杏色软椅'],['bed','奶油木床'],['daybed','蜜桃躺椅']] },
@@ -29,8 +29,7 @@
         <canvas width="${W}" height="${H}" aria-label="俯视小屋，可用下方房间按钮进入房间"></canvas>
       </div>
       <header class="house-head"><div><h2>我们的小家</h2><div class="house-room-location" aria-live="polite"></div></div><button type="button" data-command="wardrobe" aria-pressed="false">换造型</button></header>
-      <button class="house-meal" type="button" data-command="meals" aria-label="吃饭打卡"><span>＋</span><small>吃饭打卡</small></button>
-      <button class="house-overview" type="button" data-command="overview" aria-pressed="false">看全屋</button>
+      <button class="house-overview" type="button" data-command="overview" aria-pressed="true">拉近看看</button>
       <nav class="house-rooms" aria-label="房间"></nav>
       <section class="house-controls">
         <div class="house-status" role="status"></div>
@@ -66,7 +65,7 @@
   let refreshNotice = '';
   let dragging = null;
   let suppressClickUntil = 0;
-  let overview = false;
+  let overview = true;
   let pan = null;
   let offset = [0, 0];
   let camera = { x: 0, y: 0, scale: 1 };
@@ -82,15 +81,15 @@
   }
 
   function project(x, y, altitude = 0) {
-    return [300+(x-y)*32, 91+(x+y)*16-altitude];
+    return [300+(x-y)*tileX, floorTop+(x+y)*tileY-altitude];
   }
 
   function floorPoint(event) {
     const rect = canvas.getBoundingClientRect();
     const screenX = (event.clientX-rect.left-camera.x)/camera.scale;
     const screenY = (event.clientY-rect.top-camera.y)/camera.scale;
-    const a = (screenX-300)/32;
-    const b = (screenY-91)/16;
+    const a = (screenX-300)/tileX;
+    const b = (screenY-floorTop)/tileY;
     const x = (a+b)/2, y = (b-a)/2;
     const chosen = Object.keys(places).find((key) => {
       const [u,v] = places[key].at;
@@ -126,18 +125,34 @@
     ctx.strokeStyle = color; ctx.lineWidth = width; ctx.stroke();
   }
 
-  function floor(room, selected, lit) {
-    const [x,y] = room.at;
-    const pad = .05, right = x+4-pad, bottom = y+4-pad;
-    polygon([project(x+pad,y+pad),project(right,y+pad),project(right,bottom),project(x+pad,bottom)], room.floor[0], '#c69177');
-    for (let row=0;row<8;row++) {
-      const v = y+row/2;
-      if (row%2) polygon([project(x+.06,v),project(right,v),project(right,Math.min(bottom,v+.45)),project(x+.06,Math.min(bottom,v+.45))],room.floor[1]);
-      segment(project(x+.08,v),project(right,v),'#a575663a');
-      for (let column=0;column<3;column++) {
-        const u=x+.7+column*1.6+(row%3)*.21;
-        if (u<right) segment(project(u,v),project(u,Math.min(bottom,v+.47)),'#a5756629');
+  function floor() {
+    const tone=['#eacea8','#edd1ae','#efd5b4','#e9caa3','#f0d6b7','#ebcda6'];
+    for(let row=0;row<20;row++) {
+      const y=row*.4;
+      const joints=[0,.7+(row%4)*.35,2.5+(row%3)*.4,4.25+(row%2)*.5,6.3+(row%3)*.33,8];
+      for(let i=0;i<joints.length-1;i++) {
+        const x=joints[i],right=joints[i+1];
+        polygon([project(x,y),project(right,y),project(right,y+.4),project(x,y+.4)],tone[(row*3+i*5)%tone.length],'#caa88770');
+        segment(project(x+.05,y+.13),project(right-.06,y+.13),'#fff3de78',.65);
+        segment(project(x+.14,y+.29),project(right-.1,y+.29),'#ad80500f',.65);
       }
+    }
+  }
+
+  function fabric(room, id, selected, lit) {
+    const [x,y] = room.at;
+    const [cx,cy]=project(x+1.95,y+1.9);
+    if (id!=='kitchen') {
+      ctx.save(); ctx.translate(cx,cy);
+      ctx.rotate(-.045);
+      ctx.scale(1,.68);
+      const width=id==='living'?90:70, height=id==='living'?56:45;
+      for (const [margin,color] of [[0,room.rug[0]],[5,room.rug[1]],[12,room.rug[0]+'51']]) {
+        ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(0,0,width-margin,height-margin,0,0,2*Math.PI);ctx.fill();
+      }
+      ctx.fillStyle=room.rug[1];
+      for (let i=0;i<16;i++){ const a=i*Math.PI/8;ctx.beginPath();ctx.arc((width-8)*Math.cos(a),(height-9)*Math.sin(a),2.2,0,2*Math.PI);ctx.fill(); }
+      ctx.restore();
     }
     if (lit) {
       const [cx,cy] = project(x+2,y+2);
@@ -149,26 +164,36 @@
       ctx.fillStyle=glow; ctx.fillRect(-96,-96,192,192);
       ctx.restore();
     }
-    if (selected) {
-      const [ax,ay] = project(x+.14,y+.14), [bx,by]=project(right-.1,y+.14);
-      const [cx,cy] = project(right-.1,bottom-.1), [dx,dy] = project(x+.14,bottom-.1);
-      polygon([[ax,ay],[bx,by],[cx,cy],[dx,dy]],'#ffffff22','#a848684f');
+    if (selected && panel==='decorate') {
+      polygon([project(x+.10,y+.10),project(x+3.9,y+.10),project(x+3.9,y+3.9),project(x+.10,y+3.9)],'#ffffff10','#a8486870');
     }
   }
 
   function wall(x,y,dx,dy,color) {
-    const height=68;
+    const height=101;
     polygon([project(x,y),project(x+dx,y+dy),project(x+dx,y+dy,height),project(x,y,height)], color, '#a87d73');
     polygon([project(x,y),project(x+dx,y+dy),project(x+dx,y+dy,9),project(x,y,9)], '#bf907a', '#a87d73');
-    segment(project(x,y,height),project(x+dx,y+dy,height),'#b6907f',3);
+    segment(project(x,y,height),project(x+dx,y+dy,height),'#c49b7c',7);
+    segment(project(x,y,height+3),project(x+dx,y+dy,height+3),'#f5d9b2',1.7);
+    for(let i=1;i<5;i++) segment(project(x+dx*i/5,y+dy*i/5,11),project(x+dx*i/5,y+dy*i/5,27),'#b08a8788',.8);
+    segment(project(x,y,28),project(x+dx,y+dy,28),'#c9a1968c',2.3);
   }
 
   function windowPane(x,y,dx,dy) {
-    const top=57, bottom=19;
+    const top=82, bottom=35;
     polygon([project(x,y,top),project(x+dx,y+dy,top),project(x+dx,y+dy,bottom),project(x,y,bottom)], '#b9cbe5', '#a88477');
     segment(project(x+dx*.5,y+dy*.5,top),project(x+dx*.5,y+dy*.5,bottom),'#fff7e6',4);
-    segment(project(x,y,39),project(x+dx,y+dy,39),'#fff7e6',4);
+    segment(project(x,y,58),project(x+dx,y+dy,58),'#fff7e6',4);
     segment(project(x,y,bottom),project(x+dx,y+dy,bottom),'#ba8d78',4);
+  }
+
+  function framePicture(x,y,dx,dy,altitude,color) {
+    polygon([project(x,y,altitude),project(x+dx,y+dy,altitude),project(x+dx,y+dy,altitude-22),project(x,y,altitude-22)], '#a87965','#a87965');
+    const px=x+dx*.13,py=y+dy*.13;
+    polygon([project(px,py,altitude-2),project(x+dx*.87,y+dy*.87,altitude-2),project(x+dx*.87,y+dy*.87,altitude-20),project(px,py,altitude-20)],color);
+    const [cx,cy]=project(x+dx*.53,y+dy*.53,altitude-11);
+    ctx.fillStyle='#f2c4ab';ctx.beginPath();ctx.arc(cx,cy-2,3,0,2*Math.PI);ctx.fill();
+    segment([cx,cy],[cx-1,cy+5],'#777c90',1.2);
   }
 
   function furnitureAt(place, id, column, row) {
@@ -204,29 +229,29 @@
     if (!ctx) return;
     const bounds=canvas.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
-    const pixelRatio=Math.min(2,window.devicePixelRatio||1);
+    const pixelRatio=Math.min(3,window.devicePixelRatio||1);
     const displayWidth=Math.round(bounds.width*pixelRatio), displayHeight=Math.round(bounds.height*pixelRatio);
     if(canvas.width!==displayWidth || canvas.height!==displayHeight){canvas.width=displayWidth;canvas.height=displayHeight;}
     ctx.setTransform(pixelRatio,0,0,pixelRatio,0,0);
+    ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality='high';
     const gradient=ctx.createLinearGradient(0,0,bounds.width,bounds.height);
     gradient.addColorStop(0,'#fff3df'); gradient.addColorStop(.55,'#f8dfd2'); gradient.addColorStop(1,'#dfe0f4');
     ctx.fillStyle=gradient; ctx.fillRect(0,0,bounds.width,bounds.height);
-    const scale=overview ? Math.min(bounds.width/550,bounds.height/440) : Math.max(bounds.width/410,bounds.height/510);
+    const scale=overview ? Math.min(bounds.width/540,(bounds.height-132)/635) : Math.max(bounds.width/410,bounds.height/520);
     const [u,v]=places[currentRoom].at;
-    const focus=overview ? [300,198] : project(u+1.8,v+1.8,15);
+    const focus=overview ? [300,316] : project(u+1.8,v+1.8,20);
     const x=bounds.width*.5-focus[0]*scale+offset[0], y=bounds.height*.47-focus[1]*scale+offset[1];
     camera={x,y,scale};
     ctx.translate(x,y); ctx.scale(scale,scale);
-    ctx.fillStyle='#4c375027'; ctx.beginPath(); ctx.ellipse(302,291,240,86,0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle='#4c375027'; ctx.beginPath(); ctx.ellipse(302,448,242,172,0,0,Math.PI*2); ctx.fill();
     polygon([project(0,8),project(8,8),project(8,8,-15),project(0,8,-15)], '#b88a78','#a67b70');
     polygon([project(8,8),project(8,0),project(8,0,-15),project(8,8,-15)], '#a7797b','#956c75');
-    for (const [id,room] of Object.entries(places)) floor(room,id===currentRoom,!!model?.lights[id]);
-    wall(0,0,4,0,places.bedroom.wall); wall(4,0,4,0,places.kitchen.wall);
-    wall(0,0,0,4,'#f5d7d2'); wall(0,4,0,4,'#ebd1c8');
-    windowPane(4.75,0,1.9,0); windowPane(0,4.65,0,1.9);
-    segment(project(0,4),project(1.5,4),'#b7887d',3); segment(project(2.6,4),project(8,4),'#af8891',3);
-    segment(project(4,0),project(4,1.9),'#b7887d',3); segment(project(4,3),project(4,5.2),'#b7887d',3);
-    segment(project(4,6.3),project(4,8),'#af8891',3);
+    floor();
+    for (const [id,room] of Object.entries(places)) fabric(room,id,id===currentRoom,!!model?.lights[id]);
+    wall(0,0,8,0,'#f2e3d6'); wall(0,0,0,8,'#ecd6cb');
+    windowPane(4.15,0,2.45,0); windowPane(0,4.82,0,2.52);
+    framePicture(1.22,0,.65,0,76,'#bdc6d8');framePicture(2.16,0,.54,0,65,'#d9b6a4');
+    framePicture(0,2.44,0,.66,66,'#bec7d9');
     if (!model) return;
     const objects = [];
     for (const [place, slots] of Object.entries(model.furniture)) {
@@ -259,7 +284,7 @@
       } else {
         ctx.fillStyle='#55415b39'; ctx.beginPath(); ctx.ellipse(x,y+1,13,5,0,0,Math.PI*2); ctx.fill();
         if (!sprite(people,item.id,3,2,x,y+3,69)) rectangleLabel(item.role===model.role?'我':'对方',x,y-13);
-        rectangleLabel(item.role===model.role?'我':'对方',x,y-61,item.role===model.role?'#9e4764':'#53547e');
+        rectangleLabel(item.role==='1'?'超超':'萱萱',x,y-61,item.role===model.role?'#9e4764':'#53547e');
       }
     }
     if (dragging?.moved) {
@@ -520,14 +545,9 @@
     const action=event.target.closest('button');
     if (!action) return;
     const data=action.dataset;
-    if (data.command==='meals') {
-      if(standalone) window.location.href='heartnote://meals';
-      else window.dispatchEvent(new Event('heart-home-meal'));
-      return;
-    }
     if (data.command==='overview') {
       overview=!overview; offset=[0,0];
-      action.textContent=overview?'回到房间':'看全屋';
+      action.textContent=overview?'拉近看看':'看全屋';
       action.setAttribute('aria-pressed',String(overview));
       draw();
       return;

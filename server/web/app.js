@@ -51,6 +51,7 @@ const tabButtons = Array.from(document.querySelectorAll('[data-tab]'));
 const photoPanels = { vault: $('album-vault'), meals: $('album-meals') };
 const photoTabButtons = Array.from(document.querySelectorAll('[data-photo-tab]'));
 const mealLabels = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' };
+const memberNames = { 1: '超超', 2: '萱萱' };
 const vaultUrls = new Map();
 const cloudVault = new Map();
 const vaultUploads = new Map();
@@ -60,6 +61,7 @@ const wallpaperKey = 'heart-note-wallpaper';
 let wallpaper = readWallpaper();
 let currentTab = 'chat';
 let currentPhotoTab = 'meals';
+let memberRole;
 let vaultDb;
 let vaultRead = 0;
 let vaultTarget;
@@ -171,6 +173,7 @@ function errorText(error) {
 
 function displayRoom(room) {
   paired = room.paired;
+  if (room.role === 1 || room.role === 2) memberRole = room.role;
   invite = room.invite || '';
   $('invite-code').textContent = invite;
   $('invitation').hidden = !invite || paired;
@@ -713,7 +716,7 @@ async function renderVault() {
   for (const entry of localEntries) {
     // A synced photo deleted on another device should not be resurfaced from this cache.
     const remote = visible.get(entry.id);
-    if (remote || !entry.synced || !vaultCloudReady) visible.set(entry.id, { ...remote, ...entry });
+    if (remote?.mine !== false && (remote || !entry.synced || !vaultCloudReady)) visible.set(entry.id, { ...remote, ...entry, mine: true });
   }
   const list = $('vault-list');
   const fragment = document.createDocumentFragment();
@@ -743,14 +746,21 @@ async function renderVault() {
     const actions = document.createElement('div');
     actions.className = 'vault-item-actions';
     const view = makeButton('查看');
-    const remove = makeButton('删除');
     view.onclick = () => void openVaultPhoto(entry, view);
-    remove.onclick = () => {
-      vaultTarget = { entry, button: remove };
-      $('vault-confirm').hidden = false;
-      $('vault-cancel').focus();
-    };
-    actions.append(view, remove);
+    actions.append(view);
+    if (entry.mine !== false) {
+      const remove = makeButton('删除');
+      remove.onclick = () => {
+        vaultTarget = { entry, button: remove };
+        $('vault-confirm').hidden = false;
+        $('vault-cancel').focus();
+      };
+      actions.append(remove);
+    } else {
+      const contributor = document.createElement('span');
+      contributor.textContent = memberNames[memberRole === 1 ? 2 : 1];
+      actions.append(contributor);
+    }
     item.append(thumbnail, actions);
     fragment.append(item);
   }
@@ -761,7 +771,7 @@ async function renderVault() {
   const backup = $('vault-backup');
   backup.hidden = !awaiting;
   backup.disabled = vaultBulkSession === session;
-  backup.textContent = vaultBulkSession === session ? '正在备份…' : '备份本机照片';
+  backup.textContent = vaultBulkSession === session ? '正在同步…' : '分享本机照片到相册';
   $('vault-older').hidden = !vaultHasOlder;
 }
 
@@ -860,6 +870,7 @@ function closeVaultDelete() {
 async function deleteVaultPhoto() {
   if (!vaultTarget) return;
   const { entry } = vaultTarget;
+  if (entry.mine === false) return;
   const session = token;
   const key = `${session}:${entry.id}`;
   if (vaultRemovals.has(key)) return;
@@ -892,21 +903,79 @@ function makeButton(label, className = '') {
   return button;
 }
 
-function mealCard(meal, includeSlot = false) {
+function mealCard(meal, name, label) {
   const card = document.createElement('figure');
   card.className = 'meal-photo-card';
   const photo = makeButton('照片加载中…', 'photo-thumb');
   photo.dataset.mealPhoto = meal.id;
-  const caption = document.createElement('figcaption');
-  caption.textContent = [includeSlot ? mealLabels[meal.meal] : '', meal.mine ? '我' : '对方'].filter(Boolean).join(' · ');
-  photo.setAttribute('aria-label', `查看${caption.textContent}的打卡照片`);
-  card.append(photo, caption);
-  if (meal.mine) {
-    const remove = makeButton('移除', 'meal-remove');
-    remove.onclick = () => confirmMeal('移除这条共享打卡？', '移除', () => void removeMeal(meal));
-    card.append(remove);
-  }
+  photo.setAttribute('aria-label', `查看${name}的${label}打卡照片`);
+  card.append(photo);
   return card;
+}
+
+function mealMemberCards(entries, isToday) {
+  const cards = document.createDocumentFragment();
+  for (const [role, name] of Object.entries(memberNames)) {
+    const own = Number(role) === memberRole;
+    const member = document.createElement('li');
+    member.className = 'meal-member';
+    const title = document.createElement('h3');
+    title.textContent = name;
+    member.append(title);
+    const memberEntries = memberRole ? entries.filter((entry) => entry.mine === own) : [];
+    for (const [slot, label] of Object.entries(mealLabels)) {
+      const meal = memberEntries.find((entry) => entry.meal === slot);
+      if (!meal && !isToday) continue;
+      const row = document.createElement('div');
+      row.className = 'meal-member-slot';
+      const heading = document.createElement('h4');
+      heading.textContent = label;
+      row.append(heading);
+      if (meal) {
+        row.append(mealCard(meal, name, label));
+        if (meal.mine) {
+          const actions = document.createElement('div');
+          actions.className = 'meal-slot-actions';
+          if (isToday) {
+            const camera = makeButton('重拍');
+            const album = makeButton('换照片');
+            camera.setAttribute('aria-label', `重拍${label}`);
+            album.setAttribute('aria-label', `从相册选${label}照片`);
+            camera.onclick = () => chooseMealPhoto(slot, meal, true);
+            album.onclick = () => chooseMealPhoto(slot, meal, false);
+            camera.disabled = album.disabled = mealMutation;
+            actions.append(camera, album);
+          }
+          const remove = makeButton('移除');
+          remove.setAttribute('aria-label', `移除${label}打卡`);
+          remove.disabled = mealMutation;
+          remove.onclick = () => confirmMeal('移除这条共享打卡？', '移除', () => void removeMeal(meal));
+          actions.append(remove);
+          row.append(actions);
+        }
+      } else if (own) {
+        const add = makeButton('+', 'meal-add');
+        add.setAttribute('aria-label', `添加${label}打卡照片`);
+        add.disabled = mealMutation;
+        add.onclick = () => chooseMealSource(slot, add);
+        row.append(add);
+      } else {
+        const empty = document.createElement('p');
+        empty.className = 'meal-slot-empty';
+        empty.textContent = memberRole ? '还没打卡' : '加载中…';
+        row.append(empty);
+      }
+      member.append(row);
+    }
+    if (!isToday && !memberEntries.length) {
+      const empty = document.createElement('p');
+      empty.className = 'meal-history-empty';
+      empty.textContent = '当天无记录';
+      member.append(empty);
+    }
+    cards.append(member);
+  }
+  return cards;
 }
 
 function renderMeals() {
@@ -917,42 +986,7 @@ function renderMeals() {
   const history = $('meal-history');
   const sections = new Map();
   const records = Array.from(meals.values());
-  const todayList = document.createDocumentFragment();
-  for (const [slot, label] of Object.entries(mealLabels)) {
-    const entries = records.filter((meal) => meal.date === mealToday && meal.meal === slot);
-    const mine = entries.find((meal) => meal.mine);
-    const row = document.createElement('li');
-    row.className = 'meal-slot';
-    const heading = document.createElement('div');
-    heading.className = 'meal-slot-head';
-    const title = document.createElement('h3');
-    title.textContent = label;
-    const actions = document.createElement('div');
-    actions.className = 'meal-slot-actions';
-    const camera = makeButton(mine ? '重拍' : '拍照打卡', 'secondary');
-    const album = makeButton('从相册选', 'secondary');
-    camera.setAttribute('aria-label', mine ? `重拍${label}` : `拍照打卡${label}`);
-    album.setAttribute('aria-label', `从相册选${label}照片`);
-    camera.onclick = () => chooseMealPhoto(slot, mine, true);
-    album.onclick = () => chooseMealPhoto(slot, mine, false);
-    camera.disabled = album.disabled = mealMutation;
-    if (mine) actions.append(camera, album);
-    heading.append(title, actions);
-    row.append(heading);
-    const photosForSlot = document.createElement('div');
-    photosForSlot.className = 'meal-photos';
-    if (!mine) {
-      const add = makeButton('+', 'meal-add');
-      add.setAttribute('aria-label', `添加${label}打卡照片`);
-      add.disabled = mealMutation;
-      add.onclick = () => chooseMealSource(slot, add);
-      photosForSlot.append(add);
-    }
-    photosForSlot.append(...entries.map((meal) => mealCard(meal)));
-    row.append(photosForSlot);
-    todayList.append(row);
-  }
-  today.replaceChildren(todayList);
+  today.replaceChildren(mealMemberCards(records.filter((meal) => meal.date === mealToday), true));
   for (const meal of records) {
     if (meal.date === mealToday) continue;
     if (!sections.has(meal.date)) sections.set(meal.date, []);
@@ -962,11 +996,11 @@ function renderMeals() {
   for (const [date, entries] of [...sections.entries()].sort((a, b) => b[0].localeCompare(a[0]))) {
     const section = document.createElement('section');
     section.className = 'meal-day';
-    const label = document.createElement('h3');
+    const label = document.createElement('header');
     label.textContent = date;
-    const photosForDay = document.createElement('div');
-    photosForDay.className = 'meal-photos';
-    photosForDay.append(...entries.map((meal) => mealCard(meal, true)));
+    const photosForDay = document.createElement('ul');
+    photosForDay.className = 'meal-members';
+    photosForDay.append(mealMemberCards(entries, false));
     section.append(label, photosForDay);
     days.append(section);
   }
@@ -1566,6 +1600,7 @@ function showWelcome() {
   stopWatching();
   stopTyping();
   paired = false;
+  memberRole = undefined;
   showTab(currentTab);
   stopPhotoPane();
   resetCloudVault();
@@ -1589,6 +1624,7 @@ function expireSession() {
 function openInbox(newToken, newInvite = '', restoreDraft = false) {
   stopWatching();
   token = newToken;
+  memberRole = undefined;
   saveToken(token);
   allMessages.clear();
   stopPhotoPane();

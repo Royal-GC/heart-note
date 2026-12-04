@@ -118,6 +118,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private long cursor;
     private boolean resumed;
     private boolean paired;
+    private int memberRole;
     private boolean busy;
     private boolean loading = true;
     private boolean initialHistory = true;
@@ -498,7 +499,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         main.removeCallbacks(refresh);
         int generation = ++screenGeneration;
         String credential = token;
-        boolean checkRoom = !paired;
+        boolean checkRoom = !paired || memberRole == 0;
         boolean needSnapshot = initialHistory;
         long after = cursor;
         long version = roomVersion;
@@ -519,6 +520,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                         redraw |= paired != joined || !invite.equals(code);
                         paired = joined;
                         invite = code;
+                        memberRole = room.optInt("role", memberRole);
                     }
                     if (redraw) render();
                     if (page != null) {
@@ -591,6 +593,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     private void showState() {
         refreshAnniversary();
+        albums.setRole(memberRole);
         if (albums.setPaired(paired) && paired && selectedTab == TAB_PHOTOS) albums.refresh();
         homePage.setOpen(paired && resumed && selectedTab == TAB_HOME);
         if (chat == null) return;
@@ -611,6 +614,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         quote = null;
         pendingId = null;
         paired = false;
+        memberRole = 0;
         loading = true;
         initialHistory = true;
         moreHistory = false;
@@ -665,6 +669,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     invite = response.optString("invite", "");
                     loading = false;
                     paired = !code.isEmpty();
+                    memberRole = code.isEmpty() ? 1 : 2;
                     render();
                     poll();
                 });
@@ -1244,7 +1249,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
         items.sort(Comparator.comparingLong((AlbumsPage.VaultPhoto photo) -> photo.time).reversed());
         albums.showPrivatePhotos(items, vaultOlder > 0, notice != null ? notice : token.isEmpty()
-                ? "照片仅本机保存。连接信箱后可以备份。" : "私密照片仅自己可见，云端副本会加密存储。" );
+                ? "照片仅本机保存。连接信箱后可以备份。" : "云端照片仅你们两人可见，未备份的照片保存在本机。");
     }
 
     private JSONObject backUpPhoto(File file, String credential) throws IOException, JSONException {
@@ -1272,7 +1277,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             return;
         }
         new AlertDialog.Builder(this).setTitle("将本机照片备份到私密相册？")
-                .setMessage("备份只关联你的信箱身份，配对对象看不到这些照片。")
+                .setMessage("备份后，你们两个人都能查看这些照片。")
                 .setNegativeButton("取消", null).setPositiveButton("备份", (dialog, choice) -> {
                     String credential = token;
                     renderPrivatePhotos("正在备份本机照片…");
@@ -1314,7 +1319,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 if (!credential.isEmpty()) {
                     try {
                         backUpPhoto(entry, credential);
-                        result = "已保存并备份到私密相册。";
+                        result = "已保存到两个人的云端私密相册。";
                     } catch (Exception error) {
                         result = HeartApi.explain(error, "已存本机，云端备份稍后可重试。");
                     }
@@ -1354,12 +1359,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             privateCloudToSave = photo.cloud;
             openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(image.mime).putExtra(Intent.EXTRA_TITLE, HeartPhotos.fileName(image)), SAVE_PRIVATE);
-        }, () -> confirmPrivateDelete(photo, credential));
+        }, photo.mine() ? () -> confirmPrivateDelete(photo, credential) : null);
     }
 
     private void confirmPrivateDelete(AlbumsPage.VaultPhoto photo, String credential) {
+        if (!photo.mine() || !credential.equals(token)) return;
         new AlertDialog.Builder(this).setTitle("删除这张私密照片？")
-                .setMessage("会同时删除已备份的云端副本和本机副本。")
+                .setMessage("会删除本机副本以及双方相册中已备份的云端副本。")
                 .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, button) -> vault.execute(() -> {
                     boolean success = false;
                     try {
@@ -1509,7 +1515,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     @Override public void manageMeal(String kind, JSONObject meal) {
-        if (!paired || mealSaving) return;
+        if (!paired || mealSaving || (meal != null && !meal.optBoolean("mine"))) return;
         boolean current = albums.date().equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE));
         ArrayList<String> options = new ArrayList<>();
         if (current) {

@@ -12,11 +12,8 @@ html[data-heart-home-standalone] { height:100%; }
 .house-head { position:absolute; z-index:1; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:flex-start; gap:8px; padding:12px 13px 8px; background:linear-gradient(#fff3eaed,#fff3ea00); pointer-events:none; }
 .house-head h2 { margin:0; font-size:21px; line-height:1.2; color:var(--house-ink); font-weight:760; text-shadow:0 1px #fff3ea; }
 .house-room-location { color:#6d536e; font-size:11px; margin-top:3px; }
-.house-head button, .house-meal, .house-overview { pointer-events:auto; }
-.house-meal, .house-overview { position:absolute; z-index:1; }
-[data-heart-home] .house-meal { top:65px; left:12px; width:69px; min-height:65px; display:grid; align-content:center; justify-items:center; gap:1px; padding:5px 2px; border:2px dashed #a87391; border-radius:15px; background:#fff7eeeb; }
-.house-meal span { font-size:27px; line-height:1; color:#935776; }
-.house-meal small { font-size:10px; }
+.house-head button, .house-overview { pointer-events:auto; }
+.house-overview { position:absolute; z-index:1; }
 [data-heart-home] .house-overview { top:62px; right:13px; min-height:34px; }
 .house-rooms,.house-tools,.house-slots,.house-picks { display:grid; gap:5px; }
 .house-rooms,.house-tools { grid-template-columns:repeat(4,minmax(0,1fr)); }

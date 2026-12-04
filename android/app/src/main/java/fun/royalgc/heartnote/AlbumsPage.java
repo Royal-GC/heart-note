@@ -63,6 +63,8 @@ final class AlbumsPage extends LinearLayout {
             this.cloud = cloud;
             this.time = time;
         }
+
+        boolean mine() { return cloud == null || cloud.optBoolean("mine"); }
     }
 
     private static final String[] SLOTS = {"breakfast", "lunch", "dinner"};
@@ -86,6 +88,7 @@ final class AlbumsPage extends LinearLayout {
     private JSONArray entries = new JSONArray();
     private String mealNotice = "";
     private boolean paired;
+    private int role;
     private int section;
 
     AlbumsPage(Context context, Actions actions, int initialSection) {
@@ -110,7 +113,7 @@ final class AlbumsPage extends LinearLayout {
         addView(body, new LayoutParams(-1, 0, 1));
         vault = style.column();
         vault.setPadding(dp(16), dp(6), dp(16), dp(10));
-        privateStatus = style.label("私密照片仅自己可见。", 13, MUTED);
+        privateStatus = style.label("云端相册仅你们两人可见。", 13, MUTED);
         privateStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         add(vault, privateStatus, 0);
         LinearLayout vaultActions = new LinearLayout(context);
@@ -181,6 +184,12 @@ final class AlbumsPage extends LinearLayout {
         if (!value) entries = new JSONArray();
         showMeals("");
         return true;
+    }
+
+    void setRole(int value) {
+        if (role == value) return;
+        role = value;
+        showMeals(mealNotice);
     }
 
     void refresh() {
@@ -255,30 +264,42 @@ final class AlbumsPage extends LinearLayout {
         boolean earlier = selectedDate.isBefore(today);
         tomorrow.setEnabled(earlier);
         tomorrow.setAlpha(earlier ? 1 : 0.55f);
-        String status = paired ? feedback : "配对后就能看到两个人的吃饭打卡。";
+        String status = !paired ? "配对后就能看到两个人的吃饭打卡。"
+                : role == 0 && feedback.isEmpty() ? "正在同步打卡成员…" : feedback;
         mealStatus.setText(status);
         mealStatus.setVisibility(status.isEmpty() ? GONE : VISIBLE);
         mealRows.removeAllViews();
-        if (!paired) return;
-        for (int index = 0; index < SLOTS.length; index++) {
-            String kind = SLOTS[index];
-            TextView label = style.label(SLOT_LABELS[index], 17, INK);
-            label.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-            add(mealRows, label, 10);
-            LinearLayout pair = new LinearLayout(getContext());
-            pair.addView(mealCard(kind, true), half(false));
-            pair.addView(mealCard(kind, false), half(true));
-            add(mealRows, pair, 5);
-        }
+        if (!paired || role == 0) return;
+        LinearLayout pair = new LinearLayout(getContext());
+        pair.addView(mealCard("超超", role == 1), half(false));
+        pair.addView(mealCard("萱萱", role == 2), half(true));
+        add(mealRows, pair, 10);
     }
 
-    private LinearLayout mealCard(String kind, boolean mine) {
+    private LinearLayout mealCard(String name, boolean mine) {
         LinearLayout card = style.column();
         card.setBackground(style.surface(CARD, 15, LINE));
         card.setPadding(dp(8), dp(7), dp(8), dp(8));
-        TextView owner = style.label(mine ? "我" : "对方", 13, MUTED);
+        TextView owner = style.label(name, 17, INK);
+        owner.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         add(card, owner, 0);
+        for (int index = 0; index < SLOTS.length; index++) {
+            addMealSlot(card, name, SLOTS[index], SLOT_LABELS[index], mine);
+        }
+        return card;
+    }
+
+    private void addMealSlot(LinearLayout card, String name, String kind, String slot, boolean mine) {
         JSONObject meal = mealAt(kind, mine);
+        LinearLayout heading = new LinearLayout(getContext());
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(style.label(slot, 13, MUTED), new LayoutParams(0, -2, 1));
+        if (mine && meal != null) {
+            TextView manage = style.button("管理", false, () -> actions.manageMeal(kind, meal));
+            manage.setContentDescription("管理" + slot + "打卡");
+            heading.addView(manage, new LayoutParams(-2, dp(44)));
+        }
+        card.addView(heading, new LayoutParams(-1, dp(44)));
         if (meal == null) {
             boolean canAdd = mine && selectedDate.equals(today);
             TextView placeholder = canAdd ? style.button("＋", false, () -> actions.manageMeal(kind, null))
@@ -286,7 +307,7 @@ final class AlbumsPage extends LinearLayout {
             placeholder.setGravity(Gravity.CENTER);
             if (canAdd) {
                 placeholder.setTextSize(29);
-                placeholder.setContentDescription("拍照记录" + ("breakfast".equals(kind) ? "早餐" : "lunch".equals(kind) ? "午餐" : "晚餐"));
+                placeholder.setContentDescription("拍照记录" + slot);
                 GradientDrawable dashed = new GradientDrawable();
                 dashed.setCornerRadius(dp(11));
                 dashed.setColor(0xFFFFF9F5);
@@ -294,21 +315,17 @@ final class AlbumsPage extends LinearLayout {
                 placeholder.setBackground(new RippleDrawable(ColorStateList.valueOf(0x20942F51), dashed, null));
             }
             LayoutParams picture = new LayoutParams(-1, dp(100));
-            picture.topMargin = dp(5);
             card.addView(placeholder, picture);
-            return card;
+            return;
         }
         ImageView photo = image();
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        photo.setContentDescription((mine ? "我的" : "对方的") + "餐食照片");
+        photo.setContentDescription(name + "的" + slot + "照片");
         photo.setOnClickListener(view -> actions.openMealPhoto(meal));
         LayoutParams picture = new LayoutParams(-1, dp(100));
-        picture.topMargin = dp(5);
         card.addView(photo, picture);
         JSONObject asset = meal.optJSONObject("photo");
         if (asset != null) actions.mealThumbnail(asset, image -> { if (image != null) photo.setImageBitmap(image); });
-        if (mine) add(card, style.button("管理打卡", false, () -> actions.manageMeal(kind, meal)), 4);
-        return card;
     }
 
     private JSONObject mealAt(String kind, boolean mine) {
@@ -349,7 +366,7 @@ final class AlbumsPage extends LinearLayout {
             ImageView picture = (ImageView) tile.getChildAt(0);
             TextView label = (TextView) tile.getChildAt(1);
             tile.setTag(photo);
-            String state = photo.cloud == null ? "仅本机" : "已云端备份";
+            String state = photo.cloud == null ? "仅本机" : photo.mine() ? "已云端备份" : "对方分享的";
             tile.setContentDescription("私密照片 " + (position + 1) + "，" + state);
             label.setText(state);
             picture.setImageDrawable(null);

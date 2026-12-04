@@ -114,9 +114,9 @@
           <button type="button" data-photo-tab="vault" aria-controls="album-vault">私密相册</button>
         </nav>
         <section id="album-vault" aria-label="私密相册" hidden>
-          <div class="photo-section-actions"><p>仅你可见</p><button type="button" class="secondary" id="vault-pick">从相册添加</button></div>
+          <div class="photo-section-actions"><p>云端照片仅你们两人可见</p><button type="button" class="secondary" id="vault-pick">从相册添加</button></div>
           <p id="vault-status" class="meal-loading" aria-live="polite" hidden></p>
-          <button type="button" class="secondary" id="vault-backup" hidden>备份本机照片</button>
+          <button type="button" class="secondary" id="vault-backup" hidden>分享本机照片到相册</button>
           <input type="file" id="vault-input" accept="image/*" hidden>
           <p id="vault-empty" class="album-empty" hidden>这里还没有照片。</p>
           <ul id="vault-list" class="album-list vault-list"></ul>
@@ -125,7 +125,7 @@
         <section id="album-meals" aria-label="吃饭打卡" hidden>
           <div class="meal-heading"><h2>今天吃什么</h2><output id="meal-date"></output></div>
           <p id="meal-loading" class="meal-loading" aria-live="polite">正在加载…</p>
-          <ul id="meal-today" class="meal-today"></ul>
+          <ul id="meal-today" class="meal-members meal-today"></ul>
           <div class="meal-recent" id="meal-recent" hidden><h2>最近记录</h2><div id="meal-history"></div></div>
           <button type="button" class="older" id="meal-older" hidden>查看更早记录</button>
           <input type="file" id="meal-camera-input" accept="image/*" capture="environment" hidden>
@@ -172,7 +172,7 @@
       <div class="paper confirm-card"><h2 id="retract-title">撤回这条消息？</h2><div><button type="button" class="secondary" id="retract-cancel">取消</button><button type="button" class="secondary" id="retract-accept">撤回</button></div></div>
     </div>
     <div class="confirm-overlay" id="vault-confirm" role="alertdialog" aria-modal="true" aria-labelledby="vault-confirm-title" hidden>
-      <div class="paper confirm-card"><h2 id="vault-confirm-title">从私密相册删除这张照片？</h2><div><button type="button" class="secondary" id="vault-cancel">取消</button><button type="button" class="secondary" id="vault-delete">删除</button></div></div>
+      <div class="paper confirm-card"><h2 id="vault-confirm-title">从私密相册删除这张照片？</h2><p>删除云端照片后，对方也无法查看。</p><div><button type="button" class="secondary" id="vault-cancel">取消</button><button type="button" class="secondary" id="vault-delete">删除</button></div></div>
     </div>
     <div class="confirm-overlay" id="meal-source" role="dialog" aria-modal="true" aria-labelledby="meal-source-title" hidden>
       <div class="paper confirm-card"><h2 id="meal-source-title">添加打卡照片</h2><div class="meal-source-actions"><button type="button" class="secondary" id="meal-source-camera">拍照</button><button type="button" class="secondary" id="meal-source-album">从相册选</button><button type="button" class="secondary" id="meal-source-cancel">取消</button></div></div>
