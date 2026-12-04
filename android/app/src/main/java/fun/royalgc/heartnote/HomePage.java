@@ -154,7 +154,7 @@ final class HomePage extends FrameLayout {
         try {
             InputStream data = getContext().getAssets().open("home/" + name);
             return new WebResourceResponse(mime, name.endsWith(".webp") ? null : "UTF-8", 200, "OK",
-                    Collections.singletonMap("Content-Security-Policy", "default-src 'self'; object-src 'none'; frame-src 'none'"), data);
+                    Collections.singletonMap("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-src 'none'"), data);
         } catch (IOException unavailable) {
             return null;
         }
