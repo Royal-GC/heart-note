@@ -62,10 +62,20 @@ try {
         Invoke-Tool $Aapt @('compile', '--dir', $resources, '-o', $compiledResources)
         $link += $compiledResources
     }
-    $assets = Join-Path $Source 'assets'
-    if (Test-Path -LiteralPath $assets -PathType Container) {
-        $link += @('-A', $assets)
+    $assets = Join-Path $working 'assets'
+    $houseAssets = Join-Path $assets 'home'
+    New-Item -ItemType Directory -Path $assets, $houseAssets -Force | Out-Null
+    $existingAssets = Join-Path $Source 'assets'
+    if (Test-Path -LiteralPath $existingAssets -PathType Container) {
+        foreach ($asset in Get-ChildItem -LiteralPath $existingAssets -Force) {
+            Copy-Item -LiteralPath $asset.FullName -Destination $assets -Recurse -Force
+        }
     }
+    $webSource = Join-Path $PSScriptRoot '..\server\web'
+    foreach ($houseAsset in @('home.html', 'home.css', 'home.js', 'home-furniture.webp', 'home-people.webp')) {
+        Copy-Item -LiteralPath (Join-Path $webSource $houseAsset) -Destination $houseAssets
+    }
+    $link += @('-A', $assets)
     $unsigned = Join-Path $working 'unsigned.apk'
     Invoke-Tool $Aapt ($link + @('-o', $unsigned))
 

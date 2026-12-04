@@ -7,6 +7,7 @@ import android.app.DatePickerDialog;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.content.ClipData;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
@@ -41,7 +42,12 @@ import android.widget.Toast;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
@@ -54,7 +60,7 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-public final class MainActivity extends Activity implements ChatView.Actions {
+public final class MainActivity extends Activity implements ChatView.Actions, AlbumsPage.Actions {
     static volatile boolean visible;
     private static final int PAPER = 0xFFFFF6F0;
     private static final int INK = 0xFF4B2935;
@@ -68,10 +74,16 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private static final int SAVE_PHOTO = 47;
     private static final int PICK_WALLPAPER = 48;
     private static final int REQUEST_MIC = 49;
+    private static final int PICK_PRIVATE = 50;
+    private static final int SAVE_PRIVATE = 51;
+    private static final int PICK_MEAL = 52;
+    private static final int TAKE_MEAL = 53;
+    private static final int SAVE_MEAL = 54;
     private static final int VOICE_LIMIT = 2 * 1024 * 1024;
     private static final int TAB_CHAT = 0;
-    private static final int TAB_ANNIVERSARY = 1;
-    private static final int TAB_SETTINGS = 2;
+    private static final int TAB_PHOTOS = 1;
+    private static final int TAB_HOME = 2;
+    private static final int TAB_SETTINGS = 3;
     private static final int[] WALL_COLORS = {PAPER, 0xFFFFE9EE, 0xFFF2ECFA, 0xFFE9F4ED, 0xFFEBF4FF, 0xFFF8ECDD};
     private static final String[] WALL_NAMES = {"奶油白", "莓果粉", "浅薰衣草", "薄荷绿", "晴空蓝", "暖杏色"};
     static final String OPEN_CHAT = "open-chat";
@@ -131,13 +143,23 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private FrameLayout pagesHost;
     private View conversationPage;
     private View settingsPage;
-    private View anniversaryPage;
+    private AlbumsPage albums;
+    private HomePage homePage;
+    private int albumSection;
     private TextView anniversaryDays;
     private TextView anniversaryValue;
     private TextView anniversaryEdit;
-    private final TextView[] tabs = new TextView[3];
+    private final TextView[] tabs = new TextView[4];
     private int selectedTab;
     private Bitmap customWallpaper;
+    private File privatePhotoToSave;
+    private JSONObject mealPhotoToSave;
+    private Uri mealCameraOutput;
+    private String mealSlot;
+    private String mealReplaceId;
+    private LocalDate mealCaptureDate;
+    private int mealRequest;
+    private boolean mealSaving;
     private MediaRecorder recorder;
     private java.io.File recordingFile;
     private long recordingStart;
@@ -149,6 +171,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private final Runnable stopTyping = this::stopTypingNow;
     private final Runnable sendTyping = this::updateTyping;
     private final Runnable refresh = this::poll;
+    private final Runnable refreshMeals = this::refreshMeals;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -164,8 +187,22 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         BellService.channels(this);
         if (state != null) {
             selectedTab = state.getInt("selected-tab", TAB_CHAT);
+            albumSection = state.getInt("album-section", AlbumsPage.PRIVATE);
+            String privateFile = state.getString("private-photo-to-save");
+            if (privateFile != null && privateFile.matches("[0-9a-f-]{36}\\.[a-z]+")) {
+                privatePhotoToSave = new File(privateAlbumDir(), privateFile);
+            }
+            String cameraOutput = state.getString("meal-camera-output");
+            if (cameraOutput != null) mealCameraOutput = Uri.parse(cameraOutput);
+            mealSlot = state.getString("meal-slot");
+            mealReplaceId = state.getString("meal-replace-id");
+            String captureDate = state.getString("meal-capture-date");
+            if (captureDate != null) mealCaptureDate = LocalDate.parse(captureDate);
             try {
                 photoToSave = new JSONObject(state.getString("photo-to-save", ""));
+            } catch (JSONException ignored) {}
+            try {
+                mealPhotoToSave = new JSONObject(state.getString("meal-photo-to-save", ""));
             } catch (JSONException ignored) {}
         }
         if (getIntent().getBooleanExtra(OPEN_CHAT, false)) selectedTab = TAB_CHAT;
@@ -177,7 +214,14 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
         state.putInt("selected-tab", selectedTab);
+        state.putInt("album-section", albums.section());
+        if (privatePhotoToSave != null) state.putString("private-photo-to-save", privatePhotoToSave.getName());
+        if (mealCameraOutput != null) state.putString("meal-camera-output", mealCameraOutput.toString());
+        if (mealSlot != null) state.putString("meal-slot", mealSlot);
+        if (mealReplaceId != null) state.putString("meal-replace-id", mealReplaceId);
+        if (mealCaptureDate != null) state.putString("meal-capture-date", mealCaptureDate.toString());
         if (photoToSave != null) state.putString("photo-to-save", photoToSave.toString());
+        if (mealPhotoToSave != null) state.putString("meal-photo-to-save", mealPhotoToSave.toString());
     }
 
     @Override protected void onResume() {
@@ -190,6 +234,8 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         if (retractionVersion > appliedRetractionVersion) reconcileRetractions();
         if (chat != null) chat.queueRead();
         refreshSettings();
+        if (selectedTab == TAB_PHOTOS) albums.refresh();
+        homePage.setOpen(paired && selectedTab == TAB_HOME);
     }
 
     @Override protected void onPause() {
@@ -197,9 +243,13 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         resumed = false;
         screenGeneration++;
         main.removeCallbacks(refresh);
+        main.removeCallbacks(refreshMeals);
+        homePage.setOpen(false);
         stopTypingNow();
         finishRecording(false);
         stopVoice();
+        if (homePage.getParent() instanceof FrameLayout) ((FrameLayout) homePage.getParent()).removeView(homePage);
+        homePage.destroy();
         super.onPause();
     }
 
@@ -227,6 +277,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
             return;
         }
         chat = null;
+        albums.setPaired(false);
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackgroundColor(PAPER);
@@ -302,11 +353,16 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         LinearLayout navigation = new LinearLayout(this);
         navigation.setBackgroundColor(CARD);
         navigation.setPadding(dp(14), dp(3), dp(14), dp(4));
-        String[] labels = {"对话", "纪念日", "设置"};
-        String[] icons = {"♡", "♥", "⚙"};
+        String[] labels = {"聊天", "照片", "小家", "设置"};
+        String[] icons = {"♡", "▧", "⌂", "⚙"};
         for (int index = 0; index < labels.length; index++) {
             final int tab = index;
-            TextView item = button(icons[index] + "\n" + labels[index], false, () -> selectTab(tab));
+            TextView item = button(icons[index] + "\n" + labels[index], false, () -> {
+                if (tab == TAB_HOME && !paired) {
+                    Toast.makeText(this, "配对后就能一起布置小家", Toast.LENGTH_SHORT).show();
+                    selectTab(TAB_CHAT);
+                } else selectTab(tab);
+            });
             item.setTextSize(12);
             item.setContentDescription(labels[index]);
             item.setMinHeight(dp(52));
@@ -316,8 +372,10 @@ public final class MainActivity extends Activity implements ChatView.Actions {
             tabs[index] = item;
         }
         shell.addView(navigation);
-        anniversaryPage = makeAnniversaryPage();
-        pagesHost.addView(anniversaryPage, new FrameLayout.LayoutParams(-1, -1));
+        albums = new AlbumsPage(this, this, albumSection);
+        pagesHost.addView(albums, new FrameLayout.LayoutParams(-1, -1));
+        homePage = new HomePage(this, () -> token);
+        pagesHost.addView(homePage, new FrameLayout.LayoutParams(-1, -1));
         settingsPage = makeSettingsPage();
         pagesHost.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
         setContentView(shell);
@@ -342,7 +400,9 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         }
         selectedTab = tab;
         if (conversationPage != null) conversationPage.setVisibility(tab == TAB_CHAT ? View.VISIBLE : View.GONE);
-        anniversaryPage.setVisibility(tab == TAB_ANNIVERSARY ? View.VISIBLE : View.GONE);
+        albums.setVisibility(tab == TAB_PHOTOS ? View.VISIBLE : View.GONE);
+        homePage.setVisibility(tab == TAB_HOME ? View.VISIBLE : View.GONE);
+        homePage.setOpen(tab == TAB_HOME && resumed && paired);
         settingsPage.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
         for (int index = 0; index < tabs.length; index++) {
             TextView item = tabs[index];
@@ -355,7 +415,8 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         visible = resumed && tab == TAB_CHAT && paired;
         if (tab == TAB_CHAT && chat != null) chat.queueRead();
         else if (tab == TAB_SETTINGS) refreshSettings();
-        else if (tab == TAB_ANNIVERSARY) refreshAnniversary();
+        else if (tab == TAB_PHOTOS) albums.refresh();
+        if (tab != TAB_PHOTOS) main.removeCallbacks(refreshMeals);
     }
 
     @Override public void onBackPressed() {
@@ -510,8 +571,10 @@ public final class MainActivity extends Activity implements ChatView.Actions {
 
     private void showState() {
         refreshAnniversary();
+        if (albums.setPaired(paired) && paired && selectedTab == TAB_PHOTOS) albums.refresh();
+        homePage.setOpen(paired && resumed && selectedTab == TAB_HOME);
         if (chat == null) return;
-        chat.showConnection("已配对", peerTyping);
+        chat.showConnection("", peerTyping);
     }
 
     private static boolean unauthorized(Exception error) {
@@ -687,9 +750,11 @@ public final class MainActivity extends Activity implements ChatView.Actions {
     private void updateChatAppearance() {
         if (chat == null) return;
         String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
-        chat.applyAppearance(prefs.getInt(HeartApi.CHAT_FONT, 16), wallpaperColor(mode),
-                "photo".equals(mode) ? customWallpaper : null, prefs.getBoolean(HeartApi.CHAT_COMPACT, false));
+        chat.applyAppearance(chatFont(), wallpaperColor(mode), "photo".equals(mode) ? customWallpaper : null, chatSpacing());
     }
+
+    private int chatFont() { return Math.max(14, Math.min(22, prefs.getInt(HeartApi.CHAT_FONT, 22))); }
+    private int chatSpacing() { return Math.max(0, Math.min(3, prefs.getInt(HeartApi.CHAT_SPACING, 3))); }
 
     private int wallpaperColor(String mode) {
         if ("color".equals(mode)) return prefs.getInt(HeartApi.WALLPAPER_COLOR, PAPER);
@@ -711,18 +776,12 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
         add(options, heading, 0);
         add(options, label("聊天外观", 15, MUTED), 16);
-        TextView size = button("", false, () -> new AlertDialog.Builder(this).setTitle("聊天字号")
-                .setSingleChoiceItems(new String[]{"小", "标准", "大", "特大"}, fontChoice(), (dialog, selected) -> {
-                    prefs.edit().putInt(HeartApi.CHAT_FONT, new int[]{14, 16, 19, 22}[selected]).apply();
-                    applyAppearance();
-                    dialog.dismiss();
-                }).show());
-        size.setTag("font");
-        add(options, size, 4);
+        add(options, settingSlider("聊天字号", HeartApi.CHAT_FONT, 14, 22, chatFont()), 4);
+        add(options, settingSlider("气泡上下间距", HeartApi.CHAT_SPACING, 0, 3, chatSpacing()), 5);
         TextView background = button("", false, this::chooseWallpaper);
         background.setTag("background");
         add(options, background, 8);
-        add(options, settingSwitch("紧凑消息间距", HeartApi.CHAT_COMPACT, false, this::applyAppearance), 10);
+        add(options, button("从相册选壁纸", false, () -> openImagePicker(PICK_WALLPAPER)), 7);
         add(options, settingSwitch("发送时触感", HeartApi.HAPTICS, true, () -> {}), 4);
         add(options, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false, () -> BellService.clearLetter(this)), 4);
 
@@ -731,7 +790,34 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         add(options, notification, 14);
         add(options, button("管理后台提醒", false, this::notificationDialog), 6);
         add(options, button("Android 通知设置", false, this::openNotificationSettings), 7);
+        add(options, button("我们的纪念日", false, this::showAnniversaryDialog), 7);
         return scroll;
+    }
+
+    private View settingSlider(String title, String key, int minimum, int maximum, int current) {
+        LinearLayout group = column();
+        group.setPadding(dp(6), dp(6), dp(6), 0);
+        TextView value = label(title + "  ·  " + current, 15, INK);
+        value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        add(group, value, 0);
+        android.widget.SeekBar slider = new android.widget.SeekBar(this);
+        slider.setMax(maximum - minimum);
+        slider.setProgress(current - minimum);
+        slider.setContentDescription(title);
+        slider.setMinimumHeight(dp(44));
+        slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar view, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int next = progress + minimum;
+                prefs.edit().putInt(key, next).apply();
+                value.setText(title + "  ·  " + next);
+                applyAppearance();
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar view) {}
+            @Override public void onStopTrackingTouch(android.widget.SeekBar view) {}
+        });
+        group.addView(slider);
+        return group;
     }
 
     private android.widget.Switch settingSwitch(String title, String key, boolean defaultValue, Runnable changed) {
@@ -748,21 +834,10 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         return toggle;
     }
 
-    private int fontChoice() {
-        switch (prefs.getInt(HeartApi.CHAT_FONT, 16)) {
-            case 14: return 0;
-            case 19: return 2;
-            case 22: return 3;
-            default: return 1;
-        }
-    }
-
     private void refreshSettings() {
         if (settingsPage == null) return;
-        TextView size = settingsPage.findViewWithTag("font");
         TextView background = settingsPage.findViewWithTag("background");
         TextView notification = settingsPage.findViewWithTag("notification");
-        if (size != null) size.setText("聊天字号  ·  " + new String[]{"小", "标准", "大", "特大"}[fontChoice()]);
         String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
         String choice = "photo".equals(mode) ? "自选照片" : "color".equals(mode) ? colorHex(wallpaperColor(mode)) : WALL_NAMES[wallpaperPreset()];
         if (background != null) background.setText("聊天背景  ·  " + choice);
@@ -784,7 +859,7 @@ public final class MainActivity extends Activity implements ChatView.Actions {
                                     presets.dismiss();
                                 }).show();
                     } else if (option == 1) chooseWallpaperColor();
-                    else showPhotoSources(PICK_WALLPAPER);
+                    else openImagePicker(PICK_WALLPAPER);
                 }).show();
     }
 
@@ -959,6 +1034,19 @@ public final class MainActivity extends Activity implements ChatView.Actions {
             saveWallpaper(uri);
         } else if (request == PICK_PHOTO && result == RESULT_OK && uri != null && chat != null) {
             sendPhoto(uri);
+        } else if (request == PICK_PRIVATE && result == RESULT_OK && uri != null) {
+            importPrivatePhoto(uri);
+        } else if (request == SAVE_PRIVATE) {
+            File file = privatePhotoToSave;
+            privatePhotoToSave = null;
+            if (file != null && result == RESULT_OK && uri != null) saveAlbumImage(uri, () -> HeartPhotos.readFile(file));
+        } else if (request == PICK_MEAL || request == TAKE_MEAL) {
+            acceptMealPhoto(request, result, uri, data);
+        } else if (request == SAVE_MEAL) {
+            JSONObject photo = mealPhotoToSave;
+            mealPhotoToSave = null;
+            String credential = token;
+            if (photo != null && result == RESULT_OK && uri != null) saveAlbumImage(uri, () -> HeartPhotos.fetch(photo, credential));
         } else if (request == SAVE_PHOTO) {
             JSONObject message = photoToSave;
             HeartPhotos.Image bytes = photoToSaveBytes;
@@ -966,6 +1054,360 @@ public final class MainActivity extends Activity implements ChatView.Actions {
             photoToSaveBytes = null;
             if (result == RESULT_OK && uri != null && message != null) savePhoto(uri, message, bytes);
         }
+    }
+
+    @Override public void pickPrivatePhoto() {
+        openImagePicker(PICK_PRIVATE);
+    }
+
+    private File privateAlbumDir() {
+        return new File(getNoBackupFilesDir(), "private-album");
+    }
+
+    @Override public void listPrivatePhotos() {
+        photos.execute(() -> {
+            File[] files = privateAlbumDir().listFiles((dir, name) -> name.matches("[0-9a-f-]{36}\\.(?:jpg|png|webp|gif)"));
+            if (files == null) files = new File[0];
+            Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
+            File[] result = files;
+            main.post(() -> { if (!isDestroyed()) albums.showPrivatePhotos(result); });
+        });
+    }
+
+    private void importPrivatePhoto(Uri uri) {
+        writes.execute(() -> {
+            android.util.AtomicFile output = null;
+            FileOutputStream stream = null;
+            try {
+                HeartPhotos.Image image = HeartPhotos.prepare(getContentResolver(), uri);
+                File directory = privateAlbumDir();
+                if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create private album");
+                File entry = new File(directory, UUID.randomUUID() + "." + HeartPhotos.extension(image.mime));
+                output = new android.util.AtomicFile(entry);
+                stream = output.startWrite();
+                stream.write(image.bytes);
+                output.finishWrite(stream);
+                stream = null;
+                main.post(() -> {
+                    if (isDestroyed()) return;
+                    listPrivatePhotos();
+                    Toast.makeText(this, "已存入私密相册", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception error) {
+                if (stream != null && output != null) output.failWrite(stream);
+                main.post(() -> Toast.makeText(this, "这张照片没能保存，请换一张试试", Toast.LENGTH_SHORT).show());
+            }
+        });
+    }
+
+    private interface ReadAlbumImage { HeartPhotos.Image read() throws IOException; }
+
+    @Override public void privateThumbnail(File file, Consumer<Bitmap> result) {
+        loadAlbumThumbnail("vault:" + file.getName(), () -> HeartPhotos.readFile(file), result);
+    }
+
+    @Override public void openPrivatePhoto(File file) {
+        openAlbumImage("私密照片", () -> HeartPhotos.readFile(file), image -> {
+            privatePhotoToSave = file;
+            openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(image.mime).putExtra(Intent.EXTRA_TITLE, HeartPhotos.fileName(image)), SAVE_PRIVATE);
+        }, () -> confirmPrivateDelete(file));
+    }
+
+    private void confirmPrivateDelete(File file) {
+        new AlertDialog.Builder(this).setTitle("删除这张私密照片？")
+                .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, button) -> writes.execute(() -> {
+                    boolean success = file.delete() || !file.exists();
+                    main.post(() -> {
+                        thumbnails.remove("vault:" + file.getName());
+                        if (isDestroyed()) return;
+                        Toast.makeText(this, success ? "已删除" : "照片删除失败，请重试", Toast.LENGTH_SHORT).show();
+                        listPrivatePhotos();
+                    });
+                })).show();
+    }
+
+    private void openAlbumImage(String title, ReadAlbumImage source, Consumer<HeartPhotos.Image> save, Runnable delete) {
+        LinearLayout content = column();
+        content.setPadding(dp(12), dp(4), dp(12), dp(9));
+        TextView feedback = label("正在打开照片…", 14, MUTED);
+        feedback.setGravity(Gravity.CENTER);
+        add(content, feedback, 0);
+        ImageView full = new ImageView(this);
+        full.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        full.setVisibility(View.GONE);
+        full.setContentDescription(title);
+        content.addView(full, new LinearLayout.LayoutParams(-1, Math.min(dp(480), Math.round(getResources().getDisplayMetrics().heightPixels * 0.58f))));
+        AlertDialog.Builder builder = new AlertDialog.Builder(this).setTitle(title).setView(content)
+                .setNegativeButton("关闭", null).setPositiveButton("保存照片", null);
+        if (delete != null) builder.setNeutralButton("删除", (dialog, button) -> delete.run());
+        AlertDialog viewer = builder.show();
+        viewer.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
+        photos.execute(() -> {
+            try {
+                HeartPhotos.Image original = source.read();
+                Bitmap image = HeartPhotos.preview(original, 1400);
+                main.post(() -> {
+                    if (!viewer.isShowing() || isDestroyed()) return;
+                    feedback.setVisibility(View.GONE);
+                    full.setImageBitmap(image);
+                    full.setVisibility(View.VISIBLE);
+                    viewer.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(true);
+                    viewer.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(view -> save.accept(original));
+                });
+            } catch (Exception error) {
+                main.post(() -> feedback.setText("暂时打不开这张照片，请稍后再试。"));
+            }
+        });
+    }
+
+    private void saveAlbumImage(Uri uri, ReadAlbumImage source) {
+        photos.execute(() -> {
+            boolean saved;
+            try {
+                HeartPhotos.save(getContentResolver(), uri, source.read());
+                saved = true;
+            } catch (Exception error) {
+                saved = false;
+            }
+            boolean result = saved;
+            main.post(() -> Toast.makeText(this, result ? "照片已保存" : "照片保存失败，请重试", Toast.LENGTH_SHORT).show());
+        });
+    }
+
+    private void loadAlbumThumbnail(String key, ReadAlbumImage source, Consumer<Bitmap> receive) {
+        Bitmap cached = thumbnails.get(key);
+        if (cached != null) {
+            receive.accept(cached);
+            return;
+        }
+        ArrayList<Consumer<Bitmap>> existing = loadingPhotos.get(key);
+        if (existing != null) {
+            if (existing.size() < 16) existing.add(receive);
+            return;
+        }
+        ArrayList<Consumer<Bitmap>> callbacks = new ArrayList<>();
+        callbacks.add(receive);
+        loadingPhotos.put(key, callbacks);
+        photos.execute(() -> {
+            Bitmap decoded = null;
+            try {
+                decoded = HeartPhotos.preview(source.read(), 300);
+            } catch (Exception ignored) {
+                // Opening the full photo can retry a missing preview.
+            }
+            Bitmap result = decoded;
+            main.post(() -> {
+                if (loadingPhotos.get(key) != callbacks) return;
+                loadingPhotos.remove(key);
+                if (result == null || isDestroyed()) return;
+                thumbnails.put(key, result);
+                for (Consumer<Bitmap> callback : callbacks) callback.accept(result);
+            });
+        });
+    }
+
+    private void refreshMeals() {
+        if (resumed && selectedTab == TAB_PHOTOS && albums.section() == AlbumsPage.MEALS) {
+            loadMealDate(albums.date());
+        }
+    }
+
+    @Override public void loadMealDate(LocalDate date) {
+        if (!paired || !resumed || selectedTab != TAB_PHOTOS || albums.section() != AlbumsPage.MEALS) return;
+        main.removeCallbacks(refreshMeals);
+        String credential = token;
+        int request = ++mealRequest;
+        boolean today = LocalDate.now(ChatView.ANNIVERSARY_ZONE).equals(date);
+        String path = today ? "/meals?limit=1" : "/meals?limit=1&before=" + date.plusDays(1);
+        pages.execute(() -> {
+            try {
+                JSONObject data = HeartApi.request(path, credential, null);
+                LocalDate serverToday = LocalDate.parse(data.getString("today"));
+                JSONArray entries = data.getJSONArray("meals");
+                main.post(() -> {
+                    if (request != mealRequest || !activeSession(credential)) return;
+                    albums.showMeals(date, serverToday, entries);
+                    main.postDelayed(refreshMeals, 6000);
+                });
+            } catch (Exception error) {
+                main.post(() -> {
+                    if (request != mealRequest || !activeSession(credential)) return;
+                    albums.mealFeedback(HeartApi.explain(error, "暂时读不到打卡记录，正在重试…"));
+                    main.postDelayed(refreshMeals, 6500);
+                });
+            }
+        });
+    }
+
+    @Override public void manageMeal(String kind, JSONObject meal) {
+        if (!paired || mealSaving) return;
+        boolean current = albums.date().equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE));
+        ArrayList<String> options = new ArrayList<>();
+        if (current) {
+            options.add(meal == null ? "拍照打卡" : "重新拍照");
+            options.add("从相册选照片");
+        }
+        if (meal != null) options.add("删除打卡");
+        if (options.isEmpty()) return;
+        new AlertDialog.Builder(this).setTitle(meal == null ? "记录" + mealLabel(kind) : "管理" + mealLabel(kind))
+                .setItems(options.toArray(new String[0]), (dialog, choice) -> {
+                    if (options.get(choice).equals("删除打卡")) {
+                        confirmMealDelete(meal);
+                        return;
+                    }
+                    mealSlot = kind;
+                    mealReplaceId = meal == null ? null : meal.optString("id");
+                    mealCaptureDate = albums.date();
+                    if (choice == 0) takeMealPhoto();
+                    else openImagePicker(PICK_MEAL);
+                }).show();
+    }
+
+    private static String mealLabel(String kind) {
+        if ("breakfast".equals(kind)) return "早餐";
+        if ("lunch".equals(kind)) return "午餐";
+        return "晚餐";
+    }
+
+    private void confirmMealDelete(JSONObject meal) {
+        if (meal == null) return;
+        new AlertDialog.Builder(this).setTitle("删除这条打卡？").setNegativeButton("取消", null)
+                .setPositiveButton("删除", (dialog, button) -> {
+                    String credential = token;
+                    writes.execute(() -> {
+                        try {
+                            HeartApi.request("/meals/remove", credential, json("id", meal.optString("id")));
+                            main.post(() -> {
+                                if (activeSession(credential)) {
+                                    JSONObject photo = meal.optJSONObject("photo");
+                                    if (photo != null) thumbnails.remove("meal:" + photo.optString("url"));
+                                    refreshMeals();
+                                }
+                            });
+                        } catch (Exception error) {
+                            main.post(() -> { if (activeSession(credential)) albums.mealFeedback("暂时不能删除打卡，请重试。"); });
+                        }
+                    });
+                }).show();
+    }
+
+    private void takeMealPhoto() {
+        Uri output = MealCameraProvider.newPhoto();
+        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, output)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        camera.setClipData(ClipData.newRawUri("meal-photo", output));
+        try {
+            mealCameraOutput = output;
+            startActivityForResult(camera, TAKE_MEAL);
+        } catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+            mealCameraOutput = null;
+            Toast.makeText(this, "相机暂时不可用，可以从相册选照片", Toast.LENGTH_SHORT).show();
+            openImagePicker(PICK_MEAL);
+        }
+    }
+
+    private void acceptMealPhoto(int request, int result, Uri selected, Intent data) {
+        Uri output = mealCameraOutput;
+        mealCameraOutput = null;
+        String slot = mealSlot;
+        String replaced = mealReplaceId;
+        LocalDate captureDate = mealCaptureDate;
+        mealSlot = null;
+        mealReplaceId = null;
+        mealCaptureDate = null;
+        File cameraFile = output == null ? null : MealCameraProvider.output(this, output);
+        if (result != RESULT_OK || slot == null || token.isEmpty()) {
+            if (cameraFile != null) cameraFile.delete();
+            return;
+        }
+        if (captureDate != null && !captureDate.equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE))) {
+            if (cameraFile != null) cameraFile.delete();
+            albums.mealFeedback("打卡日期已变更，请在今天重新选一张照片。");
+            return;
+        }
+        if (request == TAKE_MEAL && cameraFile != null && cameraFile.length() > 0) selected = output;
+        if (selected == null && data != null && data.getExtras() != null) {
+            Object image = data.getExtras().get("data");
+            if (image instanceof Bitmap && cameraFile != null) {
+                try (FileOutputStream stream = new FileOutputStream(cameraFile)) {
+                    if (((Bitmap) image).compress(Bitmap.CompressFormat.JPEG, 88, stream)) selected = output;
+                } catch (IOException ignored) {
+                    // Camera fallback may return an unreadable image.
+                }
+            }
+        }
+        if (selected == null) {
+            if (cameraFile != null) cameraFile.delete();
+            albums.mealFeedback("没有读到照片，请重试或从相册选照片。");
+            return;
+        }
+        Uri photo = selected;
+        String credential = token;
+        mealSaving = true;
+        albums.mealFeedback("正在保存打卡…");
+        writes.execute(() -> {
+            try {
+                HeartPhotos.Image image = HeartPhotos.prepare(getContentResolver(), photo);
+                JSONObject body = new JSONObject().put("id", UUID.randomUUID().toString()).put("meal", slot)
+                        .put("mime", image.mime).put("data", android.util.Base64.encodeToString(image.bytes, android.util.Base64.NO_WRAP));
+                if (replaced != null && !replaced.isEmpty()) body.put("replaceId", replaced);
+                uploadMeal(credential, body, true);
+            } catch (Exception error) {
+                main.post(() -> {
+                    mealSaving = false;
+                    if (activeSession(credential)) albums.mealFeedback("这张照片无法读取，请换一张试试。");
+                });
+            } finally {
+                if (cameraFile != null) cameraFile.delete();
+            }
+        });
+    }
+
+    private void uploadMeal(String credential, JSONObject body, boolean retry) {
+        try {
+            HeartApi.request("/meals", credential, body);
+            main.post(() -> {
+                mealSaving = false;
+                if (!activeSession(credential)) return;
+                refreshMeals();
+                Toast.makeText(this, "打卡已保存", Toast.LENGTH_SHORT).show();
+            });
+        } catch (Exception error) {
+            main.post(() -> {
+                mealSaving = false;
+                if (!activeSession(credential)) return;
+                boolean conflict = error instanceof HeartApi.ApiException && ((HeartApi.ApiException) error).status == 409;
+                if (conflict) refreshMeals();
+                albums.mealFeedback(HeartApi.explain(error, "打卡保存未确认，请稍后重试。"));
+                boolean uncertain = !(error instanceof HeartApi.ApiException) || ((HeartApi.ApiException) error).status >= 500;
+                if (retry && uncertain && resumed && selectedTab == TAB_PHOTOS) {
+                    new AlertDialog.Builder(this).setTitle("重试保存打卡？").setNegativeButton("取消", null)
+                            .setPositiveButton("重试", (dialog, button) -> {
+                                if (!activeSession(credential) || mealSaving) return;
+                                mealSaving = true;
+                                albums.mealFeedback("正在保存打卡…");
+                                writes.execute(() -> uploadMeal(credential, body, false));
+                            }).show();
+                }
+            });
+        }
+    }
+
+    @Override public void openMealPhoto(JSONObject meal) {
+        JSONObject photo = meal.optJSONObject("photo");
+        if (photo == null) return;
+        String credential = token;
+        openAlbumImage(mealLabel(meal.optString("meal")) + "打卡", () -> HeartPhotos.fetch(photo, credential), image -> {
+            mealPhotoToSave = photo;
+            openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(image.mime).putExtra(Intent.EXTRA_TITLE, HeartPhotos.fileName(image)), SAVE_MEAL);
+        }, null);
+    }
+
+    @Override public void mealThumbnail(JSONObject photo, Consumer<Bitmap> result) {
+        String credential = token;
+        loadAlbumThumbnail("meal:" + photo.optString("url"), () -> HeartPhotos.fetch(photo, credential), result);
     }
 
     private void sendPhoto(Uri uri) {
@@ -1537,6 +1979,18 @@ public final class MainActivity extends Activity implements ChatView.Actions {
         }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
         dialog.setTitle("我们的纪念日");
         dialog.getDatePicker().setMaxDate(today.atStartOfDay(java.time.ZoneId.systemDefault()).plusDays(1).toInstant().toEpochMilli() - 1);
+        dialog.show();
+    }
+
+    private void showAnniversaryDialog() {
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(makeAnniversaryPage())
+                .setPositiveButton("关闭", null).create();
+        dialog.setOnDismissListener(ignored -> {
+            anniversaryDays = null;
+            anniversaryValue = null;
+            anniversaryEdit = null;
+        });
+        refreshAnniversary();
         dialog.show();
     }
 

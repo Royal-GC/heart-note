@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="fun.royalgc.heartnote" android:versionCode="4" android:versionName="2.2.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="fun.royalgc.heartnote" android:versionCode="5" android:versionName="2.3.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <application android:label="心上铃" android:icon="@drawable/launcher_icon" android:theme="@style/HeartTheme" android:allowBackup="false" android:usesCleartextTraffic="false">
+        <provider android:name=".MealCameraProvider" android:authorities="fun.royalgc.heartnote.meal-camera"
+            android:exported="false" android:grantUriPermissions="true" />
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

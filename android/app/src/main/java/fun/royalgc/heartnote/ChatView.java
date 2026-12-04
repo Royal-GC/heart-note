@@ -83,8 +83,8 @@ final class ChatView extends LinearLayout {
     private boolean sending;
     private int listUpdate;
     private long peerRead;
-    private int chatFont = 16;
-    private boolean compact;
+    private int chatFont = 22;
+    private int spacing = 3;
     private int wallpaperText = MUTED;
     private long playingVoice;
 
@@ -96,24 +96,11 @@ final class ChatView extends LinearLayout {
         setBackgroundColor(PAPER);
         setFocusableInTouchMode(true);
 
-        LinearLayout header = new LinearLayout(context);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(17), dp(6), dp(14), dp(7));
-        TextView icon = style.label("♡", 25, Color.WHITE);
-        icon.setGravity(Gravity.CENTER);
-        icon.setBackground(style.ribbon(0xFFAF5570, WINE, 16));
-        icon.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(icon, new LayoutParams(dp(42), dp(42)));
-        LinearLayout title = style.column();
-        title.setPadding(dp(11), 0, 0, 0);
-        TextView name = style.label("心上铃", 24, INK);
-        name.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        title.addView(name);
-        connection = style.label("正在连接…", 12, MUTED);
+        connection = style.label("", 12, MUTED);
         connection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        title.addView(connection);
-        header.addView(title, new LayoutParams(0, -2, 1));
-        addView(header);
+        connection.setPadding(dp(17), dp(4), dp(17), dp(4));
+        connection.setVisibility(GONE);
+        addView(connection, new LayoutParams(-1, -2));
 
         conversation = new FrameLayout(context);
         wallpaper = new ImageView(context);
@@ -251,7 +238,9 @@ final class ChatView extends LinearLayout {
     }
 
     void showConnection(String text, boolean typing) {
-        connection.setText(typing ? "对方正在输入…" : text);
+        String message = typing ? "对方正在输入…" : text;
+        connection.setText(message);
+        connection.setVisibility(message.isEmpty() ? GONE : VISIBLE);
         connection.setTextColor(typing ? WINE : MUTED);
     }
 
@@ -266,9 +255,9 @@ final class ChatView extends LinearLayout {
         feedback.setVisibility(text.isEmpty() ? GONE : VISIBLE);
     }
 
-    void applyAppearance(int fontSize, int color, Bitmap photo, boolean moreCompact) {
+    void applyAppearance(int fontSize, int color, Bitmap photo, int verticalSpacing) {
         chatFont = fontSize;
-        compact = moreCompact;
+        spacing = verticalSpacing;
         conversation.setBackgroundColor(color);
         wallpaper.setImageBitmap(photo);
         wallpaperText = photo == null && Color.luminance(color) < 0.3 ? Color.WHITE : WINE_INK;
@@ -511,8 +500,8 @@ final class ChatView extends LinearLayout {
         }
 
         void bind(JSONObject message, JSONObject previous) {
-            setPadding(0, dp(compact ? 1 : 3), 0, dp(compact ? 2 : 4));
-            bubble.setPadding(dp(12), dp(compact ? 4 : 7), dp(12), dp(compact ? 4 : 6));
+            setPadding(0, dp(spacing / 2), 0, dp((spacing + 1) / 2));
+            bubble.setPadding(dp(12), dp(4), dp(12), dp(4));
             ZonedDateTime currentTime = timestamp(message);
             ZonedDateTime previousTime = previous == null ? null : timestamp(previous);
             boolean showDay = currentTime != null

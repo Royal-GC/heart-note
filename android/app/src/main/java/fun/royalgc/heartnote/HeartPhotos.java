@@ -9,6 +9,8 @@ import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Build;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -99,7 +101,7 @@ final class HeartPhotos {
 
     static Image fetch(JSONObject photo, String credential) throws IOException {
         String route = photo.optString("url");
-        if (!route.matches("/heart-note/api/photos/[0-9a-fA-F-]{36}")) throw new IOException("Invalid photo address");
+        if (!route.matches("/heart-note/api/(?:meals/)?photos/[0-9a-fA-F-]{36}")) throw new IOException("Invalid photo address");
         HttpURLConnection connection = (HttpURLConnection) new URL(new URL(HeartApi.SITE), route).openConnection();
         try {
             connection.setConnectTimeout(8000);
@@ -143,15 +145,28 @@ final class HeartPhotos {
         }
     }
 
+    static Image readFile(File file) throws IOException {
+        try (InputStream input = new FileInputStream(file)) {
+            byte[] bytes = read(input);
+            String mime = bytes == null ? null : sniff(bytes);
+            if (mime == null) throw new IOException("Cannot read stored image");
+            return new Image(bytes, mime);
+        }
+    }
+
     static String fileName(Image image) {
+        return "心上铃-" + System.currentTimeMillis() + "." + extension(image.mime);
+    }
+
+    static String extension(String mime) {
         String extension;
-        switch (image.mime) {
+        switch (mime) {
             case "image/png": extension = "png"; break;
             case "image/webp": extension = "webp"; break;
             case "image/gif": extension = "gif"; break;
             default: extension = "jpg";
         }
-        return "心上铃-" + System.currentTimeMillis() + "." + extension;
+        return extension;
     }
 
     private static boolean supported(String mime) {
