@@ -164,7 +164,7 @@ final class AlbumsPage extends LinearLayout {
         mealStatus.setPadding(0, dp(5), 0, 0);
         meals.addView(mealStatus);
         ScrollView checkins = new ScrollView(context);
-        checkins.setFillViewport(false);
+        checkins.setFillViewport(true);
         mealRows = style.column();
         checkins.addView(mealRows);
         meals.addView(checkins, new LayoutParams(-1, 0, 1));
@@ -277,7 +277,9 @@ final class AlbumsPage extends LinearLayout {
         LinearLayout pair = new LinearLayout(getContext());
         pair.addView(mealCard(MainActivity.PEER_NAME, false), half(false));
         pair.addView(mealCard(MainActivity.SELF_NAME, true), half(true));
-        add(mealRows, pair, 10);
+        LayoutParams pairLayout = new LayoutParams(-1, -2, 1);
+        pairLayout.topMargin = dp(10);
+        mealRows.addView(pair, pairLayout);
     }
 
     private LinearLayout mealCard(String name, boolean mine) {
@@ -320,7 +322,7 @@ final class AlbumsPage extends LinearLayout {
                 dashed.setStroke(dp(1), 0xFFC49BA9, dp(5), dp(4));
                 placeholder.setBackground(new RippleDrawable(ColorStateList.valueOf(0x228E3456), dashed, null));
             }
-            LayoutParams picture = new LayoutParams(-1, dp(100));
+            LayoutParams picture = new LayoutParams(-1, dp(100), 1);
             card.addView(placeholder, picture);
             return;
         }
@@ -328,7 +330,7 @@ final class AlbumsPage extends LinearLayout {
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photo.setContentDescription(name + "的" + slot + "照片");
         photo.setOnClickListener(view -> actions.openMealPhoto(meal));
-        LayoutParams picture = new LayoutParams(-1, dp(100));
+        LayoutParams picture = new LayoutParams(-1, dp(100), 1);
         card.addView(photo, picture);
         JSONObject asset = meal.optJSONObject("photo");
         if (asset != null) actions.mealThumbnail(asset, image -> { if (image != null) photo.setImageBitmap(image); });
@@ -352,7 +354,7 @@ final class AlbumsPage extends LinearLayout {
     }
 
     private LayoutParams half(boolean right) {
-        LayoutParams params = new LayoutParams(0, -2, 1);
+        LayoutParams params = new LayoutParams(0, -1, 1);
         if (right) params.leftMargin = dp(8);
         return params;
     }

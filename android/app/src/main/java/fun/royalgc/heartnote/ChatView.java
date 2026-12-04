@@ -48,6 +48,9 @@ final class ChatView extends LinearLayout {
         void messageMenu(JSONObject message);
         void choosePhoto();
         void toggleRecording();
+        void discardVoice();
+        void sendDraftVoice();
+        void previewVoice();
         void playVoice(JSONObject message);
         void openPhoto(JSONObject message);
         void thumbnail(JSONObject photo, Consumer<Bitmap> receive);
@@ -78,6 +81,12 @@ final class ChatView extends LinearLayout {
     private final EditText editor;
     private final TextView sendButton;
     private final TextView recordButton;
+    private final LinearLayout compose;
+    private final LinearLayout studio;
+    private final android.widget.Chronometer clock;
+    private final TextView listen;
+    private final TextView voiceAction;
+    private boolean reviewingVoice;
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
@@ -162,7 +171,7 @@ final class ChatView extends LinearLayout {
         TextView miss = style.button("♥  想你了", false, () -> actions.send("miss"));
         miss.setBackground(style.selection(BLUSH, 24, 0));
         miss.setPadding(dp(18), dp(4), dp(18), dp(4));
-        controls.addView(miss, new LayoutParams(-2, -2));
+        header.addView(miss, new LayoutParams(-2, -2));
 
         replyBar = new LinearLayout(context);
         replyBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -179,7 +188,24 @@ final class ChatView extends LinearLayout {
         style.add(controls, replyBar, 4);
         showReply(reply);
 
-        LinearLayout compose = new LinearLayout(context);
+        studio = new LinearLayout(context);
+        studio.setGravity(Gravity.CENTER_VERTICAL);
+        studio.setPadding(dp(8), dp(4), dp(6), dp(4));
+        studio.setBackground(style.surface(BLUSH, 15, 0));
+        clock = new android.widget.Chronometer(context);
+        clock.setTextColor(WINE_INK);
+        clock.setFormat("录音  %s / 1:00");
+        studio.addView(clock, new LayoutParams(0, -2, 1));
+        listen = style.button("试听", false, actions::previewVoice);
+        studio.addView(listen, new LayoutParams(0, -2, 1));
+        studio.addView(style.button("丢弃", false, actions::discardVoice));
+        voiceAction = style.button("完成", true, () -> {
+            if (reviewingVoice) actions.sendDraftVoice(); else actions.toggleRecording();
+        });
+        studio.addView(voiceAction);
+        studio.setVisibility(GONE);
+        controls.addView(studio);
+        compose = new LinearLayout(context);
         compose.setGravity(Gravity.BOTTOM);
         recordButton = style.button("语音", false, actions::toggleRecording);
         recordButton.setTextSize(13);
@@ -299,8 +325,28 @@ final class ChatView extends LinearLayout {
     boolean editorFocused() { return editor.hasFocus(); }
 
     void setRecording(boolean active) {
-        recordButton.setText(active ? "结束" : "语音");
-        recordButton.setContentDescription(active ? "结束录音并发送" : "录制语音");
+        reviewingVoice = false;
+        studio.setVisibility(active ? VISIBLE : GONE);
+        compose.setVisibility(active ? GONE : VISIBLE);
+        listen.setVisibility(GONE);
+        clock.setVisibility(VISIBLE);
+        clock.stop();
+        if (active) {
+            clock.setBase(android.os.SystemClock.elapsedRealtime());
+            clock.start();
+        }
+        voiceAction.setText("完成");
+    }
+
+    void reviewVoice(long duration) {
+        setRecording(false);
+        reviewingVoice = true;
+        studio.setVisibility(VISIBLE);
+        compose.setVisibility(GONE);
+        clock.setVisibility(GONE);
+        listen.setVisibility(VISIBLE);
+        listen.setText("▶  试听 · " + Math.max(1, duration / 1000) + " 秒");
+        voiceAction.setText("发送语音");
     }
 
     void setPlayingVoice(long sequence) {

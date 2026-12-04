@@ -185,6 +185,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private MediaRecorder recorder;
     private java.io.File recordingFile;
     private long recordingStart;
+    private java.io.File voiceDraftFile;
+    private long voiceDraftDuration;
+    private MediaPlayer previewPlayer;
     private MediaPlayer player;
     private long playingSequence;
     private int playRequest;
@@ -274,13 +277,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         main.removeCallbacks(refreshMeals);
         homePage.setOpen(false);
         stopTypingNow();
-        finishRecording(false);
+        discardVoice();
         stopVoice();
         super.onPause();
     }
 
     @Override protected void onDestroy() {
-        finishRecording(false);
+        discardVoice();
         stopVoice();
         main.removeCallbacksAndMessages(null);
         reads.shutdownNow();
@@ -424,7 +427,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             getSystemService(android.view.inputmethod.InputMethodManager.class)
                     .hideSoftInputFromWindow(chat.getWindowToken(), 0);
             stopTypingNow();
-            finishRecording(false);
+            discardVoice();
             stopVoice();
         }
         selectedTab = tab;
@@ -1795,7 +1798,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             finishRecording(true);
             return;
         }
-        if (!resumed || chat == null || sending) return;
+        if (!resumed || chat == null || sending || voiceDraftFile != null) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
             return;
@@ -1823,7 +1826,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             recordingFile = file;
             recordingStart = SystemClock.elapsedRealtime();
             chat.setRecording(true);
-            chat.showFeedback("正在录音，再点一次结束并发送（最长 60 秒）");
+            chat.showFeedback("");
             main.postDelayed(recordingLimit, 59_800);
         } catch (Exception error) {
             next.release();
@@ -1853,8 +1856,53 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             chat.setRecording(false);
             chat.showFeedback(sendRecorded && !valid ? "录音太短或未录到声音，再试一次" : "");
         }
-        if (valid && sendRecorded && chat != null) sendVoice(file, duration);
-        else if (file != null) file.delete();
+        if (valid && sendRecorded && chat != null) {
+            voiceDraftFile = file;
+            voiceDraftDuration = duration;
+            chat.reviewVoice(duration);
+        } else if (file != null) file.delete();
+    }
+
+    private void stopPreview() {
+        if (previewPlayer != null) {
+            previewPlayer.release();
+            previewPlayer = null;
+        }
+    }
+
+    @Override public void previewVoice() {
+        if (voiceDraftFile == null) return;
+        stopVoice();
+        stopPreview();
+        try {
+            previewPlayer = new MediaPlayer();
+            previewPlayer.setDataSource(voiceDraftFile.getPath());
+            previewPlayer.prepare();
+            previewPlayer.setOnCompletionListener(player -> stopPreview());
+            previewPlayer.start();
+        } catch (Exception unavailable) {
+            stopPreview();
+            chat.showFeedback("这段语音暂时无法试听");
+        }
+    }
+
+    @Override public void discardVoice() {
+        finishRecording(false);
+        stopPreview();
+        if (voiceDraftFile != null) {
+            voiceDraftFile.delete();
+            voiceDraftFile = null;
+            if (chat != null) chat.setRecording(false);
+        }
+    }
+
+    @Override public void sendDraftVoice() {
+        if (voiceDraftFile == null || sending || !resumed) return;
+        stopPreview();
+        java.io.File ready = voiceDraftFile;
+        voiceDraftFile = null;
+        chat.setRecording(false);
+        sendVoice(ready, voiceDraftDuration);
     }
 
     private void sendVoice(java.io.File file, long duration) {

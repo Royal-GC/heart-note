@@ -172,6 +172,25 @@ private struct NativeMessage: Decodable, Identifiable {
     let voice: NativeFile?
     let reply: NativeReply?
 }
+private enum ChatTimestamp {
+    static let precise: ISO8601DateFormatter = {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return parser
+    }()
+    static let seconds = ISO8601DateFormatter()
+    static func label(_ value: String) -> String {
+        guard let date = precise.date(from: value) ?? seconds.date(from: value) else { return value }
+        let calendar = Calendar.autoupdatingCurrent
+        let clock = date.formatted(.dateTime.hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(Locale(identifier: "zh_CN")))
+        if calendar.isDateInToday(date) { return clock }
+        if calendar.isDateInYesterday(date) { return "昨天 " + clock }
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        let prefix = calendar.component(.year, from: Date()) == parts.year ? "" : "\(parts.year ?? 0)年"
+        return "\(prefix)\(parts.month ?? 0)月\(parts.day ?? 0)日 " + clock
+    }
+}
+
 private struct NativeState: Decodable {
     let version: Int
     let retractionVersion: Int?
@@ -446,6 +465,7 @@ struct HeartNativeRoot: View {
     @State private var photoTab = PhotoTab.meals
     @State private var inviteCode = ""
     @State private var pushMessage = ""
+    @State private var voiceDraft: (bytes: Data, duration: Int)?
     @State private var quoted: NativeMessage?
     @State private var removal: NativeMessage?
     @State private var selected: PickRequest?
@@ -577,7 +597,15 @@ struct HeartNativeRoot: View {
     private var chat: some View {
         VStack(spacing: 0) {
             let status = model.reconnecting ? "正在重连…" : model.roomState?.peerTyping == true ? "\(NativeMember.peer)正在输入…" : nil
-            screenTitle("聊天", subtitle: status ?? "和\(NativeMember.peer)的聊天", symbol: "bubble.left.and.bubble.right")
+            HStack {
+                screenTitle("聊天", subtitle: status ?? "和\(NativeMember.peer)的聊天", symbol: "bubble.left.and.bubble.right")
+                Button {
+                    Task { if await model.send(reply: quoted?.seq, miss: true) { quoted = nil } }
+                } label: {
+                    Label("想你了", systemImage: "heart.fill").font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 12).frame(minHeight: 44).background(blush, in: Capsule())
+                }.buttonStyle(.plain).foregroundColor(berry).disabled(model.sending || audio.recording)
+            }
                 .padding(.horizontal, 16).padding(.top, 7).padding(.bottom, 10)
                 .background(card)
                 .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1) }
@@ -658,9 +686,12 @@ struct HeartNativeRoot: View {
                     Text(revoked ? "消息已撤回" : caption(item.kind, item.text)).font(.system(size: fontSize))
                         .foregroundColor(revoked ? ink.opacity(0.55) : ink).textSelection(.enabled)
                 }
-                if item.mine && !revoked {
-                    Text((model.roomState?.peerRead ?? 0) >= item.seq ? "已读" : "已发送").font(.caption2).foregroundColor(ink.opacity(0.67))
-                }
+                HStack(spacing: 5) {
+                    Text(ChatTimestamp.label(item.at))
+                    if item.mine && !revoked {
+                        Text((model.roomState?.peerRead ?? 0) >= item.seq ? "已读" : "已发送")
+                    }
+                }.font(.caption2.monospacedDigit()).foregroundColor(ink.opacity(0.72))
             }
             .padding(.horizontal, 11).padding(.vertical, 7)
             .background(item.mine ? blush : card, in: RoundedRectangle(cornerRadius: 16))
@@ -685,26 +716,42 @@ struct HeartNativeRoot: View {
                 }
             }
             if audio.recording {
-                HStack {
-                    Image(systemName: "mic.fill").foregroundColor(.red)
-                    Text("正在录音 · 最长 60 秒").font(.caption)
+                HStack(spacing: 10) {
+                    Image(systemName: "waveform.circle.fill").font(.title2).foregroundColor(berry)
+                    TimelineView(.periodic(from: audio.started, by: 1)) { tick in
+                        let elapsed = max(0, min(60, Int(tick.date.timeIntervalSince(audio.started))))
+                        Text(String(format: "%02d / 60 秒", elapsed)).font(.subheadline.monospacedDigit())
+                    }
                     Spacer()
-                    Button("取消") { audio.cancel() }.font(.caption)
-                }
-            }
+                    Button("取消") { audio.cancel() }
+                    Button("完成") { audio.finish() }.buttonStyle(.borderedProminent)
+                }.padding(8).background(blush, in: RoundedRectangle(cornerRadius: 14))
+            } else if let clip = voiceDraft {
+                HStack {
+                    Button { try? audio.play(clip.bytes) } label: {
+                        Label("试听 · \(max(1, clip.duration / 1000)) 秒", systemImage: "play.fill")
+                    }
+                    Spacer()
+                    Button("丢弃") { audio.stopPlayback(); voiceDraft = nil }
+                    Button("发送语音") {
+                        audio.stopPlayback()
+                        Task {
+                            if await model.send(reply: quoted?.seq, data: clip.bytes, duration: clip.duration) {
+                                quoted = nil; voiceDraft = nil
+                            }
+                        }
+                    }.buttonStyle(.borderedProminent)
+                }.padding(8).background(blush, in: RoundedRectangle(cornerRadius: 14)).disabled(model.sending)
+            } else {
             HStack(spacing: 5) {
-                Button {
-                    Task { if await model.send(reply: quoted?.seq, miss: true) { quoted = nil } }
-                } label: { composerIcon("heart.fill") }.accessibilityLabel("想你了")
                 Menu {
                     Button { openPicker(.chat, camera: false) } label: { Label("从相册选", systemImage: "photo") }
                     Button { openPicker(.chat, camera: true) } label: { Label("拍照", systemImage: "camera") }
                 } label: { composerIcon("photo").accessibilityLabel("发送照片") }
                 Button {
-                    if audio.recording { audio.finish() }
-                    else { recordVoice() }
-                } label: { composerIcon(audio.recording ? "stop.circle.fill" : "mic") }
-                    .accessibilityLabel(audio.recording ? "结束录音" : "录音")
+                    recordVoice()
+                } label: { composerIcon("mic.fill") }
+                    .accessibilityLabel("录制语音").disabled(model.sending)
                 TextField("说点什么…", text: $draft).focused($composing)
                     .padding(.horizontal, 11).frame(minHeight: 40)
                     .background(paper, in: RoundedRectangle(cornerRadius: 13))
@@ -714,6 +761,7 @@ struct HeartNativeRoot: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
             }.font(.system(size: 16, weight: .medium))
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 8).background(card)
         .overlay(alignment: .top) { Rectangle().fill(outlineColor).frame(height: 1) }
@@ -742,7 +790,7 @@ struct HeartNativeRoot: View {
             do {
                 try await audio.start { bytes, duration in
                     if let bytes = bytes, let duration = duration {
-                        Task { if await model.send(reply: quoted?.seq, data: bytes, duration: duration) { quoted = nil } }
+                        voiceDraft = (bytes, duration)
                     } else { model.status = "录音太短或无法读取，请再录一次。" }
                 }
             } catch { model.status = error.localizedDescription }
@@ -1092,7 +1140,9 @@ private struct NativeRemotePhoto: View {
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
     private var completion: ((Data?, Int?) -> Void)?
-    private var started = Date()
+    private(set) var started = Date()
+    private var attempt = UUID()
+    func stopPlayback() { player?.stop() }
     private var preparing = false
 
     static func authorize() async -> Bool {
@@ -1104,9 +1154,12 @@ private struct NativeRemotePhoto: View {
 
     func start(_ result: @escaping (Data?, Int?) -> Void) async throws {
         guard !recording, !preparing else { return }
+        let ticket = UUID()
+        attempt = ticket
         preparing = true
         defer { preparing = false }
         guard await Self.authorize() else { throw NSError(domain: "HeartNote", code: 1, userInfo: [NSLocalizedDescriptionKey: "请在系统设置中允许麦克风。"]) }
+        guard attempt == ticket else { return }
         player?.stop()
         let session = AVAudioSession.sharedInstance()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
@@ -1129,7 +1182,7 @@ private struct NativeRemotePhoto: View {
         }
     }
 
-    func cancel() { finish(cancelled: true) }
+    func cancel() { attempt = UUID(); stopPlayback(); finish(cancelled: true) }
 
     func finish(cancelled: Bool = false) {
         guard let device = recorder else { return }
@@ -1220,6 +1273,8 @@ private struct NativeMealScreen: View {
     private let slots = [("breakfast", "早餐"), ("lunch", "午餐"), ("dinner", "晚餐")]
 
     var body: some View {
+        GeometryReader { viewport in
+        let cellHeight = max(104, (viewport.size.height - 177 - (message.isEmpty ? 0 : 30)) / 3)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
@@ -1229,8 +1284,8 @@ private struct NativeMealScreen: View {
                 }
                 if !message.isEmpty { Text(message).font(.caption) }
                 HStack(alignment: .top, spacing: 9) {
-                    memberCard(mine: true, day: today, editable: true)
-                    memberCard(mine: false, day: today, editable: true)
+                    memberCard(mine: true, day: today, editable: true, height: cellHeight)
+                    memberCard(mine: false, day: today, editable: true, height: cellHeight)
                 }
                 ForEach(Array(Set(entries.filter { $0.date != today }.map(\.date))).sorted(by: >), id: \.self) { day in
                     Text(day).font(.headline).padding(.top, 5).accessibilityAddTraits(.isHeader)
@@ -1241,10 +1296,11 @@ private struct NativeMealScreen: View {
                 }
                 if let before = before { Button("查看更早记录") { Task { await load(before) } }.buttonStyle(.bordered) }
             }.padding(14)
+        }
         }.task(id: refresh) { await load(nil) }.refreshable { await load(nil) }
     }
 
-    private func memberCard(mine: Bool, day: String, editable: Bool) -> some View {
+    private func memberCard(mine: Bool, day: String, editable: Bool, height: CGFloat = 104) -> some View {
         let name = NativeMember.name(mine: mine)
         let canEdit = mine && editable && !day.isEmpty
         let backgroundColor: Color = mine ? blush.opacity(0.34) : lavender.opacity(0.44)
@@ -1260,7 +1316,7 @@ private struct NativeMealScreen: View {
                 VStack(alignment: .leading, spacing: 4) {
                     let entry = entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine }
                     Text(slot.1).font(.caption.weight(.semibold))
-                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit)
+                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit, height: height)
                 }
             }
         }
@@ -1270,11 +1326,11 @@ private struct NativeMealScreen: View {
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 
-    @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool) -> some View {
+    @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool, height: CGFloat) -> some View {
         if let entry = entry {
             ZStack(alignment: .bottomTrailing) {
                 NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, show: open)
-                    .frame(maxWidth: .infinity).frame(height: 94).accessibilityLabel(label + "照片")
+                    .frame(maxWidth: .infinity).frame(height: height).accessibilityLabel(label + "照片")
                 if canEdit {
                     Menu {
                         Button("拍照") { choose(slot, entry.id, true) }
@@ -1294,11 +1350,11 @@ private struct NativeMealScreen: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11).strokeBorder(berry.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
                     Image(systemName: "plus").font(.system(size: 25, weight: .light))
-                }.frame(height: 94)
+                }.frame(height: height)
             }.accessibilityLabel("添加" + label + "打卡").frame(maxWidth: .infinity)
         } else {
             Text("还没打卡").font(.caption).foregroundColor(ink.opacity(0.55))
-                .frame(maxWidth: .infinity, minHeight: 94).background(card, in: RoundedRectangle(cornerRadius: 11))
+                .frame(maxWidth: .infinity, minHeight: height).background(card, in: RoundedRectangle(cornerRadius: 11))
         }
     }
 
