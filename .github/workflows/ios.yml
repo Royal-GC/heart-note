@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -43,8 +43,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   simulator:
-    runs-on: macos-15
-    timeout-minutes: 22
+    runs-on: macos-15-intel
+    timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7.0.1
         with:
