@@ -59,7 +59,7 @@ final class HomePage extends FrameLayout {
     private void publishSession() {
         String credential = open ? token.get() : "";
         WebView browser = view;
-        browser.evaluateJavascript("typeof window.heartHomeNative === 'function' && (window.heartHomeNative(" + JSONObject.quote(credential) + "), true)", result -> {
+        browser.evaluateJavascript("typeof window.heartHomeNative === 'function' && (window.heartHomeNative(" + JSONObject.quote(credential) + ", 'android'), true)", result -> {
             if (view != browser) return;
             if ("true".equals(result) && !failed) {
                 browser.setVisibility(View.VISIBLE);

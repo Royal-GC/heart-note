@@ -6,11 +6,56 @@ import SwiftUI
 import UIKit
 import WebKit
 
-private let paper = Color(red: 1, green: 0.96, blue: 0.93)
-private let ink = Color(red: 0.28, green: 0.15, blue: 0.20)
-private let berry = Color(red: 0.57, green: 0.21, blue: 0.32)
-private let card = Color(red: 1, green: 0.985, blue: 0.97)
-private let blush = Color(red: 0.98, green: 0.88, blue: 0.90)
+private let paper = Color(red: 255 / 255, green: 247 / 255, blue: 240 / 255)
+private let ink = Color(red: 65 / 255, green: 42 / 255, blue: 54 / 255)
+private let berry = Color(red: 142 / 255, green: 52 / 255, blue: 86 / 255)
+private let card = Color(red: 255 / 255, green: 252 / 255, blue: 248 / 255)
+private let blush = Color(red: 248 / 255, green: 224 / 255, blue: 230 / 255)
+private let lavender = Color(red: 239 / 255, green: 227 / 255, blue: 242 / 255)
+private let border = ink.opacity(0.10)
+
+private let nativePhotoThumbs: NSCache<NSString, UIImage> = {
+    let cache = NSCache<NSString, UIImage>()
+    cache.totalCostLimit = 32 * 1024 * 1024
+    return cache
+}()
+
+private func forgetNativePhoto(_ path: String, token: String) {
+    nativePhotoThumbs.removeObject(forKey: NativePhotoCache.key(token: token, path: path) as NSString)
+    Task { await NativePhotoCache.shared.remove(token: token, path: path) }
+}
+
+private enum NativeMember {
+    static let own = "超超"
+    static let peer = "萱萱"
+
+    static func name(mine: Bool) -> String { mine ? own : peer }
+}
+
+private enum NativeAnniversary {
+    static var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        return calendar
+    }
+
+    private static func formatter(_ template: String) -> DateFormatter {
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.calendar = calendar
+        format.timeZone = calendar.timeZone
+        format.dateFormat = template
+        return format
+    }
+
+    static func parse(_ value: String?) -> Date? { value.flatMap { formatter("yyyy-MM-dd").date(from: $0) } }
+    static func encode(_ date: Date) -> String { formatter("yyyy-MM-dd").string(from: date) }
+    static func display(_ date: Date) -> String { formatter("yyyy年M月d日").string(from: date) }
+    static func days(since date: Date, today: Date = Date()) -> Int {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: today)).day ?? 0
+        return max(1, days + 1)
+    }
+}
 
 enum HeartNativeSession {
     static let tokenKey = "heart-note-native-token"
@@ -70,7 +115,7 @@ private final class HeartNoRedirect: NSObject, URLSessionTaskDelegate {
     }
 }
 
-private struct NativeAPI {
+private struct NativeAPI: Sendable {
     static let base = "https://royalgc.fun/heart-note/api"
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -111,7 +156,7 @@ private struct NativeAPI {
     }
 }
 
-private struct NativeRoom: Decodable { let paired: Bool; let invite: String?; let role: Int? }
+private struct NativeRoom: Decodable { let paired: Bool; let invite: String? }
 private struct NativeToken: Decodable { let token: String; let invite: String? }
 private struct NativeFile: Decodable { let id: String; let url: String; let mime: String; let durationMs: Int? }
 private struct NativeReply: Decodable { let seq: Int; let kind: String; let text: String }
@@ -166,7 +211,6 @@ private func caption(_ kind: String, _ text: String) -> String {
     @Published var token = ""
     @Published var invite: String?
     @Published var paired = false
-    @Published var role: Int?
     @Published var messages: [NativeMessage] = []
     @Published var revoked = Set<Int>()
     @Published var roomState: NativeState?
@@ -191,8 +235,13 @@ private func caption(_ kind: String, _ text: String) -> String {
         guard HeartNativeSession.valid(stored), stored != token else { return }
         polling?.cancel()
         polling = nil
+        let previous = token
+        if !previous.isEmpty {
+            nativePhotoThumbs.removeAllObjects()
+            Task { await NativePhotoCache.shared.removeSession(previous) }
+        }
         token = stored
-        paired = false; role = nil
+        paired = false
         messages = []; revoked = []; roomState = nil
         cursor = 0; retractionVersion = 0; visibleRead = 0; nextRead = 0
         begin()
@@ -258,6 +307,7 @@ private func caption(_ kind: String, _ text: String) -> String {
     func retract(_ item: NativeMessage) async {
         do {
             let response: NativeMessageWrite = try await api.json("/messages/retract", ["seq": item.seq])
+            if let photo = item.photo { forgetNativePhoto(photo.url, token: token) }
             revoked.insert(item.seq)
             merge([response.message])
         } catch { status = error.localizedDescription }
@@ -283,7 +333,12 @@ private func caption(_ kind: String, _ text: String) -> String {
         payload["id"] = id.lowercased()
         if let reply = reply { payload["replyTo"] = reply }
         do {
-            let result: NativeMessageWrite = try await api.json(path, payload)
+            let connection = api
+            let result: NativeMessageWrite = try await connection.json(path, payload)
+            guard connection.token == token else { return false }
+            if let data = data, let photo = result.message.photo {
+                await NativePhotoCache.shared.store(data, token: connection.token, path: photo.url)
+            }
             retry = nil
             merge([result.message])
             return true
@@ -294,13 +349,15 @@ private func caption(_ kind: String, _ text: String) -> String {
         }
     }
 
-    func saveAnniversary(_ date: Date) async {
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = TimeZone(secondsFromGMT: 8 * 3600)
-        format.dateFormat = "yyyy-MM-dd"
-        do { let state: NativeState = try await api.json("/state", ["anniversary": format.string(from: date)]); merge(state) }
-        catch { status = error.localizedDescription }
+    func saveAnniversary(_ date: Date) async -> Bool {
+        do {
+            let state: NativeState = try await api.json("/state", ["anniversary": NativeAnniversary.encode(date)])
+            merge(state)
+            return true
+        } catch {
+            status = error.localizedDescription
+            return false
+        }
     }
 
     private func begin() {
@@ -316,7 +373,7 @@ private func caption(_ kind: String, _ text: String) -> String {
                 if !paired {
                     let room: NativeRoom = try await connection.json("/room")
                     guard !Task.isCancelled else { return }
-                    role = room.role; paired = room.paired; invite = room.invite
+                    paired = room.paired; invite = room.invite
                     if !paired { try await Task.sleep(nanoseconds: 4_000_000_000); continue }
                 }
                 let path = roomState == nil ? "/messages" : "/messages?after=\(cursor)&wait=18&state=\(roomState?.version ?? 0)"
@@ -328,6 +385,9 @@ private func caption(_ kind: String, _ text: String) -> String {
                 while retractionVersion < (result.state.retractionVersion ?? 0) {
                     let history: NativeRetractions = try await connection.json("/retractions?after=\(retractionVersion)")
                     guard !Task.isCancelled else { return }
+                    for item in messages where history.retractions.contains(item.seq) {
+                        if let photo = item.photo { forgetNativePhoto(photo.url, token: connection.token) }
+                    }
                     revoked.formUnion(history.retractions)
                     guard history.version > retractionVersion else { break }
                     retractionVersion = history.version
@@ -337,8 +397,10 @@ private func caption(_ kind: String, _ text: String) -> String {
             } catch let error as NativeError where error.status == 401 {
                 guard !Task.isCancelled, token == connection.token else { return }
                 UserDefaults.standard.removeObject(forKey: HeartNativeSession.tokenKey)
-                token = ""; invite = nil; paired = false; role = nil; messages = []; polling = nil
+                nativePhotoThumbs.removeAllObjects()
+                token = ""; invite = nil; paired = false; messages = []; polling = nil
                 status = error.localizedDescription
+                Task { await NativePhotoCache.shared.removeSession(connection.token) }
                 return
             } catch {
                 guard !Task.isCancelled else { return }
@@ -352,7 +414,12 @@ private func caption(_ kind: String, _ text: String) -> String {
     private func merge(_ arrived: [NativeMessage]) {
         guard !arrived.isEmpty else { return }
         var bySequence = Dictionary(uniqueKeysWithValues: messages.map { ($0.seq, $0) })
-        for message in arrived { bySequence[message.seq] = message }
+        for message in arrived {
+            if message.kind == "retracted", let photo = bySequence[message.seq]?.photo {
+                forgetNativePhoto(photo.url, token: token)
+            }
+            bySequence[message.seq] = message
+        }
         messages = bySequence.values.sorted { $0.seq < $1.seq }
     }
 
@@ -381,8 +448,9 @@ struct HeartNativeRoot: View {
     @State private var preview: NativeImage?
     @State private var wallPhoto: UIImage?
     @State private var anniversary = Date()
+    @State private var editingAnniversary = false
+    @State private var savingAnniversary = false
     @State private var photoRefresh = 0
-    @State private var cache = NSCache<NSString, UIImage>()
 
     private enum Tab: String, CaseIterable {
         case chat = "聊天", photos = "照片", home = "小家", settings = "设置"
@@ -403,11 +471,15 @@ struct HeartNativeRoot: View {
             if model.paired {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if !composing { navigation }
-            } else { onboarding }
+            } else { onboarding.frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .background(paper.ignoresSafeArea())
+        .background {
+            LinearGradient(colors: [card, paper, lavender.opacity(0.75)], startPoint: .top, endPoint: .bottom)
+                .ignoresSafeArea()
+        }
         .foregroundColor(ink)
-        .accentColor(berry)
+        .tint(berry)
+        .preferredColorScheme(.light)
         .task { model.importSession(); readWallpaper() }
         .onChange(of: phase) { value in
             model.foreground(value == .active)
@@ -445,26 +517,33 @@ struct HeartNativeRoot: View {
         case .settings: settings
         case .home:
             NativeGame(token: model.token) { tab = .photos; photoTab = .meals }
-                .ignoresSafeArea(edges: .top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
     private var navigation: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 5) {
             ForEach(Tab.allCases, id: \.self) { destination in
                 Button {
                     if destination != .chat { composing = false; audio.cancel(); model.typingChanged("") }
                     tab = destination
                 } label: {
                     VStack(spacing: 4) {
-                        Image(systemName: destination.symbol).font(.system(size: 21, weight: .medium))
-                        Text(destination.rawValue).font(.caption2.weight(.semibold))
-                    }.padding(.vertical, 8).frame(maxWidth: .infinity)
-                        .foregroundColor(tab == destination ? berry : ink.opacity(0.6))
-                        .background(tab == destination ? blush : Color.clear, in: RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(.plain)
+                        Image(systemName: destination.symbol).font(.system(size: 19, weight: .semibold)).accessibilityHidden(true)
+                        Text(destination.rawValue).font(.caption.weight(.medium))
+                    }
+                    .padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 46)
+                    .foregroundColor(tab == destination ? berry : ink.opacity(0.70))
+                    .background(tab == destination ? blush : Color.clear, in: RoundedRectangle(cornerRadius: 15))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(tab == destination ? .isSelected : [])
             }
-        }.padding(.horizontal, 13).padding(.vertical, 5).background(card)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 6)
+        .background(alignment: .top) { card.ignoresSafeArea(edges: .bottom) }
+        .overlay(alignment: .top) { Rectangle().fill(border).frame(height: 1) }
     }
 
     private var onboarding: some View {
@@ -491,15 +570,17 @@ struct HeartNativeRoot: View {
 
     private var chat: some View {
         VStack(spacing: 0) {
-            if model.reconnecting || model.roomState?.peerTyping == true {
-                Text(model.reconnecting ? "正在重连…" : "对方正在输入…").font(.caption).padding(5)
-            }
+            let status = model.reconnecting ? "正在重连…" : model.roomState?.peerTyping == true ? "\(NativeMember.peer)正在输入…" : nil
+            screenTitle("聊天", subtitle: status ?? "和\(NativeMember.peer)的聊天", symbol: "bubble.left.and.bubble.right")
+                .padding(.horizontal, 16).padding(.top, 7).padding(.bottom, 10)
+                .background(card)
+                .overlay(alignment: .bottom) { Rectangle().fill(border).frame(height: 1) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: spacing) {
                         if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
                         if model.messages.isEmpty {
-                            Text("想说的话，发在这里。").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
+                            Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
                         }
                         ForEach(model.messages, id: \.seq) { item in
                             bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
@@ -510,8 +591,25 @@ struct HeartNativeRoot: View {
                     .onChange(of: model.messages.last?.seq) { _ in
                         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                     }
-            }.background { chatWallpaper.clipped() }
+            }
+            .background { chatWallpaper.clipped() }
+            .clipped()
             composer
+        }
+    }
+
+    private func screenTitle(_ title: String, subtitle: String? = nil, symbol: String? = nil) -> some View {
+        HStack(spacing: 10) {
+            if let symbol = symbol {
+                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(berry).frame(width: 38, height: 38)
+                    .background(blush, in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
+                if let subtitle = subtitle { Text(subtitle).font(.caption).foregroundColor(ink.opacity(0.72)) }
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -523,8 +621,8 @@ struct HeartNativeRoot: View {
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height).clipped().opacity(1-transparency)
                 } else if wallpaper != "plain" {
-                    let tone: Color = wallpaper == "moon" ? Color.indigo : wallpaper == "leaf" ? Color.green : Color.pink
-                    LinearGradient(colors: [tone.opacity(0.23), paper], startPoint: .topLeading, endPoint: .bottomTrailing).opacity(1-transparency)
+                    let tone = wallpaper == "moon" ? lavender : wallpaper == "leaf" ? Color.green.opacity(0.12) : blush
+                    LinearGradient(colors: [tone, paper], startPoint: .topLeading, endPoint: .bottomTrailing).opacity(1-transparency)
                 }
             }
         }
@@ -540,7 +638,7 @@ struct HeartNativeRoot: View {
                         .lineLimit(1).font(.caption).padding(5).background(berry.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
                 }
                 if !revoked, let file = item.photo {
-                    NativeRemotePhoto(file: file, token: model.token, cache: cache) { preview = NativeImage(image: $0) }
+                    NativeRemotePhoto(file: file, token: model.token) { preview = NativeImage(image: $0) }
                         .frame(maxWidth: 212, maxHeight: 212)
                 } else if !revoked, let voice = item.voice {
                     Button {
@@ -555,11 +653,12 @@ struct HeartNativeRoot: View {
                         .foregroundColor(revoked ? ink.opacity(0.55) : ink).textSelection(.enabled)
                 }
                 if item.mine && !revoked {
-                    Text((model.roomState?.peerRead ?? 0) >= item.seq ? "已读" : "已发送").font(.system(size: 9)).foregroundColor(ink.opacity(0.58))
+                    Text((model.roomState?.peerRead ?? 0) >= item.seq ? "已读" : "已发送").font(.caption2).foregroundColor(ink.opacity(0.67))
                 }
             }
-            .padding(.horizontal, 9).padding(.vertical, 6)
-            .background(item.mine ? blush : card, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 11).padding(.vertical, 7)
+            .background(item.mine ? blush : card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(border) }
             .contextMenu {
                 if !revoked {
                     Button { quoted = item; composing = true } label: { Label("引用", systemImage: "arrowshape.turn.up.left") }
@@ -587,25 +686,35 @@ struct HeartNativeRoot: View {
                     Button("取消") { audio.cancel() }.font(.caption)
                 }
             }
-            HStack(spacing: 9) {
+            HStack(spacing: 5) {
                 Button {
                     Task { if await model.send(reply: quoted?.seq, miss: true) { quoted = nil } }
-                } label: { Image(systemName: "heart.fill") }.accessibilityLabel("想你了")
+                } label: { composerIcon("heart.fill") }.accessibilityLabel("想你了")
                 Menu {
                     Button { openPicker(.chat, camera: false) } label: { Label("从相册选", systemImage: "photo") }
                     Button { openPicker(.chat, camera: true) } label: { Label("拍照", systemImage: "camera") }
-                } label: { Image(systemName: "photo").accessibilityLabel("发送照片") }
+                } label: { composerIcon("photo").accessibilityLabel("发送照片") }
                 Button {
                     if audio.recording { audio.finish() }
                     else { recordVoice() }
-                } label: { Image(systemName: audio.recording ? "stop.circle.fill" : "mic") }
+                } label: { composerIcon(audio.recording ? "stop.circle.fill" : "mic") }
                     .accessibilityLabel(audio.recording ? "结束录音" : "录音")
-                TextField("说点什么…", text: $draft).focused($composing).textFieldStyle(.roundedBorder)
+                TextField("说点什么…", text: $draft).focused($composing)
+                    .padding(.horizontal, 11).frame(minHeight: 40)
+                    .background(paper, in: RoundedRectangle(cornerRadius: 13))
+                    .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(border).allowsHitTesting(false) }
                     .onChange(of: draft) { model.typingChanged($0) }.onSubmit(sendDraft)
                 Button("发送", action: sendDraft).buttonStyle(.borderedProminent)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
             }.font(.system(size: 16, weight: .medium))
-        }.padding(10).background(card)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8).background(card)
+        .overlay(alignment: .top) { Rectangle().fill(border).frame(height: 1) }
+    }
+
+    private func composerIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol).frame(width: 35, height: 44)
+            .foregroundColor(berry).contentShape(Rectangle())
     }
 
     private func sendDraft() {
@@ -634,17 +743,18 @@ struct HeartNativeRoot: View {
     }
 
     private var photos: some View {
-        VStack(spacing: 7) {
+        VStack(spacing: 8) {
+            screenTitle("照片").padding(.horizontal, 16).padding(.top, 6)
             Picker("照片功能", selection: $photoTab) {
                 Text("吃饭打卡").tag(PhotoTab.meals)
                 Text("私密相册").tag(PhotoTab.vault)
-            }.pickerStyle(.segmented).padding(.horizontal, 14).padding(.top, 6)
+            }.pickerStyle(.segmented).padding(.horizontal, 16)
             if photoTab == .meals {
-                NativeMealScreen(api: model.api, cache: cache, refresh: photoRefresh, ownRole: model.role, choose: { slot, prior, camera in
+                NativeMealScreen(api: model.api, refresh: photoRefresh, choose: { slot, prior, camera in
                     openPicker(.meal(slot, prior), camera: camera)
                 }, open: { preview = NativeImage(image: $0) })
             } else {
-                NativeVaultScreen(api: model.api, cache: cache, refresh: photoRefresh,
+                NativeVaultScreen(api: model.api, refresh: photoRefresh,
                                   add: { openPicker(.vault, camera: false) }, open: { preview = NativeImage(image: $0) })
             }
         }
@@ -652,10 +762,11 @@ struct HeartNativeRoot: View {
 
     private var settings: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 13) {
-                Text("设置").font(.title2.weight(.semibold))
+            VStack(alignment: .leading, spacing: 14) {
+                screenTitle("设置", subtitle: "当前身份 · \(NativeMember.own)")
+                anniversaryCard
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("聊天外观").font(.headline)
+                    Label("聊天外观", systemImage: "paintpalette").font(.headline)
                     Text("消息字号 \(Int(fontSize))")
                     Slider(value: $fontSize, in: 12...18, step: 1).accessibilityLabel("消息字号")
                     Text("气泡间距 \(Int(spacing))")
@@ -667,21 +778,57 @@ struct HeartNativeRoot: View {
                     Button { openPicker(.wallpaper, camera: false) } label: { Label("从相册选壁纸", systemImage: "photo.on.rectangle") }
                     Text("壁纸透明度 \(Int(transparency*100))%")
                     Slider(value: $transparency, in: 0...1, step: 0.01).accessibilityLabel("壁纸透明度")
-                }.padding(14).background(card, in: RoundedRectangle(cornerRadius: 14))
+                }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
+                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(border) }
                 permissions
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("我们的纪念日").font(.headline)
-                    if let current = model.roomState?.anniversary { Text(current) }
-                    DatePicker("选择纪念日", selection: $anniversary, in: ...Date(), displayedComponents: .date)
-                    Button("保存纪念日") { Task { await model.saveAnniversary(anniversary) } }
-                }.padding(14).background(card, in: RoundedRectangle(cornerRadius: 14))
-            }.padding(15)
+            }.padding(.horizontal, 16).padding(.vertical, 8)
         }
+    }
+
+    private var anniversaryCard: some View {
+        let current = NativeAnniversary.parse(model.roomState?.anniversary)
+        return VStack(alignment: .leading, spacing: 12) {
+            Label("纪念日", systemImage: "heart.fill").font(.headline).foregroundColor(berry)
+                .accessibilityAddTraits(.isHeader)
+            if let current = current {
+                Text("在一起的第 \(NativeAnniversary.days(since: current)) 天")
+                    .font(.title.weight(.bold).monospacedDigit())
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(NativeAnniversary.display(current)).font(.subheadline).foregroundColor(ink.opacity(0.76))
+            } else {
+                Text("还未设置纪念日").font(.title3.weight(.semibold))
+            }
+            if editingAnniversary {
+                DatePicker("纪念日日期", selection: $anniversary, in: ...Date(), displayedComponents: .date)
+                    .environment(\.calendar, NativeAnniversary.calendar)
+                    .environment(\.timeZone, NativeAnniversary.calendar.timeZone)
+                HStack {
+                    Button("保存纪念日") {
+                        savingAnniversary = true
+                        Task {
+                            if await model.saveAnniversary(anniversary) { editingAnniversary = false }
+                            savingAnniversary = false
+                        }
+                    }.buttonStyle(.borderedProminent)
+                    Button("取消") { editingAnniversary = false }.buttonStyle(.bordered)
+                }.disabled(savingAnniversary)
+            } else {
+                Button {
+                    anniversary = current ?? Date()
+                    editingAnniversary = true
+                } label: { Label(current == nil ? "设置纪念日" : "修改纪念日", systemImage: "pencil") }
+                .buttonStyle(.bordered)
+            }
+        }
+        .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+        .background(LinearGradient(colors: [blush, card, lavender], startPoint: .topLeading, endPoint: .bottomTrailing),
+                    in: RoundedRectangle(cornerRadius: 22))
+        .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(berry.opacity(0.15)) }
     }
 
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("系统权限").font(.headline)
+            Label("系统权限", systemImage: "slider.horizontal.3").font(.headline)
             Button {
                 pushMessage = "正在检查通知权限…"
                 NotificationCenter.default.post(name: HeartNativeSession.pushRequest, object: nil)
@@ -697,7 +844,9 @@ struct HeartNativeRoot: View {
                 model.status = allowed ? "相机权限已开启。" : "请在系统设置中允许相机。"
             } } label: { Label("相机权限", systemImage: "camera") }
             Button("打开系统设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
-        }.padding(14).frame(maxWidth: .infinity, alignment: .leading).background(card, in: RoundedRectangle(cornerRadius: 14))
+        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(card, in: RoundedRectangle(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(border) }
     }
 
     private func cameraPermission() async -> Bool {
@@ -729,17 +878,24 @@ struct HeartNativeRoot: View {
                     try bytes.write(to: wallpaperURL(), options: [.atomic, .completeFileProtection])
                     wallpaper = "photo"; wallPhoto = UIImage(data: bytes)
                 case .vault:
+                    let connection = model.api
                     let id = UUID().uuidString.lowercased()
-                    let file = try HeartNativeSession.album(model.token).appendingPathComponent(id).appendingPathExtension("jpg")
+                    let file = try HeartNativeSession.album(connection.token).appendingPathComponent(id).appendingPathExtension("jpg")
                     try bytes.write(to: file, options: [.atomic, .completeFileProtection])
                     photoRefresh += 1
-                    do { let _: NativeVaultWrite = try await model.api.json("/vault", ["id": id, "mime": "image/jpeg", "data": bytes.base64EncodedString()]) }
+                    do {
+                        let uploaded: NativeVaultWrite = try await connection.json("/vault", ["id": id, "mime": "image/jpeg", "data": bytes.base64EncodedString()])
+                        await NativePhotoCache.shared.store(bytes, token: connection.token, path: uploaded.photo.url)
+                    }
                     catch { model.status = "照片已存在本机，云备份可以稍后再试。" }
                     photoRefresh += 1
                 case let .meal(slot, replace):
+                    let connection = model.api
                     var payload = ["id": UUID().uuidString.lowercased(), "meal": slot, "mime": "image/jpeg", "data": bytes.base64EncodedString()]
                     if let replace = replace { payload["replaceId"] = replace }
-                    let _: NativeMealWrite = try await model.api.json("/meals", payload)
+                    let uploaded: NativeMealWrite = try await connection.json("/meals", payload)
+                    if let replace = replace { forgetNativePhoto("/heart-note/api/meals/photos/\(replace)", token: connection.token) }
+                    await NativePhotoCache.shared.store(bytes, token: connection.token, path: uploaded.meal.photo.url)
                     photoRefresh += 1
                 }
             } catch { model.status = error.localizedDescription }
@@ -834,31 +990,82 @@ private struct NativeCamera: UIViewControllerRepresentable {
 private struct NativeRemotePhoto: View {
     let file: NativeFile
     let token: String
-    let cache: NSCache<NSString, UIImage>
+    var fillsCell = false
     let show: (UIImage) -> Void
-    @State private var image: UIImage?
+    @State private var loaded: (key: String, image: UIImage)?
     @State private var failed = false
+    @State private var opening = false
+
+    private var key: String { NativePhotoCache.key(token: token, path: file.url) }
+    private var image: UIImage? { loaded?.key == key ? loaded?.image : nativePhotoThumbs.object(forKey: key as NSString) }
+
     var body: some View {
-        Button { if let image = image { show(image) } else { Task { await load() } } } label: {
-            if let image = image {
-                Image(uiImage: image).resizable().scaledToFit()
-                    .frame(maxWidth: 230, maxHeight: 220).clipShape(RoundedRectangle(cornerRadius: 8))
-            } else {
-                Label(failed ? "重试照片" : "加载照片…", systemImage: "photo").font(.caption)
-                    .padding(9)
+        Button {
+            Task { if image == nil { await load() } else { await open() } }
+        } label: {
+            Group {
+                if let image = image {
+                    if fillsCell {
+                        GeometryReader { geometry in
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                        }
+                    } else {
+                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 212, maxHeight: 212)
+                    }
+                } else {
+                    Label(failed ? "重试照片" : "加载中…", systemImage: "photo").font(.caption)
+                        .frame(maxWidth: fillsCell ? .infinity : 145, minHeight: 48)
+                        .padding(.horizontal, 4)
+                }
             }
-        }.buttonStyle(.plain).accessibilityLabel(image == nil ? "加载照片" : "查看照片")
-            .task(id: token + file.url) { await load() }
+            .background(lavender, in: RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .disabled(opening)
+        .accessibilityLabel(image == nil ? (failed ? "重试照片" : "加载照片") : "查看照片")
+        .task(id: key) { await load() }
     }
+
+    private func bytes() async throws -> Data {
+        let connection = NativeAPI(token: token)
+        let path = file.url
+        return try await NativePhotoCache.shared.data(token: token, path: path) { try await connection.file(path) }
+    }
+
     private func load() async {
-        let key = (token + "|" + file.url) as NSString
-        if let cached = cache.object(forKey: key) { image = cached; return }
+        guard image == nil else { return }
+        let identity = key
+        failed = false
         do {
-            let data = try await NativeAPI(token: token).file(file.url)
-            guard !Task.isCancelled, let fetched = UIImage(data: data) else { return }
-            cache.setObject(fetched, forKey: key)
-            image = fetched; failed = false
+            let data = try await bytes()
+            guard !Task.isCancelled else { return }
+            guard let fetched = await Task.detached(priority: .userInitiated, operation: {
+                NativePhotoCache.thumbnail(data, maxPixels: 760)
+            }).value else {
+                await NativePhotoCache.shared.remove(token: token, path: file.url)
+                throw URLError(.cannotDecodeContentData)
+            }
+            guard !Task.isCancelled else { return }
+            let cost = fetched.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
+            nativePhotoThumbs.setObject(fetched, forKey: identity as NSString, cost: cost)
+            loaded = (identity, fetched)
         } catch { if !Task.isCancelled { failed = true } }
+    }
+
+    private func open() async {
+        guard !opening else { return }
+        opening = true
+        defer { opening = false }
+        do {
+            let data = try await bytes()
+            if let original = UIImage(data: data) { show(original) }
+        } catch {
+            loaded = nil
+            nativePhotoThumbs.removeObject(forKey: key as NSString)
+            failed = true
+        }
     }
 }
 
@@ -946,13 +1153,16 @@ private struct NativeGame: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
     func makeUIView(context: Context) -> WKWebView {
         let preferences = WKWebViewConfiguration()
-        preferences.websiteDataStore = .nonPersistent()
+        preferences.websiteDataStore = .default()
         preferences.ignoresViewportScaleLimits = false
         let view = WKWebView(frame: .zero, configuration: preferences)
         view.navigationDelegate = context.coordinator
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.scrollView.pinchGestureRecognizer?.isEnabled = false
-        view.load(URLRequest(url: origin, cachePolicy: .reloadIgnoringLocalCacheData))
+        view.load(URLRequest(url: origin, cachePolicy: .useProtocolCachePolicy))
         return view
     }
     func updateUIView(_ view: WKWebView, context: Context) {
@@ -969,7 +1179,7 @@ private struct NativeGame: UIViewRepresentable {
         func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { publish(view) }
         func publish(_ view: WKWebView) {
             guard view.url == owner.origin, HeartNativeSession.valid(owner.token) else { return }
-            view.evaluateJavaScript("window.heartHomeNative && window.heartHomeNative('\(owner.token)')")
+            view.evaluateJavaScript("window.heartHomeNative && window.heartHomeNative('\(owner.token)', 'ios')")
         }
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -982,9 +1192,7 @@ private struct NativeGame: UIViewRepresentable {
 
 private struct NativeMealScreen: View {
     let api: NativeAPI
-    let cache: NSCache<NSString, UIImage>
     let refresh: Int
-    let ownRole: Int?
     let choose: (String, String?, Bool) -> Void
     let open: (UIImage) -> Void
     @State private var today = ""
@@ -996,17 +1204,21 @@ private struct NativeMealScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack { Text("今天吃什么").font(.headline); Spacer(); Text(today).font(.caption) }
+                HStack {
+                    Text("今日打卡").font(.headline).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Text(today).font(.caption).foregroundColor(ink.opacity(0.72))
+                }
                 if !message.isEmpty { Text(message).font(.caption) }
                 HStack(alignment: .top, spacing: 9) {
-                    memberCard(role: 1, name: "超超", day: today, editable: true)
-                    memberCard(role: 2, name: "萱萱", day: today, editable: true)
+                    memberCard(mine: true, day: today, editable: true)
+                    memberCard(mine: false, day: today, editable: true)
                 }
                 ForEach(Array(Set(entries.filter { $0.date != today }.map(\.date))).sorted(by: >), id: \.self) { day in
-                    Text(day).font(.headline).padding(.top, 5)
+                    Text(day).font(.headline).padding(.top, 5).accessibilityAddTraits(.isHeader)
                     HStack(alignment: .top, spacing: 9) {
-                        memberCard(role: 1, name: "超超", day: day, editable: false)
-                        memberCard(role: 2, name: "萱萱", day: day, editable: false)
+                        memberCard(mine: true, day: day, editable: false)
+                        memberCard(mine: false, day: day, editable: false)
                     }
                 }
                 if let before = before { Button("查看更早记录") { Task { await load(before) } }.buttonStyle(.bordered) }
@@ -1014,33 +1226,34 @@ private struct NativeMealScreen: View {
         }.task(id: refresh) { await load(nil) }.refreshable { await load(nil) }
     }
 
-    private func memberCard(role: Int, name: String, day: String, editable: Bool) -> some View {
-        let mine = ownRole == role
+    private func memberCard(mine: Bool, day: String, editable: Bool) -> some View {
+        let name = NativeMember.name(mine: mine)
         let canEdit = mine && editable && !day.isEmpty
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(name).font(.subheadline.weight(.semibold))
                 Spacer()
-                if mine { Text("我").font(.caption2).foregroundColor(berry) }
+                if mine { Text("我").font(.caption2.weight(.semibold)).foregroundColor(berry)
+                    .padding(.horizontal, 7).padding(.vertical, 3).background(blush, in: Capsule()) }
             }
             ForEach(slots, id: \.0) { slot in
                 VStack(alignment: .leading, spacing: 4) {
                     Text(slot.1).font(.caption.weight(.semibold))
-                    mealCell(ownRole.flatMap { _ in entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine } },
+                    mealCell(entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine },
                              slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit)
                 }
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(card, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(mine ? berry.opacity(0.30) : ink.opacity(0.15)))
+        .background(mine ? blush.opacity(0.34) : lavender.opacity(0.44), in: RoundedRectangle(cornerRadius: 17))
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(mine ? berry.opacity(0.19) : border) }
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 
     @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool) -> some View {
         if let entry = entry {
             ZStack(alignment: .bottomTrailing) {
-                NativeRemotePhoto(file: entry.photo, token: api.token, cache: cache, show: open)
+                NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, show: open)
                     .frame(maxWidth: .infinity).frame(height: 94).accessibilityLabel(label + "照片")
                 if canEdit {
                     Menu {
@@ -1065,14 +1278,17 @@ private struct NativeMealScreen: View {
             }.accessibilityLabel("添加" + label + "打卡").frame(maxWidth: .infinity)
         } else {
             Text("还没打卡").font(.caption).foregroundColor(ink.opacity(0.55))
-                .frame(maxWidth: .infinity, minHeight: 94).background(blush.opacity(0.38), in: RoundedRectangle(cornerRadius: 11))
+                .frame(maxWidth: .infinity, minHeight: 94).background(card, in: RoundedRectangle(cornerRadius: 11))
         }
     }
 
     private func remove(_ id: String) async {
         do {
             let result: NativeRemove = try await api.json("/meals/remove", ["id": id])
-            if result.removed == true { await load(nil) }
+            if result.removed == true {
+                forgetNativePhoto("/heart-note/api/meals/photos/\(id)", token: api.token)
+                await load(nil)
+            }
         } catch { message = error.localizedDescription }
     }
 
@@ -1089,7 +1305,6 @@ private struct NativeMealScreen: View {
 
 private struct NativeVaultScreen: View {
     let api: NativeAPI
-    let cache: NSCache<NSString, UIImage>
     let refresh: Int
     let add: () -> Void
     let open: (UIImage) -> Void
@@ -1103,31 +1318,38 @@ private struct NativeVaultScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("你们的私密相册").font(.headline)
-                    Spacer()
-                    Button(action: add) { Label("从相册添加", systemImage: "plus") }.buttonStyle(.borderedProminent)
+            VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Label("双人相册", systemImage: "photo.on.rectangle").font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button(action: add) { Label("添加照片", systemImage: "plus") }.buttonStyle(.borderedProminent)
+                    }
+                    Text("照片只对超超和萱萱可见。未备份的照片保存在本机。")
+                        .foregroundColor(ink.opacity(0.72)).font(.caption)
                 }
-                Text("云端照片只对配对的两个人可见。未备份的照片留在本机。").foregroundColor(ink.opacity(0.66)).font(.caption)
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(card, in: RoundedRectangle(cornerRadius: 17))
+                .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(border) }
                 if !message.isEmpty { Text(message).font(.caption) }
                 if !local.isEmpty {
-                    HStack { Text("本机").font(.headline); Spacer(); Button("备份本机照片") { Task { await backup() } }.disabled(busy) }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
+                    HStack {
+                        Text("本机照片").font(.headline).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("备份本机照片") { Task { await backup() } }.buttonStyle(.bordered).disabled(busy)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
                         ForEach(local, id: \.self) { file in
-                            if let bytes = try? Data(contentsOf: file), let image = UIImage(data: bytes) {
-                                Button { open(image) } label: { Image(uiImage: image).resizable().scaledToFit().frame(height: 92) }
-                                    .buttonStyle(.plain)
-                                    .contextMenu {
-                                        Button("删除照片", role: .destructive) { itemToDelete = DeleteItem(id: file.deletingPathExtension().lastPathComponent, local: file) }
-                                    }
-                            }
+                            NativeLocalPhoto(url: file, show: open).frame(height: 95)
+                                .contextMenu {
+                                    Button("删除照片", role: .destructive) { itemToDelete = DeleteItem(id: file.deletingPathExtension().lastPathComponent, local: file) }
+                                }
                         }
                     }
                 }
                 if !cloud.isEmpty {
-                    Text("双人云相册").font(.headline)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
+                    Text("云端照片").font(.headline).accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
                         ForEach(cloud, id: \.seq) { item in
                             if item.mine != false {
                                 remotePhoto(item)
@@ -1149,6 +1371,7 @@ private struct NativeVaultScreen: View {
                 Button("删除", role: .destructive) { Task {
                     do {
                         let _: NativeRemove = try await api.json("/vault/remove", ["id": item.id])
+                        forgetNativePhoto("/heart-note/api/vault/photos/\(item.id)", token: api.token)
                         if let path = item.local { try FileManager.default.removeItem(at: path) }
                         await load()
                     } catch { message = error.localizedDescription }
@@ -1158,9 +1381,9 @@ private struct NativeVaultScreen: View {
     }
 
     private func remotePhoto(_ item: NativeVaultPhoto) -> some View {
-        VStack(spacing: 2) {
-            NativeRemotePhoto(file: item.file, token: api.token, cache: cache, show: open).frame(height: 92)
-            Text(item.mine == false ? "对方上传" : "我上传").font(.caption2).foregroundColor(ink.opacity(0.65))
+        VStack(spacing: 5) {
+            NativeRemotePhoto(file: item.file, token: api.token, fillsCell: true, show: open).frame(height: 95)
+            if let mine = item.mine { Text("\(NativeMember.name(mine: mine))上传").font(.caption2).foregroundColor(ink.opacity(0.72)) }
         }
     }
 
@@ -1194,10 +1417,44 @@ private struct NativeVaultScreen: View {
         for file in local where !cloud.contains(where: { $0.mine != false && $0.id == file.deletingPathExtension().lastPathComponent }) {
             do {
                 let data = try Data(contentsOf: file)
-                let _: NativeVaultWrite = try await api.json("/vault", ["id": file.deletingPathExtension().lastPathComponent, "mime": "image/jpeg", "data": data.base64EncodedString()])
+                let uploaded: NativeVaultWrite = try await api.json("/vault", ["id": file.deletingPathExtension().lastPathComponent, "mime": "image/jpeg", "data": data.base64EncodedString()])
+                await NativePhotoCache.shared.store(data, token: api.token, path: uploaded.photo.url)
             } catch { failures += 1 }
         }
         await load()
         message = failures == 0 ? "本机照片已备份。" : "有 \(failures) 张没能备份，请稍后再试。"
+    }
+}
+
+private struct NativeLocalPhoto: View {
+    let url: URL
+    let show: (UIImage) -> Void
+    @State private var thumbnail: UIImage?
+
+    var body: some View {
+        Button {
+            if let data = try? Data(contentsOf: url), let image = UIImage(data: data) { show(image) }
+        } label: {
+            GeometryReader { geometry in
+                if let thumbnail = thumbnail {
+                    Image(uiImage: thumbnail).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                } else {
+                    Image(systemName: "photo").frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(lavender, in: RoundedRectangle(cornerRadius: 10))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看本机照片")
+        .task(id: url) {
+            let location = url
+            let image = await Task.detached(priority: .userInitiated) {
+                guard let data = try? Data(contentsOf: location) else { return nil as UIImage? }
+                return NativePhotoCache.thumbnail(data, maxPixels: 380)
+            }.value
+            if !Task.isCancelled { thumbnail = image }
+        }
     }
 }

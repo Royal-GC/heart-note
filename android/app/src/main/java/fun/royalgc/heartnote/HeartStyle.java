@@ -6,6 +6,7 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -14,14 +15,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 final class HeartStyle {
-    static final int PAPER = 0xFFFFF6EF;
+    static final int PAPER = 0xFFFFF7F0;
     static final int CARD = 0xFFFFFCF8;
-    static final int INK = 0xFF4B2935;
-    static final int MUTED = 0xFF77525E;
-    static final int WINE = 0xFF8B3150;
+    static final int INK = 0xFF412A36;
+    static final int MUTED = 0xFF765969;
+    static final int WINE = 0xFF8E3456;
     static final int WINE_INK = 0xFF6C233D;
-    static final int LINE = 0xFFEBD5D3;
-    static final int BLUSH = 0xFFF8E2E4;
+    static final int LINE = 0xFFEEDBD9;
+    static final int BLUSH = 0xFFF8E0E6;
+    static final int LAVENDER = 0xFFEFE3F2;
     private final Context context;
 
     HeartStyle(Context context) { this.context = context; }
@@ -38,13 +40,31 @@ final class HeartStyle {
         return label;
     }
 
+    TextView pageTitle(String text) {
+        TextView title = label(text, 28, INK);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        return title;
+    }
+
+    TextView sectionTitle(String text) {
+        TextView title = label(text, 16, INK);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
+        return title;
+    }
+
+    RippleDrawable selection(int color, int radius, int stroke) {
+        return new RippleDrawable(ColorStateList.valueOf(0x228E3456), surface(color, radius, stroke), null);
+    }
+
     TextView button(String text, boolean primary, Runnable action) {
         TextView button = label(text, 14, primary ? Color.WHITE : WINE);
         button.setGravity(Gravity.CENTER);
         button.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         button.setPadding(dp(8), dp(5), dp(8), dp(5));
         button.setMinHeight(dp(48));
-        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x30FFFFFF : 0x22943150),
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x30FFFFFF : 0x228E3456),
                 surface(primary ? WINE : CARD, 16, primary ? 0 : LINE), null));
         button.setOnClickListener(view -> action.run());
         button.setFocusable(true);

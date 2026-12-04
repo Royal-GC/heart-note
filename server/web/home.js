@@ -28,9 +28,13 @@
       <div class="house-stage">
         <canvas width="${W}" height="${H}" aria-label="俯视小屋，可用下方房间按钮进入房间"></canvas>
       </div>
-      <header class="house-head"><div><h2>我们的小家</h2><div class="house-room-location" aria-live="polite"></div></div><button type="button" data-command="wardrobe" aria-pressed="false">换造型</button></header>
-      <button class="house-overview" type="button" data-command="overview" aria-pressed="true">拉近看看</button>
-      <nav class="house-rooms" aria-label="房间"></nav>
+      <header class="house-head">
+        <div><h2>我们的小家</h2><p class="house-room-location" aria-live="polite"></p></div>
+        <div class="house-view-actions">
+          <button type="button" data-command="wardrobe" aria-pressed="false">换造型</button>
+          <button type="button" data-command="overview" aria-pressed="true">拉近看看</button>
+        </div>
+      </header>
       <section class="house-controls">
         <div class="house-status" role="status"></div>
         <div class="house-tools">
@@ -40,6 +44,7 @@
           <button type="button" data-command="water">给花浇水</button>
         </div>
         <div class="house-drawer" hidden></div>
+        <nav class="house-rooms" aria-label="房间"></nav>
       </section>
     </div>`;
   const canvas = target.querySelector('canvas');
@@ -52,6 +57,7 @@
   const prop = (name) => target.querySelector(`[data-command="${name}"]`);
   let active = false;
   let credential = '';
+  let nativePlatform = '';
   let model = null;
   let currentRoom = 'living';
   let panel = '';
@@ -225,6 +231,12 @@
     ctx.fillStyle=color; ctx.textAlign='center'; ctx.fillText(text,x,y+2);
   }
 
+  function memberName(role) {
+    if (nativePlatform === 'ios') return role === model.role ? '超超' : '萱萱';
+    if (nativePlatform === 'android') return role === model.role ? '萱萱' : '超超';
+    return role === '1' ? '超超' : '萱萱';
+  }
+
   function draw(at = performance.now()) {
     if (!ctx) return;
     const bounds=canvas.getBoundingClientRect();
@@ -235,7 +247,7 @@
     ctx.setTransform(pixelRatio,0,0,pixelRatio,0,0);
     ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality='high';
     const gradient=ctx.createLinearGradient(0,0,bounds.width,bounds.height);
-    gradient.addColorStop(0,'#fff3df'); gradient.addColorStop(.55,'#f8dfd2'); gradient.addColorStop(1,'#dfe0f4');
+    gradient.addColorStop(0,'#fff7ea'); gradient.addColorStop(.55,'#f8e4dc'); gradient.addColorStop(1,'#e8e2f3');
     ctx.fillStyle=gradient; ctx.fillRect(0,0,bounds.width,bounds.height);
     const scale=overview ? Math.min(bounds.width/540,(bounds.height-132)/635) : Math.max(bounds.width/410,bounds.height/520);
     const [u,v]=places[currentRoom].at;
@@ -284,7 +296,7 @@
       } else {
         ctx.fillStyle='#55415b39'; ctx.beginPath(); ctx.ellipse(x,y+1,13,5,0,0,Math.PI*2); ctx.fill();
         if (!sprite(people,item.id,3,2,x,y+3,69)) rectangleLabel(item.role===model.role?'我':'对方',x,y-13);
-        rectangleLabel(item.role==='1'?'超超':'萱萱',x,y-61,item.role===model.role?'#9e4764':'#53547e');
+        rectangleLabel(memberName(item.role),x,y-61,item.role===model.role?'#8e3553':'#53547e');
       }
     }
     if (dragging?.moved) {
@@ -380,7 +392,9 @@
 
   function renderControls() {
     const own = model?.role;
-    location.textContent = model ? `${places[currentRoom].name}${model.paired && model.positions[own==='1'?'2':'1']===currentRoom ? ' · 对方也在' : ''}` : '';
+    const peer = own === '1' ? '2' : '1';
+    const peerPresent = model?.paired && model.positions[peer] === currentRoom;
+    location.textContent = model ? `${places[currentRoom].name}${peerPresent ? ` · ${memberName(peer)}也在` : ''}` : '';
     if (!model) status.textContent=refreshNotice || '正在开门…';
     else if (refreshNotice) status.textContent=refreshNotice;
     else if (model.invite) {
@@ -581,7 +595,15 @@
   furniture.onload = people.onload = () => { if(active) draw(); };
   if(window.ResizeObserver) new ResizeObserver(()=>draw()).observe(canvas);
   else window.addEventListener('resize',()=>draw());
-  if (standalone) window.heartHomeNative = (token) => switchActivity(validToken(token));
+  if (standalone) window.heartHomeNative = (token, platform = '') => {
+    const next = validToken(token);
+    const supportedPlatform = platform === 'ios' || platform === 'android' ? platform : '';
+    if (next && nativePlatform !== supportedPlatform) {
+      nativePlatform = supportedPlatform;
+      if (active && next === credential) { renderControls(); draw(); }
+    }
+    switchActivity(next);
+  };
   else window.addEventListener('heart-home-visibility',(event)=>switchActivity(event.detail?.visible ? getWebToken() : ''));
   document.addEventListener('visibilitychange',()=>{
     if(document.hidden) clearTimeout(timer);

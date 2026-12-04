@@ -1,12 +1,12 @@
 <resources>
     <style name="HeartTheme" parent="android:style/Theme.Material.Light.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:colorAccent">#AC4262</item>
+        <item name="android:colorAccent">#8E3456</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:statusBarColor">#FFF6F0</item>
-        <item name="android:navigationBarColor">#FFF6F0</item>
-        <item name="android:windowBackground">#FFF6F0</item>
+        <item name="android:statusBarColor">#FFF7F0</item>
+        <item name="android:navigationBarColor">#FFFCF8</item>
+        <item name="android:windowBackground">#FFF7F0</item>
         <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

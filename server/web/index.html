@@ -60,19 +60,6 @@
       <p class="room-loading" id="room-loading" aria-live="polite" hidden></p>
 
       <section class="chat" id="chat" aria-label="两人的聊天" hidden>
-        <section class="anniversary">
-          <button id="date-toggle" class="date-toggle" type="button" aria-controls="date-form" aria-expanded="false">
-            <span class="date-icon" aria-hidden="true">♡</span>
-            <span class="date-copy"><span id="date-title">你们的纪念日</span><span id="date-caption">记下一个特别的日子</span></span>
-            <span class="date-edit" id="date-edit">设定</span>
-          </button>
-          <form id="date-form" class="date-form" hidden>
-            <label for="date-input" class="sr-only">纪念日</label>
-            <input type="date" id="date-input" required>
-            <button type="submit" id="date-save" class="secondary">保存</button>
-          </form>
-        </section>
-
         <div class="quick" aria-label="快捷消息">
           <button class="quick-miss" type="button" data-send="miss" disabled><span aria-hidden="true">♡</span> 想你了</button>
         </div>
@@ -137,6 +124,16 @@
 
       <section class="tab-page settings-page" id="settings-panel" aria-labelledby="settings-title" hidden>
         <header class="tab-head"><h2 id="settings-title">设置</h2></header>
+        <section class="anniversary" aria-labelledby="anniversary-title">
+          <div class="date-top"><h3 id="anniversary-title">♡ 纪念日</h3><button id="date-toggle" class="date-edit" type="button" aria-controls="date-form" aria-expanded="false">设置纪念日</button></div>
+          <p id="date-title" class="date-title">一起选个日子</p>
+          <p id="date-caption" class="date-caption">设置后，对方也能看到。</p>
+          <form id="date-form" class="date-form" hidden>
+            <label for="date-input" class="sr-only">纪念日</label>
+            <input type="date" id="date-input" required>
+            <button type="submit" id="date-save" class="secondary">保存</button>
+          </form>
+        </section>
         <section class="paper settings-group" aria-labelledby="appearance-title">
           <h3 id="appearance-title">聊天外观</h3>
           <div class="slider-row"><label for="font-setting">消息字号</label><output for="font-setting" id="font-value"></output><input type="range" id="font-setting" min="12" max="18" value="18" step="1"></div>

@@ -275,6 +275,7 @@ function selectTab(tab) {
   }
   currentTab = tab;
   showTab(tab);
+  if (tab === 'settings') updateAnniversary();
   if (tab !== 'album') stopPhotoPane();
   if (tab === 'chat') {
     if (keepFollowing) scrollLatest();
@@ -1736,13 +1737,14 @@ function updateAnniversary() {
   $('date-input').max = today;
   if (date) {
     const days = 1 + Math.round((Date.parse(today) - Date.parse(date)) / 86400000);
-    $('date-title').textContent = `在一起第 ${Math.max(1, days)} 天`;
-    $('date-caption').textContent = `${date} · 你们的纪念日`;
+    const [year, month, day] = date.split('-').map(Number);
+    $('date-title').textContent = `在一起的第 ${Math.max(1, days)} 天`;
+    $('date-caption').textContent = `${year}年${month}月${day}日`;
   } else {
-    $('date-title').textContent = '你们的纪念日';
-    $('date-caption').textContent = '记下一个特别的日子';
+    $('date-title').textContent = '一起选个日子';
+    $('date-caption').textContent = '设置后，对方也能看到。';
   }
-  $('date-edit').textContent = date ? '修改' : '设定';
+  $('date-toggle').textContent = date ? '修改纪念日' : '设置纪念日';
 }
 
 function applyState(state) {
@@ -1771,7 +1773,6 @@ function setDateForm(open) {
     $('date-input').value = roomState.anniversary || chinaToday();
     vibration('select');
   }
-  if (keepFollowing) scrollLatest();
 }
 
 function scheduleRead() {

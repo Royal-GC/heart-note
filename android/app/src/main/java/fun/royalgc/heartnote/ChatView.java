@@ -96,11 +96,21 @@ final class ChatView extends LinearLayout {
         setBackgroundColor(PAPER);
         setFocusableInTouchMode(true);
 
+        LinearLayout header = new LinearLayout(context);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(20), dp(10), dp(20), dp(10));
+        header.setBackgroundColor(PAPER);
+        header.addView(style.pageTitle(MainActivity.PEER_NAME), new LayoutParams(0, -2, 1));
         connection = style.label("", 12, MUTED);
         connection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        connection.setPadding(dp(17), dp(4), dp(17), dp(4));
+        connection.setPadding(dp(10), dp(5), dp(10), dp(5));
+        connection.setBackground(style.surface(BLUSH, 14, 0));
         connection.setVisibility(GONE);
-        addView(connection, new LayoutParams(-1, -2));
+        header.addView(connection, new LayoutParams(-2, -2));
+        addView(header, new LayoutParams(-1, -2));
+        View headerDivider = new View(context);
+        headerDivider.setBackgroundColor(LINE);
+        addView(headerDivider, new LayoutParams(-1, dp(1)));
 
         conversation = new FrameLayout(context);
         wallpaper = new ImageView(context);
@@ -147,9 +157,12 @@ final class ChatView extends LinearLayout {
         addView(divider, new LayoutParams(-1, dp(1)));
 
         LinearLayout controls = style.column();
-        controls.setPadding(dp(14), dp(2), dp(14), dp(7));
+        controls.setPadding(dp(14), dp(7), dp(14), dp(7));
         controls.setBackgroundColor(CARD);
-        style.add(controls, style.button("♥ 想你了", true, () -> actions.send("miss")), 2);
+        TextView miss = style.button("♥  想你了", false, () -> actions.send("miss"));
+        miss.setBackground(style.selection(BLUSH, 24, 0));
+        miss.setPadding(dp(18), dp(4), dp(18), dp(4));
+        controls.addView(miss, new LayoutParams(-2, -2));
 
         replyBar = new LinearLayout(context);
         replyBar.setGravity(Gravity.CENTER_VERTICAL);

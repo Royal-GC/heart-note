@@ -1,7 +1,9 @@
 package fun.royalgc.heartnote;
 
+import static fun.royalgc.heartnote.HeartStyle.BLUSH;
 import static fun.royalgc.heartnote.HeartStyle.CARD;
 import static fun.royalgc.heartnote.HeartStyle.INK;
+import static fun.royalgc.heartnote.HeartStyle.LAVENDER;
 import static fun.royalgc.heartnote.HeartStyle.LINE;
 import static fun.royalgc.heartnote.HeartStyle.MUTED;
 import static fun.royalgc.heartnote.HeartStyle.PAPER;
@@ -98,6 +100,9 @@ final class AlbumsPage extends LinearLayout {
         setOrientation(VERTICAL);
         setBackgroundColor(PAPER);
 
+        TextView title = style.pageTitle("照片");
+        title.setPadding(dp(20), dp(17), dp(20), dp(7));
+        addView(title, new LayoutParams(-1, -2));
         LinearLayout choices = new LinearLayout(context);
         choices.setPadding(dp(16), dp(5), dp(16), dp(5));
         String[] labels = {"私密相册", "吃饭打卡"};
@@ -213,8 +218,7 @@ final class AlbumsPage extends LinearLayout {
             boolean active = index == tab;
             choice.setSelected(active);
             choice.setTextColor(active ? WINE : MUTED);
-            choice.setBackground(new RippleDrawable(ColorStateList.valueOf(0x23942F51),
-                    style.surface(active ? 0xFFF7E1E4 : CARD, 15, active ? 0 : LINE), null));
+            choice.setBackground(style.selection(active ? BLUSH : CARD, 15, active ? 0 : LINE));
         }
         if (refresh) refresh();
     }
@@ -271,17 +275,19 @@ final class AlbumsPage extends LinearLayout {
         mealRows.removeAllViews();
         if (!paired || role == 0) return;
         LinearLayout pair = new LinearLayout(getContext());
-        pair.addView(mealCard("超超", role == 1), half(false));
-        pair.addView(mealCard("萱萱", role == 2), half(true));
+        pair.addView(mealCard(MainActivity.PEER_NAME, false), half(false));
+        pair.addView(mealCard(MainActivity.SELF_NAME, true), half(true));
         add(mealRows, pair, 10);
     }
 
     private LinearLayout mealCard(String name, boolean mine) {
         LinearLayout card = style.column();
-        card.setBackground(style.surface(CARD, 15, LINE));
+        card.setBackground(style.surface(CARD, 19, LINE));
         card.setPadding(dp(8), dp(7), dp(8), dp(8));
-        TextView owner = style.label(name, 17, INK);
+        TextView owner = style.label(name, 17, mine ? WINE : INK);
         owner.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        owner.setPadding(dp(9), dp(5), dp(9), dp(5));
+        owner.setBackground(style.surface(mine ? BLUSH : LAVENDER, 12, 0));
         add(card, owner, 0);
         for (int index = 0; index < SLOTS.length; index++) {
             addMealSlot(card, name, SLOTS[index], SLOT_LABELS[index], mine);
@@ -312,7 +318,7 @@ final class AlbumsPage extends LinearLayout {
                 dashed.setCornerRadius(dp(11));
                 dashed.setColor(0xFFFFF9F5);
                 dashed.setStroke(dp(1), 0xFFC49BA9, dp(5), dp(4));
-                placeholder.setBackground(new RippleDrawable(ColorStateList.valueOf(0x20942F51), dashed, null));
+                placeholder.setBackground(new RippleDrawable(ColorStateList.valueOf(0x228E3456), dashed, null));
             }
             LayoutParams picture = new LayoutParams(-1, dp(100));
             card.addView(placeholder, picture);

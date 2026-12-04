@@ -1,5 +1,14 @@
 package fun.royalgc.heartnote;
 
+import static fun.royalgc.heartnote.HeartStyle.BLUSH;
+import static fun.royalgc.heartnote.HeartStyle.CARD;
+import static fun.royalgc.heartnote.HeartStyle.INK;
+import static fun.royalgc.heartnote.HeartStyle.LAVENDER;
+import static fun.royalgc.heartnote.HeartStyle.LINE;
+import static fun.royalgc.heartnote.HeartStyle.MUTED;
+import static fun.royalgc.heartnote.HeartStyle.PAPER;
+import static fun.royalgc.heartnote.HeartStyle.WINE;
+
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -15,7 +24,6 @@ import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.media.AudioAttributes;
 import android.media.MediaPlayer;
 import android.media.MediaRecorder;
@@ -28,6 +36,10 @@ import android.net.Uri;
 import android.provider.MediaStore;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -45,9 +57,6 @@ import java.time.temporal.ChronoUnit;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -59,6 +68,7 @@ import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -66,12 +76,8 @@ import org.json.JSONObject;
 
 public final class MainActivity extends Activity implements ChatView.Actions, AlbumsPage.Actions {
     static volatile boolean visible;
-    private static final int PAPER = 0xFFFFF6F0;
-    private static final int INK = 0xFF4B2935;
-    private static final int MUTED = 0xFF76525E;
-    private static final int WINE = 0xFF942F51;
-    private static final int LINE = 0xFFEBCFD0;
-    private static final int CARD = 0xFFFFFBF7;
+    static final String SELF_NAME = "萱萱";
+    static final String PEER_NAME = "超超";
     private static final String DRAFT = "chat-draft";
     private static final String DRAFT_QUOTE = "chat-draft-quote";
     private static final int PICK_PHOTO = 46;
@@ -93,6 +99,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     static final String OPEN_CHAT = "open-chat";
     private static final String NOTIFICATION_ASKED = "notification-permission-asked";
 
+    private final HeartStyle style = new HeartStyle(this);
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ExecutorService writes = Executors.newSingleThreadExecutor();
@@ -113,6 +120,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private final HashSet<Long> retractedRows = new HashSet<>();
     private final TreeMap<Long, JSONObject> history = new TreeMap<>();
     private SharedPreferences prefs;
+    private HeartPhotoCache photoCache;
     private String token = "";
     private String invite = "";
     private long cursor;
@@ -192,6 +200,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         prefs = HeartApi.settings(this);
         token = prefs.getString(HeartApi.TOKEN, "");
+        photoCache = HeartPhotoCache.from(this);
+        photoCache.useSession(token);
         draft = prefs.getString(DRAFT, "");
         try {
             quote = new JSONObject(prefs.getString(DRAFT_QUOTE, ""));
@@ -307,13 +317,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = label("心上铃", 24, INK);
-        brand.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        TextView brand = style.pageTitle("心上铃");
         top.addView(brand, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView state = label("双人信箱", 13, WINE);
-        state.setPadding(dp(11), dp(6), dp(11), dp(6));
-        state.setBackground(surface(0xFFFCE7E4, 20, 0));
-        top.addView(state);
         add(content, top, 0);
 
         LinearLayout hero = column();
@@ -330,7 +335,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         hero.addView(illustration, new LinearLayout.LayoutParams(dp(108), dp(108)));
         TextView title = label("两个人的信箱", 30, INK);
         title.setGravity(Gravity.CENTER);
-        title.setTypeface(Typeface.create("serif", Typeface.BOLD));
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         add(hero, title, 10);
         TextView description = label("想念、晚安，还有平常的小事。", 14, MUTED);
         description.setGravity(Gravity.CENTER);
@@ -370,20 +375,23 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         shell.addView(separator, new LinearLayout.LayoutParams(-1, dp(1)));
         LinearLayout navigation = new LinearLayout(this);
         navigation.setBackgroundColor(CARD);
-        navigation.setPadding(dp(14), dp(3), dp(14), dp(4));
+        navigation.setPadding(dp(12), dp(5), dp(12), dp(5));
         String[] labels = {"聊天", "照片", "小家", "设置"};
-        String[] icons = {"♡", "▧", "⌂", "⚙"};
+        int[] icons = {R.drawable.nav_chat, R.drawable.nav_photos, R.drawable.nav_home, R.drawable.nav_settings};
         for (int index = 0; index < labels.length; index++) {
             final int tab = index;
-            TextView item = button(icons[index] + "\n" + labels[index], false, () -> {
+            TextView item = button(labels[index], false, () -> {
                 if (tab == TAB_HOME && !paired) {
                     Toast.makeText(this, "配对后就能一起布置小家", Toast.LENGTH_SHORT).show();
                     selectTab(TAB_CHAT);
                 } else selectTab(tab);
             });
             item.setTextSize(12);
-            item.setContentDescription(labels[index]);
-            item.setMinHeight(dp(52));
+            item.setMaxLines(1);
+            item.setPadding(dp(3), dp(5), dp(3), dp(5));
+            item.setCompoundDrawablesWithIntrinsicBounds(0, icons[index], 0, 0);
+            item.setCompoundDrawablePadding(dp(2));
+            item.setMinHeight(dp(53));
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
             if (index > 0) cell.leftMargin = dp(7);
             navigation.addView(item, cell);
@@ -429,9 +437,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             TextView item = tabs[index];
             boolean isSelected = tab == index;
             item.setSelected(isSelected);
-            item.setTextColor(isSelected ? WINE : MUTED);
-            item.setBackground(new RippleDrawable(ColorStateList.valueOf(0x24942F51),
-                    surface(isSelected ? 0xFFF7E1E4 : CARD, 15, 0), null));
+            int tone = isSelected ? WINE : MUTED;
+            item.setTextColor(tone);
+            item.setCompoundDrawableTintList(ColorStateList.valueOf(tone));
+            item.setBackground(style.selection(isSelected ? BLUSH : CARD, 16, 0));
         }
         visible = resumed && tab == TAB_CHAT && paired;
         if (tab == TAB_CHAT && chat != null) chat.queueRead();
@@ -450,33 +459,38 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (intent.getBooleanExtra(OPEN_CHAT, false)) selectTab(TAB_CHAT);
     }
 
-    private View makeAnniversaryPage() {
-        ScrollView scroll = new ScrollView(this);
-        LinearLayout panel = column();
-        panel.setPadding(dp(22), dp(17), dp(22), dp(22));
-        scroll.addView(panel);
-        TextView heading = label("我们的纪念日", 25, INK);
-        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        add(panel, heading, 0);
+    private View makeAnniversaryCard() {
         LinearLayout card = column();
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(18), dp(18), dp(18), dp(20));
-        card.setBackground(new HeartStyle(this).ribbon(0xFFFFE7DC, 0xFFF3D5DC, 24));
-        TextView heart = label("♡", 34, WINE);
-        heart.setGravity(Gravity.CENTER);
+        card.setPadding(dp(18), dp(15), dp(18), dp(16));
+        GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                new int[]{0xFFFFF0E4, BLUSH, LAVENDER});
+        background.setCornerRadius(dp(23));
+        background.setStroke(dp(1), LINE);
+        card.setBackground(background);
+
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(style.sectionTitle("纪念日"), new LinearLayout.LayoutParams(0, -2, 1));
+        ImageView heart = new ImageView(this);
+        heart.setImageResource(R.drawable.bell);
+        heart.setImageTintList(ColorStateList.valueOf(WINE));
+        heart.setPadding(dp(9), dp(9), dp(9), dp(9));
+        heart.setBackground(surface(0xB3FFFCF8, 18, 0));
         heart.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        add(card, heart, 0);
-        anniversaryDays = label("", 29, INK);
-        anniversaryDays.setGravity(Gravity.CENTER);
-        anniversaryDays.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        add(card, anniversaryDays, 6);
+        heading.addView(heart, new LinearLayout.LayoutParams(dp(37), dp(37)));
+        add(card, heading, 0);
+
+        anniversaryDays = label("", 19, WINE);
+        add(card, anniversaryDays, 3);
         anniversaryValue = label("", 14, MUTED);
-        anniversaryValue.setGravity(Gravity.CENTER);
-        add(card, anniversaryValue, 8);
-        add(panel, card, 15);
-        anniversaryEdit = button("设置纪念日", true, this::editAnniversary);
-        add(panel, anniversaryEdit, 15);
-        return scroll;
+        add(card, anniversaryValue, 4);
+        anniversaryEdit = button("设置纪念日", false, this::editAnniversary);
+        anniversaryEdit.setPadding(dp(15), dp(5), dp(15), dp(5));
+        anniversaryEdit.setBackground(style.selection(CARD, 22, 0));
+        LinearLayout.LayoutParams edit = new LinearLayout.LayoutParams(-2, -2);
+        edit.topMargin = dp(12);
+        card.addView(anniversaryEdit, edit);
+        return card;
     }
 
     private void refreshAnniversary() {
@@ -486,8 +500,14 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             anniversaryValue.setText(paired ? "设置后，对方也能看到。" : "配对后可以一起设置纪念日。");
         } else {
             long days = Math.max(1, ChronoUnit.DAYS.between(anniversary, LocalDate.now(ChatView.ANNIVERSARY_ZONE)) + 1);
-            anniversaryDays.setText("在一起的第 " + days + " 天");
-            anniversaryValue.setText(anniversary.format(DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)));
+            String prefix = "在一起的第 ";
+            String count = Long.toString(days);
+            SpannableString summary = new SpannableString(prefix + count + " 天");
+            int countEnd = prefix.length() + count.length();
+            summary.setSpan(new RelativeSizeSpan(1.85f), prefix.length(), countEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            summary.setSpan(new StyleSpan(Typeface.BOLD), prefix.length(), countEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            anniversaryDays.setText(summary);
+            anniversaryValue.setText("从 " + anniversary.format(DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)) + " 开始");
         }
         anniversaryEdit.setEnabled(paired);
         anniversaryEdit.setAlpha(paired ? 1 : 0.6f);
@@ -608,7 +628,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         stopTypingNow();
         stopService(new Intent(this, BellService.class));
         prefs.edit().remove(HeartApi.TOKEN).remove(HeartApi.NOTIFIED).remove(DRAFT).remove(DRAFT_QUOTE).apply();
+        String expired = token;
         token = "";
+        photoCache.useSession(token);
+        photos.execute(() -> photoCache.clearInactiveSession(expired));
         invite = "";
         draft = "";
         quote = null;
@@ -627,6 +650,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         readSaved = 0;
         history.clear();
         thumbnails.evictAll();
+        loadingPhotos.clear();
         retractedRows.clear();
         retractionVersion = 0;
         appliedRetractionVersion = 0;
@@ -666,6 +690,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     if (isDestroyed()) return;
                     busy = false;
                     token = credential;
+                    photoCache.useSession(token);
+                    thumbnails.evictAll();
+                    loadingPhotos.clear();
                     invite = response.optString("invite", "");
                     loading = false;
                     paired = !code.isEmpty();
@@ -810,28 +837,39 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         options.setPadding(dp(20), dp(17), dp(20), dp(18));
         scroll.addView(options);
 
-        TextView heading = label("设置", 25, INK);
-        heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
-        add(options, heading, 0);
-        add(options, label("聊天外观", 15, MUTED), 16);
-        add(options, settingSlider("聊天字号", HeartApi.CHAT_FONT, 12, 18, chatFont(), ""), 4);
-        add(options, settingSlider("气泡上下间距", HeartApi.CHAT_SPACING, 0, 5, chatSpacing(), ""), 5);
+        add(options, style.pageTitle("设置"), 0);
+        add(options, makeAnniversaryCard(), 14);
+
+        LinearLayout appearance = settingsGroup("聊天外观");
+        add(appearance, settingSlider("聊天字号", HeartApi.CHAT_FONT, 12, 18, chatFont(), ""), 4);
+        add(appearance, settingSlider("气泡上下间距", HeartApi.CHAT_SPACING, 0, 5, chatSpacing(), ""), 5);
         TextView background = button("", false, this::chooseWallpaper);
         background.setTag("background");
-        add(options, background, 8);
-        add(options, button("从相册选壁纸", false, () -> openImagePicker(PICK_WALLPAPER)), 7);
-        add(options, settingSlider("壁纸透明度", HeartApi.WALLPAPER_TRANSPARENCY, 0, 100,
+        add(appearance, background, 8);
+        add(appearance, button("从相册选壁纸", false, () -> openImagePicker(PICK_WALLPAPER)), 7);
+        add(appearance, settingSlider("壁纸透明度", HeartApi.WALLPAPER_TRANSPARENCY, 0, 100,
                 wallpaperTransparency(prefs.getString(HeartApi.WALLPAPER_MODE, "")), "%"), 5);
-        add(options, settingSwitch("发送时触感", HeartApi.HAPTICS, true, () -> {}), 4);
-        add(options, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false, () -> BellService.clearLetter(this)), 4);
+        add(appearance, settingSwitch("发送时触感", HeartApi.HAPTICS, true, () -> {}), 4);
+        add(options, appearance, 12);
 
+        LinearLayout reminders = settingsGroup("通知");
+        add(reminders, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false,
+                () -> BellService.clearLetter(this)), 4);
         TextView notification = label("", 13, MUTED);
         notification.setTag("notification");
-        add(options, notification, 14);
-        add(options, button("管理后台提醒", false, this::notificationDialog), 6);
-        add(options, button("Android 通知设置", false, this::openNotificationSettings), 7);
-        add(options, button("我们的纪念日", false, this::showAnniversaryDialog), 7);
+        add(reminders, notification, 2);
+        add(reminders, button("管理后台提醒", false, this::notificationDialog), 6);
+        add(reminders, button("Android 通知设置", false, this::openNotificationSettings), 7);
+        add(options, reminders, 12);
         return scroll;
+    }
+
+    private LinearLayout settingsGroup(String name) {
+        LinearLayout group = column();
+        group.setPadding(dp(14), dp(13), dp(14), dp(14));
+        group.setBackground(surface(CARD, 20, LINE));
+        add(group, style.sectionTitle(name), 0);
+        return group;
     }
 
     private View settingSlider(String title, String key, int minimum, int maximum, int current, String units) {
@@ -1098,7 +1136,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             JSONObject photo = mealPhotoToSave;
             mealPhotoToSave = null;
             String credential = token;
-            if (photo != null && result == RESULT_OK && uri != null) saveAlbumImage(uri, () -> HeartPhotos.fetch(photo, credential));
+            if (photo != null && result == RESULT_OK && uri != null) saveAlbumImage(uri, () -> photoCache.load(photo, credential));
         } else if (request == SAVE_PHOTO) {
             JSONObject message = photoToSave;
             HeartPhotos.Image bytes = photoToSaveBytes;
@@ -1115,18 +1153,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private File privateAlbumDir(String credential) {
         File legacy = new File(getNoBackupFilesDir(), "private-album");
         if (credential.isEmpty()) return legacy;
-        return new File(legacy, vaultOwner(credential));
-    }
-
-    private static String vaultOwner(String credential) {
-        try {
-            byte[] key = MessageDigest.getInstance("SHA-256").digest(credential.getBytes(StandardCharsets.UTF_8));
-            StringBuilder printable = new StringBuilder(key.length * 2);
-            for (byte value : key) printable.append(String.format(Locale.ROOT, "%02x", value & 0xff));
-            return printable.toString();
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException("SHA-256 is unavailable", error);
-        }
+        return new File(legacy, HeartPhotoCache.storageKey(credential));
     }
 
     private void claimLegacyAlbum(String credential, File directory) throws IOException {
@@ -1341,13 +1368,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     @Override public void privateThumbnail(AlbumsPage.VaultPhoto photo, Consumer<Bitmap> result) {
         String credential = token;
-        loadAlbumThumbnail("vault:" + credential + ":" + photo.id,
+        loadThumbnail("vault:" + photo.id, credential, 300, () -> true,
                 () -> readPrivatePhoto(photo.local, photo.cloud, credential), result);
     }
 
     private HeartPhotos.Image readPrivatePhoto(File local, JSONObject cloud, String credential) throws IOException {
         if (local != null && local.exists()) return HeartPhotos.readFile(local);
-        if (cloud != null && !credential.isEmpty()) return HeartPhotos.fetch(cloud, credential);
+        if (cloud != null && !credential.isEmpty()) return photoCache.load(cloud, credential);
         throw new IOException("Private photo unavailable");
     }
 
@@ -1387,8 +1414,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     boolean removed = success;
                     main.post(() -> {
                         if (isDestroyed() || !credential.equals(token)) return;
-                        thumbnails.remove("vault:" + credential + ":" + photo.id);
                         if (removed) {
+                            forgetPhoto("vault:" + photo.id, photo.cloud);
                             cloudPhotos.remove(photo.id);
                             localPhotos.remove(photo.id);
                             renderPrivatePhotos(null);
@@ -1449,7 +1476,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         });
     }
 
-    private void loadAlbumThumbnail(String key, ReadAlbumImage source, Consumer<Bitmap> receive) {
+    private void loadThumbnail(String key, String credential, int size, BooleanSupplier visible,
+                               ReadAlbumImage source, Consumer<Bitmap> receive) {
+        if (!visible.getAsBoolean()) return;
         Bitmap cached = thumbnails.get(key);
         if (cached != null) {
             receive.accept(cached);
@@ -1466,7 +1495,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         photos.execute(() -> {
             Bitmap decoded = null;
             try {
-                decoded = HeartPhotos.preview(source.read(), 300);
+                decoded = HeartPhotos.preview(source.read(), size);
             } catch (Exception ignored) {
                 // Opening the full photo can retry a missing preview.
             }
@@ -1474,11 +1503,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             main.post(() -> {
                 if (loadingPhotos.get(key) != callbacks) return;
                 loadingPhotos.remove(key);
-                if (result == null || isDestroyed()) return;
+                if (result == null || isDestroyed() || !credential.equals(token) || !visible.getAsBoolean()) return;
                 thumbnails.put(key, result);
                 for (Consumer<Bitmap> callback : callbacks) callback.accept(result);
             });
         });
+    }
+
+    private void forgetPhoto(String key, JSONObject photo) {
+        thumbnails.remove(key);
+        loadingPhotos.remove(key);
+        if (photo != null) photoCache.remove(photo, token);
     }
 
     private void refreshMeals() {
@@ -1555,7 +1590,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                             main.post(() -> {
                                 if (activeSession(credential)) {
                                     JSONObject photo = meal.optJSONObject("photo");
-                                    if (photo != null) thumbnails.remove("meal:" + photo.optString("url"));
+                                    if (photo != null) forgetPhoto("meal:" + photo.optString("url"), photo);
                                     refreshMeals();
                                 }
                             });
@@ -1672,7 +1707,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         JSONObject photo = meal.optJSONObject("photo");
         if (photo == null) return;
         String credential = token;
-        openAlbumImage(mealLabel(meal.optString("meal")) + "打卡", () -> HeartPhotos.fetch(photo, credential), image -> {
+        openAlbumImage(mealLabel(meal.optString("meal")) + "打卡", () -> photoCache.load(photo, credential), image -> {
             mealPhotoToSave = photo;
             openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(image.mime).putExtra(Intent.EXTRA_TITLE, HeartPhotos.fileName(image)), SAVE_MEAL);
@@ -1681,7 +1716,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     @Override public void mealThumbnail(JSONObject photo, Consumer<Bitmap> result) {
         String credential = token;
-        loadAlbumThumbnail("meal:" + photo.optString("url"), () -> HeartPhotos.fetch(photo, credential), result);
+        loadThumbnail("meal:" + photo.optString("url"), credential, 300, () -> true,
+                () -> photoCache.load(photo, credential), result);
     }
 
     private void sendPhoto(Uri uri) {
@@ -2000,35 +2036,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     @Override public void thumbnail(JSONObject photo, Consumer<Bitmap> receive) {
         String id = photo.optString("id");
         if (id.isEmpty()) return;
-        Bitmap image = thumbnails.get(id);
-        if (image != null) {
-            receive.accept(image);
-            return;
-        }
-        ArrayList<Consumer<Bitmap>> existing = loadingPhotos.get(id);
-        if (existing != null) {
-            if (existing.size() < 16) existing.add(receive);
-            return;
-        }
-        ArrayList<Consumer<Bitmap>> callbacks = new ArrayList<>();
-        callbacks.add(receive);
-        loadingPhotos.put(id, callbacks);
         String credential = token;
-        photos.execute(() -> {
-            Bitmap bitmap = null;
-            try {
-                bitmap = HeartPhotos.preview(HeartPhotos.fetch(photo, credential), 220);
-            } catch (Exception ignored) {
-                // The user can retry a photo download by opening the message.
-            }
-            Bitmap result = bitmap;
-            main.post(() -> {
-                if (loadingPhotos.get(id) == callbacks) loadingPhotos.remove(id);
-                if (result == null || !activeSession(credential) || !photoStillVisible(id)) return;
-                thumbnails.put(id, result);
-                for (Consumer<Bitmap> callback : callbacks) callback.accept(result);
-            });
-        });
+        loadThumbnail("chat:" + id, credential, 220, () -> photoStillVisible(id),
+                () -> photoCache.load(photo, credential), receive);
     }
 
     private boolean photoStillVisible(String id) {
@@ -2069,7 +2079,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         String credential = token;
         photos.execute(() -> {
             try {
-                HeartPhotos.Image original = HeartPhotos.fetch(photo, credential);
+                HeartPhotos.Image original = photoCache.load(photo, credential);
                 Bitmap preview = HeartPhotos.preview(original, 1200);
                 main.post(() -> {
                     if (photoViewer != dialog || !activeSession(credential) || retractedRows.contains(seq)) return;
@@ -2099,7 +2109,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         String credential = token;
         photos.execute(() -> {
             try {
-                HeartPhotos.Image original = cached == null ? HeartPhotos.fetch(photo, credential) : cached;
+                HeartPhotos.Image original = cached == null ? photoCache.load(photo, credential) : cached;
                 HeartPhotos.save(getContentResolver(), uri, original);
                 main.post(() -> Toast.makeText(this, "照片已保存", Toast.LENGTH_SHORT).show());
             } catch (Exception error) {
@@ -2188,7 +2198,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         JSONObject original = history.get(seq);
         if (original != null) {
             JSONObject photo = original.optJSONObject("photo");
-            if (photo != null) thumbnails.remove(photo.optString("id"));
+            if (photo != null) forgetPhoto("chat:" + photo.optString("id"), photo);
             history.put(seq, tombstone(original));
         }
         for (java.util.Map.Entry<Long, JSONObject> entry : history.entrySet()) {
@@ -2253,18 +2263,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
         dialog.setTitle("我们的纪念日");
         dialog.getDatePicker().setMaxDate(today.atStartOfDay(java.time.ZoneId.systemDefault()).plusDays(1).toInstant().toEpochMilli() - 1);
-        dialog.show();
-    }
-
-    private void showAnniversaryDialog() {
-        AlertDialog dialog = new AlertDialog.Builder(this).setView(makeAnniversaryPage())
-                .setPositiveButton("关闭", null).create();
-        dialog.setOnDismissListener(ignored -> {
-            anniversaryDays = null;
-            anniversaryValue = null;
-            anniversaryEdit = null;
-        });
-        refreshAnniversary();
         dialog.show();
     }
 
@@ -2515,53 +2513,21 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
     }
 
-    private int dp(int amount) { return Math.round(amount * getResources().getDisplayMetrics().density); }
+    private int dp(int amount) { return style.dp(amount); }
 
-    private LinearLayout column() {
-        LinearLayout group = new LinearLayout(this);
-        group.setOrientation(LinearLayout.VERTICAL);
-        return group;
-    }
+    private LinearLayout column() { return style.column(); }
 
     private TextView label(String text, int size, int color) {
-        TextView view = new TextView(this);
-        view.setText(text);
-        view.setTextColor(color);
-        view.setTextSize(size);
+        TextView view = style.label(text, size, color);
         view.setLineSpacing(dp(2), 1);
         return view;
     }
 
     private TextView button(String text, boolean primary, Runnable action) {
-        TextView view = label(text, primary ? 17 : 14, primary ? Color.WHITE : WINE);
-        view.setGravity(Gravity.CENTER);
-        view.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        view.setPadding(dp(8), dp(9), dp(8), dp(9));
-        view.setMinHeight(dp(primary ? 51 : 45));
-        view.setBackground(new RippleDrawable(ColorStateList.valueOf(primary ? 0x39FFFFFF : 0x25AC4262),
-                surface(primary ? WINE : CARD, primary ? 17 : 14, primary ? 0 : LINE), null));
-        view.setOnClickListener(clicked -> action.run());
-        view.setFocusable(true);
-        view.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-            @Override public void onInitializeAccessibilityNodeInfo(View host, android.view.accessibility.AccessibilityNodeInfo info) {
-                super.onInitializeAccessibilityNodeInfo(host, info);
-                info.setClassName(android.widget.Button.class.getName());
-            }
-        });
-        return view;
+        return style.button(text, primary, action);
     }
 
-    private GradientDrawable surface(int color, int radius, int border) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(dp(radius));
-        if (border != 0) drawable.setStroke(dp(1), border);
-        return drawable;
-    }
+    private GradientDrawable surface(int color, int radius, int border) { return style.surface(color, radius, border); }
 
-    private void add(LinearLayout parent, View child, int top) {
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.topMargin = dp(top);
-        parent.addView(child, params);
-    }
+    private void add(LinearLayout parent, View child, int top) { style.add(parent, child, top); }
 }
