@@ -464,6 +464,8 @@ struct HeartNativeRoot: View {
     @State private var tab = Tab.chat
     @State private var photoTab = PhotoTab.meals
     @State private var inviteCode = ""
+    @State private var lastMiss: Date?
+    @State private var sendingMiss = false
     @State private var pushMessage = ""
     @State private var voiceDraft: (bytes: Data, duration: Int)?
     @State private var quoted: NativeMessage?
@@ -601,15 +603,33 @@ struct HeartNativeRoot: View {
             HStack {
                 screenTitle("聊天", subtitle: status ?? "和\(NativeMember.peer)的聊天", symbol: "bubble.left.and.bubble.right")
                 Button {
-                    Task { if await model.send(reply: quoted?.seq, miss: true) { quoted = nil } }
+                    composing = false
+                    guard !sendingMiss else { return }
+                    sendingMiss = true
+                    Task {
+                        defer { sendingMiss = false }
+                        if await model.send(miss: true) {
+                            lastMiss = Date()
+                            UINotificationFeedbackGenerator().notificationOccurred(.success)
+                        }
+                    }
                 } label: {
-                    Label("想你了", systemImage: "heart.fill").font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 12).frame(minHeight: 44).background(blush, in: Capsule())
-                }.buttonStyle(.plain).foregroundColor(berry).disabled(model.sending || audio.recording)
+                    let acknowledged = lastMiss != nil
+                        Label(sendingMiss ? "发送中" : acknowledged ? "已送出" : "想你了", systemImage: acknowledged ? "heart.circle.fill" : "heart.fill")
+                            .font(.subheadline.weight(.semibold)).fixedSize()
+                            .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    .task(id: lastMiss) {
+                        guard lastMiss != nil else { return }
+                        try? await Task.sleep(nanoseconds: 1_600_000_000)
+                        if !Task.isCancelled { lastMiss = nil }
+                    }
+                    .accessibilityLabel("想你了").accessibilityIdentifier("chat.miss")
+                    .disabled(model.sending || sendingMiss)
             }
                 .padding(.horizontal, 16).padding(.top, 7).padding(.bottom, 10)
                 .background(card)
-                .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1).allowsHitTesting(false) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: spacing) {
@@ -627,7 +647,9 @@ struct HeartNativeRoot: View {
                         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                     }
             }
-            .background { chatWallpaper.clipped() }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { if composing { composing = false } })
+            .background { chatWallpaper.clipped().allowsHitTesting(false) }
             .clipped()
             composer
         }
@@ -744,6 +766,15 @@ struct HeartNativeRoot: View {
                     }.buttonStyle(.borderedProminent)
                 }.padding(8).background(blush, in: RoundedRectangle(cornerRadius: 14)).disabled(model.sending)
             } else {
+            if composing {
+                HStack {
+                    Spacer()
+                    Button { composing = false } label: {
+                        Label("完成", systemImage: "keyboard.chevron.compact.down")
+                            .font(.subheadline.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 36)
+                    }.accessibilityIdentifier("chat.dismissKeyboard")
+                }
+            }
             HStack(spacing: 5) {
                 Menu {
                     Button { openPicker(.chat, camera: false) } label: { Label("从相册选", systemImage: "photo") }

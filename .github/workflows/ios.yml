@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'ios/**'
+      - 'ops/ios-ui/**'
       - '.github/workflows/ios.yml'
 
 permissions:
@@ -43,7 +44,7 @@ jobs:
           retention-days: 30
   simulator:
     runs-on: macos-15
-    timeout-minutes: 12
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -109,6 +110,19 @@ jobs:
           }
           SWIFT
           swift "$RUNNER_TEMP/verify-times.swift" "$RUNNER_TEMP/ios-smoke/heart-note.png"
+          mkdir -p "$RUNNER_TEMP/tests"
+          cp ops/ios-ui/project.yml "$RUNNER_TEMP/project.yml"
+          cp ops/ios-ui/ChatControls.swift "$RUNNER_TEMP/tests/"
+          printf 'let fixtureSession = "%s"\n' "$session" > "$RUNNER_TEMP/tests/Fixture.swift"
+          cp "$bundle/Info.plist" "$RUNNER_TEMP/sim-source/Info.plist"
+          command -v xcodegen >/dev/null || brew install xcodegen
+          (cd "$RUNNER_TEMP" && xcodegen generate)
+          xcodebuild -quiet -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test
+          python3 - <<'PY'
+          import os, sqlite3
+          with sqlite3.connect(os.environ['HEART_SMOKE_DB']) as db:
+              assert db.execute("SELECT count(*) FROM messages WHERE kind='miss'").fetchone()[0] == 1
+          PY
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: HeartNote-iPhone-smoke

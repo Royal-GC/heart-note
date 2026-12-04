@@ -1,0 +1,36 @@
+name: HeartControls
+settings:
+  base:
+    IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+targets:
+  HeartNote:
+    type: application
+    platform: iOS
+    sources:
+      - path: sim-source
+        excludes: ["Info.plist", "*.png"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote
+        INFOPLIST_FILE: sim-source/Info.plist
+        PRODUCT_NAME: HeartNote
+        CODE_SIGNING_ALLOWED: YES
+  Controls:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [tests]
+    dependencies:
+      - target: HeartNote
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote.controls
+        TEST_TARGET_NAME: HeartNote
+schemes:
+  Controls:
+    build:
+      targets:
+        HeartNote: all
+        Controls: [test]
+    test:
+      targets: [Controls]
