@@ -21,6 +21,7 @@ import org.json.JSONObject;
 final class HomePage extends FrameLayout {
     private static final String HOME_URL = HeartApi.SITE + "home.html";
     private final Supplier<String> token;
+    private final Runnable openMeals;
     private final TextView status;
     private WebView view;
     private boolean open;
@@ -28,8 +29,13 @@ final class HomePage extends FrameLayout {
     private boolean failed;
 
     HomePage(Context context, Supplier<String> token) {
+        this(context, token, () -> {});
+    }
+
+    HomePage(Context context, Supplier<String> token, Runnable openMeals) {
         super(context);
         this.token = token;
+        this.openMeals = openMeals;
         setBackgroundColor(0xFFFFF3E8);
         status = new TextView(context);
         status.setGravity(Gravity.CENTER);
@@ -80,6 +86,11 @@ final class HomePage extends FrameLayout {
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView browser, WebResourceRequest request) {
+                if (request.isForMainFrame() && "heartnote://meals".equals(request.getUrl().toString())
+                        && open && allowed(Uri.parse(browser.getUrl()))) {
+                    post(openMeals);
+                    return true;
+                }
                 return !allowed(request.getUrl());
             }
 

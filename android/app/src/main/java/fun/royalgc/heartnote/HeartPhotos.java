@@ -101,7 +101,7 @@ final class HeartPhotos {
 
     static Image fetch(JSONObject photo, String credential) throws IOException {
         String route = photo.optString("url");
-        if (!route.matches("/heart-note/api/(?:meals/)?photos/[0-9a-fA-F-]{36}")) throw new IOException("Invalid photo address");
+        if (!route.matches("/heart-note/api/(?:(?:meals|vault)/)?photos/[0-9a-fA-F-]{36}")) throw new IOException("Invalid photo address");
         HttpURLConnection connection = (HttpURLConnection) new URL(new URL(HeartApi.SITE), route).openConnection();
         try {
             connection.setConnectTimeout(8000);

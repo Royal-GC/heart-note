@@ -83,8 +83,8 @@ final class ChatView extends LinearLayout {
     private boolean sending;
     private int listUpdate;
     private long peerRead;
-    private int chatFont = 22;
-    private int spacing = 3;
+    private int chatFont = 18;
+    private int spacing = 5;
     private int wallpaperText = MUTED;
     private long playingVoice;
 
@@ -255,12 +255,18 @@ final class ChatView extends LinearLayout {
         feedback.setVisibility(text.isEmpty() ? GONE : VISIBLE);
     }
 
-    void applyAppearance(int fontSize, int color, Bitmap photo, int verticalSpacing) {
+    void applyAppearance(int fontSize, int color, Bitmap photo, int verticalSpacing, int transparency) {
         chatFont = fontSize;
         spacing = verticalSpacing;
-        conversation.setBackgroundColor(color);
+        float opacity = (100 - transparency) / 100f;
+        int backdrop = Color.rgb(
+                Math.round(Color.red(PAPER) + (Color.red(color) - Color.red(PAPER)) * opacity),
+                Math.round(Color.green(PAPER) + (Color.green(color) - Color.green(PAPER)) * opacity),
+                Math.round(Color.blue(PAPER) + (Color.blue(color) - Color.blue(PAPER)) * opacity));
+        conversation.setBackgroundColor(backdrop);
+        wallpaper.setAlpha(opacity);
         wallpaper.setImageBitmap(photo);
-        wallpaperText = photo == null && Color.luminance(color) < 0.3 ? Color.WHITE : WINE_INK;
+        wallpaperText = photo == null && Color.luminance(backdrop) < 0.3 ? Color.WHITE : WINE_INK;
         empty.setTextColor(wallpaperText);
         editor.setTextSize(chatFont);
     }

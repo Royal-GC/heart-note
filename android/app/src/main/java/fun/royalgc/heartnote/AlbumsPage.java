@@ -11,6 +11,7 @@ import android.app.DatePickerDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
 import android.view.Gravity;
@@ -24,6 +25,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
+import java.util.Collections;
+import java.util.List;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
@@ -35,8 +38,10 @@ final class AlbumsPage extends LinearLayout {
     interface Actions {
         void pickPrivatePhoto();
         void listPrivatePhotos();
-        void privateThumbnail(File file, Consumer<Bitmap> result);
-        void openPrivatePhoto(File file);
+        void olderPrivatePhotos();
+        void backUpLocalPhotos();
+        void privateThumbnail(VaultPhoto photo, Consumer<Bitmap> result);
+        void openPrivatePhoto(VaultPhoto photo);
         void loadMealDate(LocalDate date);
         void manageMeal(String kind, JSONObject meal);
         void openMealPhoto(JSONObject meal);
@@ -45,6 +50,21 @@ final class AlbumsPage extends LinearLayout {
 
     static final int PRIVATE = 0;
     static final int MEALS = 1;
+
+    static final class VaultPhoto {
+        final String id;
+        final File local;
+        final JSONObject cloud;
+        final long time;
+
+        VaultPhoto(String id, File local, JSONObject cloud, long time) {
+            this.id = id;
+            this.local = local;
+            this.cloud = cloud;
+            this.time = time;
+        }
+    }
+
     private static final String[] SLOTS = {"breakfast", "lunch", "dinner"};
     private static final String[] SLOT_LABELS = {"早餐", "午餐", "晚餐"};
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE);
@@ -54,6 +74,8 @@ final class AlbumsPage extends LinearLayout {
     private final LinearLayout vault;
     private final LinearLayout meals;
     private final TextView privateEmpty;
+    private final TextView privateStatus;
+    private final TextView privateOlder;
     private final FileAdapter files = new FileAdapter();
     private final TextView dateButton;
     private final TextView tomorrow;
@@ -76,10 +98,11 @@ final class AlbumsPage extends LinearLayout {
         LinearLayout choices = new LinearLayout(context);
         choices.setPadding(dp(16), dp(5), dp(16), dp(5));
         String[] labels = {"私密相册", "吃饭打卡"};
-        for (int index = 0; index < labels.length; index++) {
-            int tab = index;
-            tabs[index] = style.button(labels[index], false, () -> select(tab, true));
-            choices.addView(tabs[index], half(index > 0));
+        int[] tabOrder = {MEALS, PRIVATE};
+        for (int index = 0; index < tabOrder.length; index++) {
+            int tab = tabOrder[index];
+            tabs[tab] = style.button(labels[tab], false, () -> select(tab, true));
+            choices.addView(tabs[tab], half(index > 0));
         }
         addView(choices);
 
@@ -87,8 +110,14 @@ final class AlbumsPage extends LinearLayout {
         addView(body, new LayoutParams(-1, 0, 1));
         vault = style.column();
         vault.setPadding(dp(16), dp(6), dp(16), dp(10));
-        add(vault, style.label("照片只存在这台设备", 13, MUTED), 0);
-        add(vault, style.button("添加照片", true, actions::pickPrivatePhoto), 0);
+        privateStatus = style.label("私密照片仅自己可见。", 13, MUTED);
+        privateStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(vault, privateStatus, 0);
+        LinearLayout vaultActions = new LinearLayout(context);
+        vaultActions.addView(style.button("添加照片", true, actions::pickPrivatePhoto), half(false));
+        vaultActions.addView(style.button("刷新云端", false, actions::listPrivatePhotos), half(true));
+        add(vault, vaultActions, 5);
+        add(vault, style.button("备份本机照片", false, actions::backUpLocalPhotos), 6);
         FrameLayout listing = new FrameLayout(context);
         GridView grid = new GridView(context);
         grid.setNumColumns(3);
@@ -98,12 +127,15 @@ final class AlbumsPage extends LinearLayout {
         grid.setAdapter(files);
         grid.setOnItemClickListener((parent, item, position, id) -> actions.openPrivatePhoto(files.getItem(position)));
         listing.addView(grid, new FrameLayout.LayoutParams(-1, -1));
-        privateEmpty = style.label("只有这台设备能看到相册里的照片。", 14, MUTED);
+        privateEmpty = style.label("还没有存入照片", 14, MUTED);
         privateEmpty.setGravity(Gravity.CENTER);
         listing.addView(privateEmpty, new FrameLayout.LayoutParams(-1, -1));
         LayoutParams listParams = new LayoutParams(-1, 0, 1);
         listParams.topMargin = dp(10);
         vault.addView(listing, listParams);
+        privateOlder = style.button("加载更早的照片", false, actions::olderPrivatePhotos);
+        privateOlder.setVisibility(GONE);
+        add(vault, privateOlder, 5);
         body.addView(vault, new FrameLayout.LayoutParams(-1, -1));
 
         meals = style.column();
@@ -135,6 +167,13 @@ final class AlbumsPage extends LinearLayout {
 
     int section() { return section; }
     LocalDate date() { return selectedDate; }
+
+    void openMeals() {
+        today = LocalDate.now(ChatView.ANNIVERSARY_ZONE);
+        if (!selectedDate.equals(today)) entries = new JSONArray();
+        selectedDate = today;
+        select(MEALS, false);
+    }
 
     boolean setPaired(boolean value) {
         if (paired == value) return false;
@@ -171,10 +210,12 @@ final class AlbumsPage extends LinearLayout {
         if (refresh) refresh();
     }
 
-    void showPrivatePhotos(File[] photos) {
+    void showPrivatePhotos(List<VaultPhoto> photos, boolean more, String status) {
         files.photos = photos;
         files.notifyDataSetChanged();
-        privateEmpty.setVisibility(photos.length == 0 ? VISIBLE : GONE);
+        privateEmpty.setVisibility(photos.isEmpty() ? VISIBLE : GONE);
+        privateOlder.setVisibility(more ? VISIBLE : GONE);
+        privateStatus.setText(status);
     }
 
     void showMeals(LocalDate date, LocalDate serverToday, JSONArray items) {
@@ -239,8 +280,22 @@ final class AlbumsPage extends LinearLayout {
         add(card, owner, 0);
         JSONObject meal = mealAt(kind, mine);
         if (meal == null) {
-            if (mine && selectedDate.equals(today)) add(card, style.button("拍照打卡", false, () -> actions.manageMeal(kind, null)), 5);
-            else add(card, style.label("还没有打卡", 13, MUTED), 8);
+            boolean canAdd = mine && selectedDate.equals(today);
+            TextView placeholder = canAdd ? style.button("＋", false, () -> actions.manageMeal(kind, null))
+                    : style.label("还没有打卡", 13, MUTED);
+            placeholder.setGravity(Gravity.CENTER);
+            if (canAdd) {
+                placeholder.setTextSize(29);
+                placeholder.setContentDescription("拍照记录" + ("breakfast".equals(kind) ? "早餐" : "lunch".equals(kind) ? "午餐" : "晚餐"));
+                GradientDrawable dashed = new GradientDrawable();
+                dashed.setCornerRadius(dp(11));
+                dashed.setColor(0xFFFFF9F5);
+                dashed.setStroke(dp(1), 0xFFC49BA9, dp(5), dp(4));
+                placeholder.setBackground(new RippleDrawable(ColorStateList.valueOf(0x20942F51), dashed, null));
+            }
+            LayoutParams picture = new LayoutParams(-1, dp(100));
+            picture.topMargin = dp(5);
+            card.addView(placeholder, picture);
             return card;
         }
         ImageView photo = image();
@@ -283,21 +338,41 @@ final class AlbumsPage extends LinearLayout {
     private int dp(int units) { return style.dp(units); }
 
     private final class FileAdapter extends BaseAdapter {
-        private File[] photos = new File[0];
+        private List<VaultPhoto> photos = Collections.emptyList();
 
-        @Override public int getCount() { return photos.length; }
-        @Override public File getItem(int position) { return photos[position]; }
-        @Override public long getItemId(int position) { return photos[position].getName().hashCode(); }
+        @Override public int getCount() { return photos.size(); }
+        @Override public VaultPhoto getItem(int position) { return photos.get(position); }
+        @Override public long getItemId(int position) { return getItem(position).id.hashCode(); }
         @Override public View getView(int position, View reused, ViewGroup parent) {
-            File file = getItem(position);
-            ImageView tile = reused instanceof ImageView ? (ImageView) reused : image();
-            tile.setTag(file);
-            tile.setContentDescription("私密照片 " + (position + 1));
-            tile.setImageDrawable(null);
+            VaultPhoto photo = getItem(position);
+            FrameLayout tile = reused instanceof FrameLayout ? (FrameLayout) reused : vaultTile();
+            ImageView picture = (ImageView) tile.getChildAt(0);
+            TextView label = (TextView) tile.getChildAt(1);
+            tile.setTag(photo);
+            String state = photo.cloud == null ? "仅本机" : "已云端备份";
+            tile.setContentDescription("私密照片 " + (position + 1) + "，" + state);
+            label.setText(state);
+            picture.setImageDrawable(null);
             tile.setLayoutParams(new android.widget.AbsListView.LayoutParams(-1, dp(105)));
-            actions.privateThumbnail(file, bitmap -> {
-                if (bitmap != null && file.equals(tile.getTag())) tile.setImageBitmap(bitmap);
+            actions.privateThumbnail(photo, bitmap -> {
+                if (bitmap != null && photo == tile.getTag()) picture.setImageBitmap(bitmap);
             });
+            return tile;
+        }
+
+        private FrameLayout vaultTile() {
+            FrameLayout tile = new FrameLayout(getContext());
+            tile.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+            ImageView picture = image();
+            picture.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            tile.addView(picture, new FrameLayout.LayoutParams(-1, -1));
+            TextView label = style.label("", 10, INK);
+            label.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            label.setBackground(style.surface(0xEEFFF8F1, 9, 0));
+            label.setPadding(dp(5), dp(2), dp(5), dp(2));
+            FrameLayout.LayoutParams badge = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.RIGHT);
+            badge.setMargins(0, 0, dp(4), dp(4));
+            tile.addView(label, badge);
             return tile;
         }
     }

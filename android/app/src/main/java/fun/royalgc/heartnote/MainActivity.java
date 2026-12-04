@@ -45,11 +45,15 @@ import java.time.temporal.ChronoUnit;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.TreeMap;
 import java.util.UUID;
@@ -95,6 +99,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private final ExecutorService pages = Executors.newSingleThreadExecutor();
     private final ExecutorService states = Executors.newSingleThreadExecutor();
     private final ExecutorService photos = Executors.newFixedThreadPool(2);
+    private final ExecutorService vault = Executors.newSingleThreadExecutor();
+    private static final String PRIVATE_IMAGE = "[0-9a-f-]{36}\\.(?:jpg|png|webp|gif)";
+    private final HashMap<String, JSONObject> cloudPhotos = new HashMap<>();
+    private final HashMap<String, File> localPhotos = new HashMap<>();
+    private long vaultOlder;
+    private int vaultRequest;
+    private boolean vaultLoading;
     private final android.util.LruCache<String, Bitmap> thumbnails = new android.util.LruCache<String, Bitmap>(8 * 1024 * 1024) {
         @Override protected int sizeOf(String key, Bitmap value) { return value.getByteCount(); }
     };
@@ -137,6 +148,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private long appliedRetractionVersion;
     private boolean fetchingRetractions;
     private AlertDialog photoViewer;
+    private AlertDialog albumViewer;
     private long viewedPhotoSeq;
     private JSONObject photoToSave;
     private HeartPhotos.Image photoToSaveBytes;
@@ -153,6 +165,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private int selectedTab;
     private Bitmap customWallpaper;
     private File privatePhotoToSave;
+    private JSONObject privateCloudToSave;
     private JSONObject mealPhotoToSave;
     private Uri mealCameraOutput;
     private String mealSlot;
@@ -190,8 +203,11 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             albumSection = state.getInt("album-section", AlbumsPage.PRIVATE);
             String privateFile = state.getString("private-photo-to-save");
             if (privateFile != null && privateFile.matches("[0-9a-f-]{36}\\.[a-z]+")) {
-                privatePhotoToSave = new File(privateAlbumDir(), privateFile);
+                privatePhotoToSave = new File(privateAlbumDir(token), privateFile);
             }
+            try {
+                privateCloudToSave = new JSONObject(state.getString("private-cloud-to-save", ""));
+            } catch (JSONException ignored) {}
             String cameraOutput = state.getString("meal-camera-output");
             if (cameraOutput != null) mealCameraOutput = Uri.parse(cameraOutput);
             mealSlot = state.getString("meal-slot");
@@ -216,6 +232,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         state.putInt("selected-tab", selectedTab);
         state.putInt("album-section", albums.section());
         if (privatePhotoToSave != null) state.putString("private-photo-to-save", privatePhotoToSave.getName());
+        if (privateCloudToSave != null) state.putString("private-cloud-to-save", privateCloudToSave.toString());
         if (mealCameraOutput != null) state.putString("meal-camera-output", mealCameraOutput.toString());
         if (mealSlot != null) state.putString("meal-slot", mealSlot);
         if (mealReplaceId != null) state.putString("meal-replace-id", mealReplaceId);
@@ -248,8 +265,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         stopTypingNow();
         finishRecording(false);
         stopVoice();
-        if (homePage.getParent() instanceof FrameLayout) ((FrameLayout) homePage.getParent()).removeView(homePage);
-        homePage.destroy();
         super.onPause();
     }
 
@@ -260,6 +275,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         reads.shutdownNow();
         pages.shutdownNow();
         photos.shutdownNow();
+        vault.shutdown();
+        homePage.destroy();
         states.shutdown();
         writes.shutdown();
         super.onDestroy();
@@ -374,7 +391,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         shell.addView(navigation);
         albums = new AlbumsPage(this, this, albumSection);
         pagesHost.addView(albums, new FrameLayout.LayoutParams(-1, -1));
-        homePage = new HomePage(this, () -> token);
+        homePage = new HomePage(this, () -> token, () -> {
+            selectTab(TAB_PHOTOS);
+            albums.openMeals();
+        });
         pagesHost.addView(homePage, new FrameLayout.LayoutParams(-1, -1));
         settingsPage = makeSettingsPage();
         pagesHost.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
@@ -609,6 +629,15 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         fetchingRetractions = false;
         photoToSave = null;
         photoToSaveBytes = null;
+        privatePhotoToSave = null;
+        privateCloudToSave = null;
+        cloudPhotos.clear();
+        localPhotos.clear();
+        vaultLoading = false;
+        vaultOlder = 0;
+        vaultRequest++;
+        albums.showPrivatePhotos(new ArrayList<>(), false, "正在打开本机相册…");
+        if (albumViewer != null) albumViewer.dismiss();
         if (photoViewer != null) photoViewer.dismiss();
         render();
         status.setText("信箱凭证已失效，请重新配对。");
@@ -750,11 +779,15 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private void updateChatAppearance() {
         if (chat == null) return;
         String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
-        chat.applyAppearance(chatFont(), wallpaperColor(mode), "photo".equals(mode) ? customWallpaper : null, chatSpacing());
+        chat.applyAppearance(chatFont(), wallpaperColor(mode), "photo".equals(mode) ? customWallpaper : null,
+                chatSpacing(), wallpaperTransparency(mode));
     }
 
-    private int chatFont() { return Math.max(14, Math.min(22, prefs.getInt(HeartApi.CHAT_FONT, 22))); }
-    private int chatSpacing() { return Math.max(0, Math.min(3, prefs.getInt(HeartApi.CHAT_SPACING, 3))); }
+    private int chatFont() { return Math.max(12, Math.min(18, prefs.getInt(HeartApi.CHAT_FONT, 18))); }
+    private int chatSpacing() { return Math.max(0, Math.min(5, prefs.getInt(HeartApi.CHAT_SPACING, 5))); }
+    private int wallpaperTransparency(String mode) {
+        return Math.max(0, Math.min(100, prefs.getInt(HeartApi.WALLPAPER_TRANSPARENCY, "photo".equals(mode) ? 63 : 0)));
+    }
 
     private int wallpaperColor(String mode) {
         if ("color".equals(mode)) return prefs.getInt(HeartApi.WALLPAPER_COLOR, PAPER);
@@ -776,12 +809,14 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         heading.setTypeface(Typeface.create("serif", Typeface.BOLD));
         add(options, heading, 0);
         add(options, label("聊天外观", 15, MUTED), 16);
-        add(options, settingSlider("聊天字号", HeartApi.CHAT_FONT, 14, 22, chatFont()), 4);
-        add(options, settingSlider("气泡上下间距", HeartApi.CHAT_SPACING, 0, 3, chatSpacing()), 5);
+        add(options, settingSlider("聊天字号", HeartApi.CHAT_FONT, 12, 18, chatFont(), ""), 4);
+        add(options, settingSlider("气泡上下间距", HeartApi.CHAT_SPACING, 0, 5, chatSpacing(), ""), 5);
         TextView background = button("", false, this::chooseWallpaper);
         background.setTag("background");
         add(options, background, 8);
         add(options, button("从相册选壁纸", false, () -> openImagePicker(PICK_WALLPAPER)), 7);
+        add(options, settingSlider("壁纸透明度", HeartApi.WALLPAPER_TRANSPARENCY, 0, 100,
+                wallpaperTransparency(prefs.getString(HeartApi.WALLPAPER_MODE, "")), "%"), 5);
         add(options, settingSwitch("发送时触感", HeartApi.HAPTICS, true, () -> {}), 4);
         add(options, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false, () -> BellService.clearLetter(this)), 4);
 
@@ -794,23 +829,25 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         return scroll;
     }
 
-    private View settingSlider(String title, String key, int minimum, int maximum, int current) {
+    private View settingSlider(String title, String key, int minimum, int maximum, int current, String units) {
         LinearLayout group = column();
         group.setPadding(dp(6), dp(6), dp(6), 0);
-        TextView value = label(title + "  ·  " + current, 15, INK);
+        TextView value = label(title + "  ·  " + current + units, 15, INK);
+        value.setTag(key + ":value");
         value.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         add(group, value, 0);
         android.widget.SeekBar slider = new android.widget.SeekBar(this);
         slider.setMax(maximum - minimum);
         slider.setProgress(current - minimum);
         slider.setContentDescription(title);
+        slider.setTag(key);
         slider.setMinimumHeight(dp(44));
         slider.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar view, int progress, boolean fromUser) {
                 if (!fromUser) return;
                 int next = progress + minimum;
                 prefs.edit().putInt(key, next).apply();
-                value.setText(title + "  ·  " + next);
+                value.setText(title + "  ·  " + next + units);
                 applyAppearance();
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar view) {}
@@ -839,6 +876,11 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         TextView background = settingsPage.findViewWithTag("background");
         TextView notification = settingsPage.findViewWithTag("notification");
         String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
+        android.widget.SeekBar wallpaperSlider = settingsPage.findViewWithTag(HeartApi.WALLPAPER_TRANSPARENCY);
+        TextView wallpaperValue = settingsPage.findViewWithTag(HeartApi.WALLPAPER_TRANSPARENCY + ":value");
+        int transparency = wallpaperTransparency(mode);
+        if (wallpaperSlider != null) wallpaperSlider.setProgress(transparency);
+        if (wallpaperValue != null) wallpaperValue.setText("壁纸透明度  ·  " + transparency + "%");
         String choice = "photo".equals(mode) ? "自选照片" : "color".equals(mode) ? colorHex(wallpaperColor(mode)) : WALL_NAMES[wallpaperPreset()];
         if (background != null) background.setText("聊天背景  ·  " + choice);
         if (notification != null) notification.setText(!canNotify() ? "通知状态：系统权限关闭"
@@ -1038,8 +1080,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             importPrivatePhoto(uri);
         } else if (request == SAVE_PRIVATE) {
             File file = privatePhotoToSave;
+            JSONObject cloud = privateCloudToSave;
+            String credential = token;
             privatePhotoToSave = null;
-            if (file != null && result == RESULT_OK && uri != null) saveAlbumImage(uri, () -> HeartPhotos.readFile(file));
+            privateCloudToSave = null;
+            if (result == RESULT_OK && uri != null && (file != null || cloud != null)) {
+                saveAlbumImage(uri, () -> readPrivatePhoto(file, cloud, credential));
+            }
         } else if (request == PICK_MEAL || request == TAKE_MEAL) {
             acceptMealPhoto(request, result, uri, data);
         } else if (request == SAVE_MEAL) {
@@ -1060,38 +1107,223 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         openImagePicker(PICK_PRIVATE);
     }
 
-    private File privateAlbumDir() {
-        return new File(getNoBackupFilesDir(), "private-album");
+    private File privateAlbumDir(String credential) {
+        File legacy = new File(getNoBackupFilesDir(), "private-album");
+        if (credential.isEmpty()) return legacy;
+        return new File(legacy, vaultOwner(credential));
+    }
+
+    private static String vaultOwner(String credential) {
+        try {
+            byte[] key = MessageDigest.getInstance("SHA-256").digest(credential.getBytes(StandardCharsets.UTF_8));
+            StringBuilder printable = new StringBuilder(key.length * 2);
+            for (byte value : key) printable.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+            return printable.toString();
+        } catch (NoSuchAlgorithmException error) {
+            throw new IllegalStateException("SHA-256 is unavailable", error);
+        }
+    }
+
+    private void claimLegacyAlbum(String credential, File directory) throws IOException {
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot open private album");
+        if (credential.isEmpty()) return;
+        String claim = prefs.getString("private-album-owner", "");
+        if (claim.isEmpty()) {
+            claim = directory.getName();
+            if (!prefs.edit().putString("private-album-owner", claim).commit()) throw new IOException("Cannot claim local album");
+        }
+        if (!directory.getName().equals(claim)) return;
+        File[] previous = directory.getParentFile().listFiles((dir, name) -> name.matches(PRIVATE_IMAGE));
+        if (previous == null) return;
+        for (File file : previous) {
+            File target = new File(directory, file.getName());
+            if (!target.exists() && !file.renameTo(target)) throw new IOException("Cannot migrate local photo");
+        }
+    }
+
+    private static String privatePhotoId(File file) {
+        return file.getName().substring(0, 36);
+    }
+
+    private static File vaultMarker(File file, String state) {
+        return new File(file.getParentFile(), privatePhotoId(file) + "." + state);
+    }
+
+    private File[] scanVault(String credential) throws IOException {
+        File directory = privateAlbumDir(credential);
+        claimLegacyAlbum(credential, directory);
+        File[] files = directory.listFiles((dir, name) -> name.matches(PRIVATE_IMAGE));
+        return files == null ? new File[0] : files;
     }
 
     @Override public void listPrivatePhotos() {
-        photos.execute(() -> {
-            File[] files = privateAlbumDir().listFiles((dir, name) -> name.matches("[0-9a-f-]{36}\\.(?:jpg|png|webp|gif)"));
-            if (files == null) files = new File[0];
-            Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
-            File[] result = files;
-            main.post(() -> { if (!isDestroyed()) albums.showPrivatePhotos(result); });
+        loadPrivatePage(0);
+    }
+
+    @Override public void olderPrivatePhotos() {
+        if (vaultOlder > 0) loadPrivatePage(vaultOlder);
+    }
+
+    private void loadPrivatePage(long before) {
+        if (vaultLoading) return;
+        vaultLoading = true;
+        String credential = token;
+        int request = ++vaultRequest;
+        vault.execute(() -> {
+            File[] local = new File[0];
+            JSONObject remote = null;
+            String problem = null;
+            try {
+                local = scanVault(credential);
+                if (before == 0) {
+                    File[] onDevice = local;
+                    main.post(() -> {
+                        if (isDestroyed() || request != vaultRequest || !credential.equals(token)) return;
+                        showLocalPhotos(onDevice);
+                        renderPrivatePhotos(credential.isEmpty() ? null : "正在同步云端相册…");
+                    });
+                }
+                if (!credential.isEmpty()) {
+                    if (before == 0) {
+                        for (File file : local) {
+                            if (!vaultMarker(file, "pending").exists()) continue;
+                            try {
+                                backUpPhoto(file, credential);
+                            } catch (Exception error) {
+                                problem = HeartApi.explain(error, "有本机照片尚未备份。稍后可重新同步。");
+                                break;
+                            }
+                        }
+                    }
+                    remote = HeartApi.request(before > 0 ? "/vault?before=" + before : "/vault", credential, null);
+                }
+            } catch (Exception error) {
+                problem = HeartApi.explain(error, "暂时无法同步云端。仍可打开本机照片。");
+            }
+            File[] files = local;
+            JSONObject response = remote;
+            String message = problem;
+            main.post(() -> {
+                if (isDestroyed() || request != vaultRequest || !credential.equals(token)) return;
+                vaultLoading = false;
+                showLocalPhotos(files);
+                if (response != null) {
+                    if (before == 0) cloudPhotos.clear();
+                    JSONArray items = response.optJSONArray("photos");
+                    if (items != null) for (int i = 0; i < items.length(); i++) {
+                        JSONObject photo = items.optJSONObject(i);
+                        if (photo != null && photo.optString("id").matches("[0-9a-f-]{36}")) {
+                            cloudPhotos.put(photo.optString("id"), photo);
+                        }
+                    }
+                    vaultOlder = response.optBoolean("hasOlder") ? response.optLong("nextBefore") : 0;
+                }
+                renderPrivatePhotos(message);
+            });
         });
     }
 
+    private void showLocalPhotos(File[] files) {
+        localPhotos.clear();
+        for (File file : files) localPhotos.put(privatePhotoId(file), file);
+    }
+
+    private void renderPrivatePhotos(String notice) {
+        HashSet<String> union = new HashSet<>(localPhotos.keySet());
+        union.addAll(cloudPhotos.keySet());
+        List<AlbumsPage.VaultPhoto> items = new ArrayList<>();
+        for (String id : union) {
+            File local = localPhotos.get(id);
+            JSONObject cloud = cloudPhotos.get(id);
+            long time = local == null ? 0 : local.lastModified();
+            if (cloud != null && time == 0) {
+                try { time = Instant.parse(cloud.optString("at")).toEpochMilli(); }
+                catch (java.time.DateTimeException ignored) {}
+            }
+            items.add(new AlbumsPage.VaultPhoto(id, local, cloud, time));
+        }
+        items.sort(Comparator.comparingLong((AlbumsPage.VaultPhoto photo) -> photo.time).reversed());
+        albums.showPrivatePhotos(items, vaultOlder > 0, notice != null ? notice : token.isEmpty()
+                ? "照片仅本机保存。连接信箱后可以备份。" : "私密照片仅自己可见，云端副本会加密存储。" );
+    }
+
+    private JSONObject backUpPhoto(File file, String credential) throws IOException, JSONException {
+        HeartPhotos.Image photo = HeartPhotos.readFile(file);
+        File pending = vaultMarker(file, "pending");
+        if (!pending.exists() && !pending.createNewFile()) throw new IOException("Cannot queue backup");
+        JSONObject payload = new JSONObject().put("id", privatePhotoId(file)).put("mime", photo.mime)
+                .put("data", android.util.Base64.encodeToString(photo.bytes, android.util.Base64.NO_WRAP));
+        JSONObject saved;
+        try {
+            saved = HeartApi.request("/vault", credential, payload).getJSONObject("photo");
+        } catch (HeartApi.ApiException error) {
+            if (error.status >= 400 && error.status < 500 && error.status != 429) pending.delete();
+            throw error;
+        }
+        File mark = vaultMarker(file, "backed");
+        if (!mark.exists() && !mark.createNewFile()) throw new IOException("Cannot confirm backup");
+        pending.delete();
+        return saved;
+    }
+
+    @Override public void backUpLocalPhotos() {
+        if (token.isEmpty()) {
+            Toast.makeText(this, "请先连接信箱再备份。", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("将本机照片备份到私密相册？")
+                .setMessage("备份只关联你的信箱身份，配对对象看不到这些照片。")
+                .setNegativeButton("取消", null).setPositiveButton("备份", (dialog, choice) -> {
+                    String credential = token;
+                    renderPrivatePhotos("正在备份本机照片…");
+                    vault.execute(() -> {
+                        String result = "本机照片已备份。";
+                        try {
+                            for (File file : scanVault(credential)) {
+                                if (!vaultMarker(file, "backed").exists()) backUpPhoto(file, credential);
+                            }
+                        } catch (Exception error) {
+                            result = HeartApi.explain(error, "有照片未备份，本机原照片仍在。");
+                        }
+                        String message = result;
+                        main.post(() -> {
+                            if (isDestroyed() || !credential.equals(token)) return;
+                            Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                            listPrivatePhotos();
+                        });
+                    });
+                }).show();
+    }
+
     private void importPrivatePhoto(Uri uri) {
-        writes.execute(() -> {
+        String credential = token;
+        vault.execute(() -> {
             android.util.AtomicFile output = null;
             FileOutputStream stream = null;
             try {
                 HeartPhotos.Image image = HeartPhotos.prepare(getContentResolver(), uri);
-                File directory = privateAlbumDir();
-                if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create private album");
+                File directory = privateAlbumDir(credential);
+                claimLegacyAlbum(credential, directory);
                 File entry = new File(directory, UUID.randomUUID() + "." + HeartPhotos.extension(image.mime));
                 output = new android.util.AtomicFile(entry);
                 stream = output.startWrite();
                 stream.write(image.bytes);
                 output.finishWrite(stream);
                 stream = null;
+                String result = "已存入本机私密相册。";
+                if (!credential.isEmpty()) {
+                    try {
+                        backUpPhoto(entry, credential);
+                        result = "已保存并备份到私密相册。";
+                    } catch (Exception error) {
+                        result = HeartApi.explain(error, "已存本机，云端备份稍后可重试。");
+                    }
+                }
+                String message = result;
                 main.post(() -> {
-                    if (isDestroyed()) return;
+                    if (isDestroyed() || !credential.equals(token)) return;
                     listPrivatePhotos();
-                    Toast.makeText(this, "已存入私密相册", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception error) {
                 if (stream != null && output != null) output.failWrite(stream);
@@ -1102,26 +1334,60 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     private interface ReadAlbumImage { HeartPhotos.Image read() throws IOException; }
 
-    @Override public void privateThumbnail(File file, Consumer<Bitmap> result) {
-        loadAlbumThumbnail("vault:" + file.getName(), () -> HeartPhotos.readFile(file), result);
+    @Override public void privateThumbnail(AlbumsPage.VaultPhoto photo, Consumer<Bitmap> result) {
+        String credential = token;
+        loadAlbumThumbnail("vault:" + credential + ":" + photo.id,
+                () -> readPrivatePhoto(photo.local, photo.cloud, credential), result);
     }
 
-    @Override public void openPrivatePhoto(File file) {
-        openAlbumImage("私密照片", () -> HeartPhotos.readFile(file), image -> {
-            privatePhotoToSave = file;
+    private HeartPhotos.Image readPrivatePhoto(File local, JSONObject cloud, String credential) throws IOException {
+        if (local != null && local.exists()) return HeartPhotos.readFile(local);
+        if (cloud != null && !credential.isEmpty()) return HeartPhotos.fetch(cloud, credential);
+        throw new IOException("Private photo unavailable");
+    }
+
+    @Override public void openPrivatePhoto(AlbumsPage.VaultPhoto photo) {
+        String credential = token;
+        openAlbumImage("私密照片", () -> readPrivatePhoto(photo.local, photo.cloud, credential), image -> {
+            if (!credential.equals(token)) return;
+            privatePhotoToSave = photo.local;
+            privateCloudToSave = photo.cloud;
             openDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType(image.mime).putExtra(Intent.EXTRA_TITLE, HeartPhotos.fileName(image)), SAVE_PRIVATE);
-        }, () -> confirmPrivateDelete(file));
+        }, () -> confirmPrivateDelete(photo, credential));
     }
 
-    private void confirmPrivateDelete(File file) {
+    private void confirmPrivateDelete(AlbumsPage.VaultPhoto photo, String credential) {
         new AlertDialog.Builder(this).setTitle("删除这张私密照片？")
-                .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, button) -> writes.execute(() -> {
-                    boolean success = file.delete() || !file.exists();
+                .setMessage("会同时删除已备份的云端副本和本机副本。")
+                .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, button) -> vault.execute(() -> {
+                    boolean success = false;
+                    try {
+                        File local = photo.local;
+                        boolean cloudExists = photo.cloud != null || local != null
+                                && (vaultMarker(local, "backed").exists() || vaultMarker(local, "pending").exists());
+                        if (cloudExists && !credential.isEmpty()) {
+                            HeartApi.request("/vault/remove", credential, new JSONObject().put("id", photo.id));
+                        }
+                        if (local != null) {
+                            if (local.exists() && !local.delete()) throw new IOException("Cannot remove private photo");
+                            vaultMarker(local, "backed").delete();
+                            vaultMarker(local, "pending").delete();
+                        }
+                        success = true;
+                    } catch (IOException | JSONException ignored) {
+                        // Keep the local file so a failed cloud delete can be retried.
+                    }
+                    boolean removed = success;
                     main.post(() -> {
-                        thumbnails.remove("vault:" + file.getName());
-                        if (isDestroyed()) return;
-                        Toast.makeText(this, success ? "已删除" : "照片删除失败，请重试", Toast.LENGTH_SHORT).show();
+                        if (isDestroyed() || !credential.equals(token)) return;
+                        thumbnails.remove("vault:" + credential + ":" + photo.id);
+                        if (removed) {
+                            cloudPhotos.remove(photo.id);
+                            localPhotos.remove(photo.id);
+                            renderPrivatePhotos(null);
+                        }
+                        Toast.makeText(this, removed ? "已删除" : "照片删除失败，请重试", Toast.LENGTH_SHORT).show();
                         listPrivatePhotos();
                     });
                 })).show();
@@ -1142,6 +1408,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 .setNegativeButton("关闭", null).setPositiveButton("保存照片", null);
         if (delete != null) builder.setNeutralButton("删除", (dialog, button) -> delete.run());
         AlertDialog viewer = builder.show();
+        albumViewer = viewer;
+        viewer.setOnDismissListener(dialog -> { if (albumViewer == viewer) albumViewer = null; });
         viewer.getButton(AlertDialog.BUTTON_POSITIVE).setEnabled(false);
         photos.execute(() -> {
             try {

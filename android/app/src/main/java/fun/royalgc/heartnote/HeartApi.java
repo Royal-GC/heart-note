@@ -20,6 +20,7 @@ final class HeartApi {
     static final String CHAT_BACKGROUND = "chat-background";
     static final String WALLPAPER_MODE = "wallpaper-mode";
     static final String WALLPAPER_COLOR = "wallpaper-color";
+    static final String WALLPAPER_TRANSPARENCY = "wallpaper-transparency";
     static final String CHAT_SPACING = "chat-spacing";
     static final String HAPTICS = "haptics";
     static final String PRIVATE_NOTIFY = "private-notify";
@@ -98,6 +99,10 @@ final class HeartApi {
                 case "photo_too_large": return "图片太大，请选一张较小的图片。";
                 case "invalid_photo": return "这张图片无法发送，请换一张试试。";
                 case "photo_quota_exceeded": return "双人信箱的照片空间已用完。";
+                case "vault_quota_exceeded": return "私密相册的云端空间已用完。";
+                case "vault_unavailable": case "vault_storage_unavailable": return "云端相册暂时不可用。可以稍后再同步。";
+                case "vault_photo_removed": return "这张照片的云端副本已删除。本机照片仍在。";
+                case "vault_photo_conflict": return "照片与原云端版本不同。本机照片仍在。";
                 case "meal_quota_exceeded": return "吃饭打卡的照片空间已用完。";
                 case "meal_slot_taken": case "meal_not_current": return "这餐的照片已经变更，请查看后再试。";
                 case "invalid_voice": return "这段录音无法发送，请重录一段。";
