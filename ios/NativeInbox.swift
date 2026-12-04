@@ -685,6 +685,7 @@ struct HeartNativeRoot: View {
                 NotificationCenter.default.post(name: HeartNativeSession.pushRequest, object: nil)
             } label: { Label("开启消息通知", systemImage: "bell") }
             if !pushMessage.isEmpty { Text(pushMessage).font(.subheadline) }
+            HeartNotificationFallback()
             Button { Task {
                 let allowed = await NativeAudio.authorize()
                 model.status = allowed ? "麦克风权限已开启。" : "请在系统设置中允许麦克风。"
@@ -974,5 +975,197 @@ private struct NativeGame: UIViewRepresentable {
             if url?.scheme == "heartnote", url?.host == "meals" { owner.openMeals(); decisionHandler(.cancel); return }
             decisionHandler(url == owner.origin ? .allow : .cancel)
         }
+    }
+}
+
+private struct NativeMealScreen: View {
+    let api: NativeAPI
+    let cache: NSCache<NSString, UIImage>
+    let refresh: Int
+    let choose: (String, String?, Bool) -> Void
+    let open: (UIImage) -> Void
+    @State private var today = ""
+    @State private var entries: [NativeMeal] = []
+    @State private var message = ""
+    @State private var before: String?
+    private let slots = [("breakfast", "早餐"), ("lunch", "午餐"), ("dinner", "晚餐")]
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack { Text("今天吃什么").font(.headline); Spacer(); Text(today).font(.caption) }
+                if !message.isEmpty { Text(message).font(.caption) }
+                ForEach(slots, id: \.0) { place in slotRow(place.0, name: place.1) }
+                ForEach(Array(Set(entries.filter { $0.date != today }.map(\.date))).sorted(by: >), id: \.self) { day in
+                    Text(day).font(.headline).padding(.top, 5)
+                    ForEach(entries.filter { $0.date == day }) { entry in
+                        HStack {
+                            Text((slots.first { $0.0 == entry.meal }?.1 ?? "吃饭") + (entry.mine ? " · 我" : " · 对方")).font(.caption)
+                            Spacer()
+                            NativeRemotePhoto(file: entry.photo, token: api.token, cache: cache, show: open).frame(maxWidth: 85, maxHeight: 65)
+                        }
+                    }
+                }
+                if let before = before { Button("查看更早记录") { Task { await load(before) } }.buttonStyle(.bordered) }
+            }.padding(14)
+        }.task(id: refresh) { await load(nil) }.refreshable { await load(nil) }
+    }
+
+    private func slotRow(_ type: String, name: String) -> some View {
+        let own = entries.first { $0.date == today && $0.meal == type && $0.mine }
+        let other = entries.first { $0.date == today && $0.meal == type && !$0.mine }
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(name).font(.subheadline.weight(.semibold))
+            HStack(spacing: 12) {
+                if let own = own {
+                    VStack(spacing: 4) {
+                        NativeRemotePhoto(file: own.photo, token: api.token, cache: cache, show: open).frame(maxWidth: .infinity, maxHeight: 114)
+                        Menu("我的 · 更换") {
+                            Button("拍照") { choose(type, own.id, true) }
+                            Button("从相册选") { choose(type, own.id, false) }
+                            Button("删除今天的记录", role: .destructive) {
+                                Task {
+                                    do { let _: NativeRemove = try await api.json("/meals/remove", ["id": own.id]); await load(nil) }
+                                    catch { message = error.localizedDescription }
+                                }
+                            }
+                        }.font(.caption)
+                    }.frame(maxWidth: .infinity)
+                } else {
+                    Menu {
+                        Button("拍照") { choose(type, nil, true) }
+                        Button("从相册选") { choose(type, nil, false) }
+                    } label: {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 12).strokeBorder(berry.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
+                            Image(systemName: "plus").font(.system(size: 28, weight: .light))
+                        }.frame(height: 96)
+                    }.accessibilityLabel("添加" + name + "打卡").frame(maxWidth: .infinity)
+                }
+                if let other = other {
+                    VStack(spacing: 4) {
+                        NativeRemotePhoto(file: other.photo, token: api.token, cache: cache, show: open).frame(maxWidth: .infinity, maxHeight: 114)
+                        Text("对方").font(.caption)
+                    }.frame(maxWidth: .infinity)
+                } else {
+                    Text("等对方打卡").font(.caption).foregroundColor(ink.opacity(0.56)).frame(maxWidth: .infinity, minHeight: 96)
+                }
+            }
+        }.padding(12).background(card, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func load(_ prior: String?) async {
+        do {
+            let body: NativeMeals = try await api.json(prior.map { "/meals?limit=10&before=\($0)" } ?? "/meals?limit=10")
+            today = body.today; before = body.nextBefore
+            if prior != nil { entries.append(contentsOf: body.meals.filter { fresh in !entries.contains(where: { $0.id == fresh.id }) }) }
+            else { entries = body.meals }
+            message = ""
+        } catch { if !Task.isCancelled { message = error.localizedDescription } }
+    }
+}
+
+private struct NativeVaultScreen: View {
+    let api: NativeAPI
+    let cache: NSCache<NSString, UIImage>
+    let refresh: Int
+    let add: () -> Void
+    let open: (UIImage) -> Void
+    @State private var cloud: [NativeVaultPhoto] = []
+    @State private var local: [URL] = []
+    @State private var message = ""
+    @State private var busy = false
+    @State private var nextBefore: Int?
+    @State private var itemToDelete: DeleteItem?
+    private struct DeleteItem { let id: String; let local: URL? }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("你的私密相册").font(.headline)
+                    Spacer()
+                    Button(action: add) { Label("从相册添加", systemImage: "plus") }.buttonStyle(.borderedProminent)
+                }
+                Text("照片只对当前配对身份可见。").foregroundColor(ink.opacity(0.66)).font(.caption)
+                if !message.isEmpty { Text(message).font(.caption) }
+                if !local.isEmpty {
+                    HStack { Text("本机").font(.headline); Spacer(); Button("备份本机照片") { Task { await backup() } }.disabled(busy) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
+                        ForEach(local, id: \.self) { file in
+                            if let bytes = try? Data(contentsOf: file), let image = UIImage(data: bytes) {
+                                Button { open(image) } label: { Image(uiImage: image).resizable().scaledToFit().frame(height: 92) }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        Button("删除照片", role: .destructive) { itemToDelete = DeleteItem(id: file.deletingPathExtension().lastPathComponent, local: file) }
+                                    }
+                            }
+                        }
+                    }
+                }
+                if !cloud.isEmpty {
+                    Text("云端").font(.headline)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))], spacing: 8) {
+                        ForEach(cloud) { item in
+                            NativeRemotePhoto(file: item.file, token: api.token, cache: cache, show: open)
+                                .frame(height: 92)
+                                .contextMenu {
+                                    Button("删除照片", role: .destructive) { itemToDelete = DeleteItem(id: item.id, local: local.first { $0.deletingPathExtension().lastPathComponent == item.id }) }
+                                }
+                        }
+                    }
+                }
+                if let cursor = nextBefore { Button("查看更早照片") { Task { await load(cursor: cursor) } }.buttonStyle(.bordered) }
+            }.padding(14)
+        }.task(id: refresh) { await load() }.refreshable { await load() }
+        .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.albumChanged)) { _ in files() }
+        .confirmationDialog("删除这张照片？", isPresented: Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })) {
+            if let item = itemToDelete {
+                Button("删除", role: .destructive) { Task {
+                    do {
+                        let _: NativeRemove = try await api.json("/vault/remove", ["id": item.id])
+                        if let path = item.local { try FileManager.default.removeItem(at: path) }
+                        await load()
+                    } catch { message = error.localizedDescription }
+                } }
+            }
+        }
+    }
+
+    private func files() {
+        guard let folder = try? HeartNativeSession.album(api.token) else { return }
+        local = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]))?
+            .filter { $0.pathExtension == "jpg" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
+            .sorted { left, right in
+                let a = (try? left.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let b = (try? right.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return a > b
+            } ?? []
+    }
+
+    private func load(cursor: Int? = nil) async {
+        files()
+        do {
+            let response: NativeVault = try await api.json(cursor.map { "/vault?before=\($0)" } ?? "/vault")
+            nextBefore = response.nextBefore
+            if cursor != nil { cloud.append(contentsOf: response.photos.filter { item in !cloud.contains(where: { $0.id == item.id }) }) }
+            else { cloud = response.photos }
+            message = ""
+        } catch { if !Task.isCancelled { message = "云端相册暂时没连上，已保存的本机照片仍可查看。" } }
+    }
+
+    private func backup() async {
+        guard !busy else { return }
+        busy = true
+        defer { busy = false }
+        var failures = 0
+        for file in local where !cloud.contains(where: { $0.id == file.deletingPathExtension().lastPathComponent }) {
+            do {
+                let data = try Data(contentsOf: file)
+                let _: NativeVaultWrite = try await api.json("/vault", ["id": file.deletingPathExtension().lastPathComponent, "mime": "image/jpeg", "data": data.base64EncodedString()])
+            } catch { failures += 1 }
+        }
+        await load()
+        message = failures == 0 ? "本机照片已备份。" : "有 \(failures) 张没能备份，请稍后再试。"
     }
 }
