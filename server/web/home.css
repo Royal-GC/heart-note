@@ -1,33 +1,44 @@
-#home-page { padding: 0; }
+#home-page { padding: 0; overflow: hidden; }
 .heart-home-host { margin: 0; background: #fff3e8; }
-[data-heart-home] { --house-ink:#4b364e; --house-muted:#785a70; --house-border:#e5d1d4; --house-paper:#fff8f1; margin:0 auto; max-width:620px; color:var(--house-ink); font-family:system-ui,sans-serif; }
+.heart-home-host,[data-heart-home],.little-house { height:100%; min-height:0; }
+html[data-heart-home-standalone] { height:100%; }
+#home-page > [data-heart-home] { height:100%; flex:1; }
+[data-heart-home] { --house-ink:#4b364e; --house-muted:#785a70; --house-border:#d1acbb; --house-paper:#fff9f1eb; color:var(--house-ink); font-family:system-ui,sans-serif; }
 [data-heart-home] * { box-sizing:border-box; }
-.little-house { padding: 10px 11px 13px; }
-.house-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin:0 0 7px; }
-.house-head h2 { margin:0; font-size:22px; line-height:1.2; color:var(--house-ink); font-weight:720; }
-.house-stage { position:relative; overflow:hidden; border:1px solid var(--house-border); border-radius:19px; background:#ffe8dd; }
-.house-stage canvas { width:100%; height:auto; display:block; touch-action:manipulation; }
-.house-editing .house-stage canvas { touch-action:none; cursor:grab; }
-.house-room-location { position:absolute; left:8px; bottom:8px; padding:4px 9px; background:#fff8f2ee; border:1px solid #e7d0d9; border-radius:15px; font-size:12px; line-height:1.4; }
-.house-room-location:empty { display:none; }
+.little-house { position:relative; overflow:hidden; isolation:isolate; }
+.house-stage { position:absolute; inset:0; overflow:hidden; background:#ffe8dd; }
+.house-stage canvas { width:100%; height:100%; display:block; touch-action:none; cursor:grab; }
+.house-stage canvas:active { cursor:grabbing; }
+.house-head { position:absolute; z-index:1; top:0; left:0; right:0; display:flex; justify-content:space-between; align-items:flex-start; gap:8px; padding:12px 13px 8px; background:linear-gradient(#fff3eaed,#fff3ea00); pointer-events:none; }
+.house-head h2 { margin:0; font-size:21px; line-height:1.2; color:var(--house-ink); font-weight:760; text-shadow:0 1px #fff3ea; }
+.house-room-location { color:#6d536e; font-size:11px; margin-top:3px; }
+.house-head button, .house-meal, .house-overview { pointer-events:auto; }
+.house-meal, .house-overview { position:absolute; z-index:1; }
+[data-heart-home] .house-meal { top:65px; left:12px; width:69px; min-height:65px; display:grid; align-content:center; justify-items:center; gap:1px; padding:5px 2px; border:2px dashed #a87391; border-radius:15px; background:#fff7eeeb; }
+.house-meal span { font-size:27px; line-height:1; color:#935776; }
+.house-meal small { font-size:10px; }
+[data-heart-home] .house-overview { top:62px; right:13px; min-height:34px; }
 .house-rooms,.house-tools,.house-slots,.house-picks { display:grid; gap:5px; }
-.house-rooms,.house-tools { grid-template-columns:repeat(4,minmax(0,1fr)); margin-top:7px; }
-[data-heart-home] button { appearance:none; background:#fff8f1; color:#623e5b; font:650 12px system-ui,sans-serif; min-height:38px; padding:4px 5px; border:1px solid var(--house-border); border-radius:9px; }
-[data-heart-home] button[aria-pressed=true] { color:#543957; background:#ebdcf2; border-color:#c4a8cd; }
-[data-heart-home] button:disabled { opacity:.58; }
+.house-rooms,.house-tools { grid-template-columns:repeat(4,minmax(0,1fr)); }
+.house-rooms { position:absolute; z-index:2; left:10px; right:10px; bottom:10px; }
+[data-heart-home] button { appearance:none; background:var(--house-paper); color:#623e5b; font:650 12px system-ui,sans-serif; min-height:38px; padding:4px 7px; border:1px solid var(--house-border); border-radius:11px; box-shadow:0 2px 6px #4b30441a; }
+[data-heart-home] button[aria-pressed=true] { color:#543957; background:#ebdcf2f4; border-color:#c4a8cd; }
+[data-heart-home] button:disabled { opacity:.65; }
 [data-heart-home] button:focus-visible { outline:2px solid #a75a84; outline-offset:2px; }
-.house-status { color:var(--house-muted); font-size:12px; min-height:1.5em; margin-top:8px; }
-.house-tools button:first-child { background:#ffeddc; }
-.house-drawer { margin-top:8px; padding:7px; border:1px solid var(--house-border); border-radius:11px; background:#fff8f1; }
+.house-controls { position:absolute; z-index:1; left:0; right:0; bottom:54px; padding:0 10px 4px; background:linear-gradient(0deg,#fff3e9be,#fff3e900); }
+.house-status { color:var(--house-muted); font-size:11px; min-height:19px; padding:2px 4px; font-weight:630; text-shadow:0 0 5px #fff5ea,0 1px #fff5ea; }
+.house-tools button:first-child { background:#ffeddcf2; }
+.house-drawer { max-height:min(43vh, 340px); overflow:auto; overscroll-behavior:contain; margin-top:6px; padding:6px; border:1px solid var(--house-border); border-radius:11px; background:#fff8f1f7; box-shadow:0 -4px 24px #5a435029; }
 .house-drawer[hidden] { display:none; }
 .house-slots { grid-template-columns:repeat(3,minmax(0,1fr)); margin-bottom:5px; }
 .house-picks.furnishings { grid-template-columns:repeat(4,minmax(0,1fr)); }
 .house-picks.wardrobe { grid-template-columns:repeat(3,minmax(0,1fr)); }
 .house-picks button { width:100%; min-width:0; line-height:1.25; }
-.house-thumb { display:block; width:100%; aspect-ratio:1; max-width:62px; margin:0 auto 2px; background-repeat:no-repeat; }
+.house-thumb { display:block; width:100%; aspect-ratio:1; max-width:49px; margin:0 auto 2px; background-repeat:no-repeat; }
 .house-thumb.furniture { background-image:url('/heart-note/home-furniture.webp'); }
 .house-thumb.person { background-image:url('/heart-note/home-people.webp'); }
-.house-arrangement { display:grid; grid-template-columns:1fr auto auto; align-items:center; gap:7px; margin-top:8px; }
-.house-arrangement p { margin:0; color:var(--house-muted); font-size:11px; }
-.house-grid { display:grid; grid-template-columns:repeat(3,29px); gap:2px; }
-.house-grid button { min-height:26px; padding:1px; border-radius:4px; }
+.house-arrangement { display:grid; grid-template-columns:1fr auto auto; align-items:center; gap:7px; margin-top:7px; }
+.house-arrangement p { margin:0; color:var(--house-muted); font-size:10px; }
+.house-grid { display:grid; grid-template-columns:repeat(3,25px); gap:2px; }
+.house-grid button { min-height:23px; padding:1px; border-radius:4px; }
+@media(max-height:510px){.house-drawer{max-height:36vh}.house-controls{bottom:49px}.house-tools button,.house-rooms button{min-height:34px}}

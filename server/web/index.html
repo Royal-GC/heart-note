@@ -110,14 +110,17 @@
 
       <section class="tab-page album" id="album" aria-label="照片" hidden>
         <nav class="photo-tabs" aria-label="照片分类">
-          <button type="button" data-photo-tab="vault" aria-controls="album-vault" aria-current="page">私密相册</button>
-          <button type="button" data-photo-tab="meals" aria-controls="album-meals">吃饭打卡</button>
+          <button type="button" data-photo-tab="meals" aria-controls="album-meals" aria-current="page">吃饭打卡</button>
+          <button type="button" data-photo-tab="vault" aria-controls="album-vault">私密相册</button>
         </nav>
         <section id="album-vault" aria-label="私密相册" hidden>
-          <div class="photo-section-actions"><p>仅本机保存</p><button type="button" class="secondary" id="vault-pick">从相册添加</button></div>
+          <div class="photo-section-actions"><p>仅你可见</p><button type="button" class="secondary" id="vault-pick">从相册添加</button></div>
+          <p id="vault-status" class="meal-loading" aria-live="polite" hidden></p>
+          <button type="button" class="secondary" id="vault-backup" hidden>备份本机照片</button>
           <input type="file" id="vault-input" accept="image/*" hidden>
           <p id="vault-empty" class="album-empty" hidden>这里还没有照片。</p>
           <ul id="vault-list" class="album-list vault-list"></ul>
+          <button type="button" class="older" id="vault-older" hidden>查看更早照片</button>
         </section>
         <section id="album-meals" aria-label="吃饭打卡" hidden>
           <div class="meal-heading"><h2>今天吃什么</h2><output id="meal-date"></output></div>
@@ -136,12 +139,13 @@
         <header class="tab-head"><h2 id="settings-title">设置</h2></header>
         <section class="paper settings-group" aria-labelledby="appearance-title">
           <h3 id="appearance-title">聊天外观</h3>
-          <div class="slider-row"><label for="font-setting">消息字号</label><output for="font-setting" id="font-value"></output><input type="range" id="font-setting" min="13" max="21" value="21" step="1"></div>
+          <div class="slider-row"><label for="font-setting">消息字号</label><output for="font-setting" id="font-value"></output><input type="range" id="font-setting" min="12" max="18" value="18" step="1"></div>
           <label for="background-setting">聊天壁纸</label>
           <select id="background-setting"><option value="petals">玫瑰信笺</option><option value="moon">月夜</option><option value="leaf">午后花园</option><option value="plain">素笺</option><option value="color">自选颜色</option><option value="photo">本地照片</option></select>
           <div class="wallpaper-option" id="wallpaper-color-row" hidden><label for="wallpaper-color">选择颜色</label><input type="color" id="wallpaper-color" value="#f5e2e7"></div>
           <div class="wallpaper-option" id="wallpaper-photo-row"><p>壁纸仅保存在本机</p><button type="button" class="secondary" id="wallpaper-pick">从相册选照片</button><input type="file" id="wallpaper-input" accept="image/*" hidden></div>
-          <div class="slider-row"><label for="density-setting">气泡上下间距</label><output for="density-setting" id="density-value"></output><input type="range" id="density-setting" min="0" max="10" value="10" step="1"></div>
+          <div class="slider-row"><label for="wallpaper-transparency-setting">壁纸透明度</label><output for="wallpaper-transparency-setting" id="wallpaper-transparency-value"></output><input type="range" id="wallpaper-transparency-setting" min="0" max="100" value="0" step="1"></div>
+          <div class="slider-row"><label for="density-setting">气泡上下间距</label><output for="density-setting" id="density-value"></output><input type="range" id="density-setting" min="0" max="5" value="5" step="1"></div>
           <label class="setting-check"><input type="checkbox" id="metadata-setting" checked> 显示时间和已读状态</label>
         </section>
         <section class="paper settings-group" aria-labelledby="alerts-title">
@@ -169,6 +173,9 @@
     </div>
     <div class="confirm-overlay" id="vault-confirm" role="alertdialog" aria-modal="true" aria-labelledby="vault-confirm-title" hidden>
       <div class="paper confirm-card"><h2 id="vault-confirm-title">从私密相册删除这张照片？</h2><div><button type="button" class="secondary" id="vault-cancel">取消</button><button type="button" class="secondary" id="vault-delete">删除</button></div></div>
+    </div>
+    <div class="confirm-overlay" id="meal-source" role="dialog" aria-modal="true" aria-labelledby="meal-source-title" hidden>
+      <div class="paper confirm-card"><h2 id="meal-source-title">添加打卡照片</h2><div class="meal-source-actions"><button type="button" class="secondary" id="meal-source-camera">拍照</button><button type="button" class="secondary" id="meal-source-album">从相册选</button><button type="button" class="secondary" id="meal-source-cancel">取消</button></div></div>
     </div>
     <div class="confirm-overlay" id="meal-confirm" role="alertdialog" aria-modal="true" aria-labelledby="meal-confirm-title" hidden>
       <div class="paper confirm-card"><h2 id="meal-confirm-title"></h2><div><button type="button" class="secondary" id="meal-cancel">取消</button><button type="button" class="secondary" id="meal-confirm-action">确认</button></div></div>

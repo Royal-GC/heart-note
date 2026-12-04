@@ -360,6 +360,8 @@ class Store:
         self.path = path
         self.updated = Condition()
         self.push = None
+        self.vault = None
+        self.apns = None
         with closing(self.connect()) as db, db:
             db.execute("PRAGMA journal_mode = WAL")
             db.executescript(SCHEMA)
@@ -519,6 +521,8 @@ class Store:
         self.notify_update()
         if self.push is not None:
             self.push.notify(room_id, member_id, seq)
+        if self.apns is not None:
+            self.apns.notify(room_id, member_id)
         return {"message": serialize_message(published, member_id)}
 
     def same_attachment(self, db, previous, kind, attachment):
@@ -942,6 +946,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(405, "method_not_allowed")
         if path.startswith("/push/"):
             return self.dispatch_push(path, store.push)
+        if path == "/vault" or path.startswith("/vault/"):
+            return self.dispatch_vault(path, route.query, store.vault)
+        if path == "/native-notifications":
+            return self.dispatch_native_notifications(store.apns)
         if self.command == "POST":
             if path == "/rooms":
                 self.read_json()
@@ -1001,6 +1009,50 @@ class Handler(BaseHTTPRequestHandler):
                     "/meals/remove", "/retractions", "/state", "/healthz"}:
             raise ApiError(405, "method_not_allowed")
         raise ApiError(404, "not_found")
+
+    def dispatch_vault(self, path, query_string, vault):
+        member = self.member()
+        if vault is None:
+            raise ApiError(503, "vault_storage_unavailable")
+        from heart_vault import VaultError
+
+        owner = member["id"]
+        try:
+            if path == "/vault":
+                if self.command == "GET":
+                    query = parse_qs(query_string, keep_blank_values=True, max_num_fields=4)
+                    return vault.list(owner, self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))
+                if self.command == "POST":
+                    body = self.read_json(PHOTO_BODY_LIMIT, "photo_too_large")
+                    photo_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
+                    if not matches_photo_type(mime, data):
+                        raise ApiError(400, "invalid_photo")
+                    return vault.put(owner, photo_id, mime, data)
+            if path == "/vault/remove" and self.command == "POST":
+                photo_id = attachment_id(self.read_json().get("id"))
+                if photo_id is None:
+                    raise ApiError(400, "invalid_request")
+                return vault.remove(owner, photo_id)
+            if path.startswith("/vault/photos/") and self.command in {"GET", "HEAD"}:
+                photo_id = attachment_id(path.removeprefix("/vault/photos/"))
+                if photo_id is None:
+                    raise ApiError(404, "vault_photo_missing")
+                mime, data = vault.read(owner, photo_id)
+                return AttachmentPayload(mime, data)
+        except VaultError as error:
+            raise ApiError(error.status, error.code) from error
+        raise ApiError(405, "method_not_allowed")
+
+    def dispatch_native_notifications(self, provider):
+        member = self.member()
+        if provider is None:
+            raise ApiError(503, "apns_provider_unconfigured")
+        if self.command != "POST":
+            raise ApiError(405, "method_not_allowed")
+        data = self.read_json()
+        if not provider.register(member["id"], data):
+            raise ApiError(400, "invalid_device_token")
+        return {"enabled": True}
 
     def meal_before(self, query):
         values = query.get("before")
@@ -1102,6 +1154,16 @@ def main():
         from heart_push import PushManager
 
         store.push = PushManager(store, args.push_key)
+    if os.environ.get("HEART_OSS_ENDPOINT"):
+        from heart_vault import AliyunObjects, PrivateVault, load_key
+
+        store.vault = PrivateVault(store.connect, AliyunObjects(os.environ),
+                                   load_key(os.environ.get("HEART_VAULT_KEY", args.db.with_name("vault.key"))),
+                                   os.environ.get("HEART_OSS_PREFIX", "heart-note-vault"))
+    if os.environ.get("HEART_APNS_P8"):
+        from heart_apns import ApplePush
+
+        store.apns = ApplePush(store.connect, os.environ)
     with Server((args.host, args.port), store) as server:
         try:
             server.serve_forever()

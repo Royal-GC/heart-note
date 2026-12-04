@@ -25,11 +25,12 @@
 
   target.innerHTML = `
     <div class="little-house">
-      <header class="house-head"><h2>我们的小家</h2><button type="button" data-command="wardrobe" aria-pressed="false">换造型</button></header>
       <div class="house-stage">
         <canvas width="${W}" height="${H}" aria-label="俯视小屋，可用下方房间按钮进入房间"></canvas>
-        <div class="house-room-location" aria-live="polite"></div>
       </div>
+      <header class="house-head"><div><h2>我们的小家</h2><div class="house-room-location" aria-live="polite"></div></div><button type="button" data-command="wardrobe" aria-pressed="false">换造型</button></header>
+      <button class="house-meal" type="button" data-command="meals" aria-label="吃饭打卡"><span>＋</span><small>吃饭打卡</small></button>
+      <button class="house-overview" type="button" data-command="overview" aria-pressed="false">看全屋</button>
       <nav class="house-rooms" aria-label="房间"></nav>
       <section class="house-controls">
         <div class="house-status" role="status"></div>
@@ -65,6 +66,10 @@
   let refreshNotice = '';
   let dragging = null;
   let suppressClickUntil = 0;
+  let overview = false;
+  let pan = null;
+  let offset = [0, 0];
+  let camera = { x: 0, y: 0, scale: 1 };
 
   function addButton(parent, label, active, dataset) {
     const button = document.createElement('button');
@@ -82,8 +87,8 @@
 
   function floorPoint(event) {
     const rect = canvas.getBoundingClientRect();
-    const screenX = (event.clientX-rect.left)*W/rect.width;
-    const screenY = (event.clientY-rect.top)*H/rect.height;
+    const screenX = (event.clientX-rect.left-camera.x)/camera.scale;
+    const screenY = (event.clientY-rect.top-camera.y)/camera.scale;
     const a = (screenX-300)/32;
     const b = (screenY-91)/16;
     const x = (a+b)/2, y = (b-a)/2;
@@ -197,10 +202,21 @@
 
   function draw(at = performance.now()) {
     if (!ctx) return;
-    ctx.clearRect(0,0,W,H);
-    const gradient=ctx.createLinearGradient(0,0,W,H);
+    const bounds=canvas.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    const pixelRatio=Math.min(2,window.devicePixelRatio||1);
+    const displayWidth=Math.round(bounds.width*pixelRatio), displayHeight=Math.round(bounds.height*pixelRatio);
+    if(canvas.width!==displayWidth || canvas.height!==displayHeight){canvas.width=displayWidth;canvas.height=displayHeight;}
+    ctx.setTransform(pixelRatio,0,0,pixelRatio,0,0);
+    const gradient=ctx.createLinearGradient(0,0,bounds.width,bounds.height);
     gradient.addColorStop(0,'#fff3df'); gradient.addColorStop(.55,'#f8dfd2'); gradient.addColorStop(1,'#dfe0f4');
-    ctx.fillStyle=gradient; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle=gradient; ctx.fillRect(0,0,bounds.width,bounds.height);
+    const scale=overview ? Math.min(bounds.width/550,bounds.height/440) : Math.max(bounds.width/410,bounds.height/510);
+    const [u,v]=places[currentRoom].at;
+    const focus=overview ? [300,198] : project(u+1.8,v+1.8,15);
+    const x=bounds.width*.5-focus[0]*scale+offset[0], y=bounds.height*.47-focus[1]*scale+offset[1];
+    camera={x,y,scale};
+    ctx.translate(x,y); ctx.scale(scale,scale);
     ctx.fillStyle='#4c375027'; ctx.beginPath(); ctx.ellipse(302,291,240,86,0,0,Math.PI*2); ctx.fill();
     polygon([project(0,8),project(8,8),project(8,8,-15),project(0,8,-15)], '#b88a78','#a67b70');
     polygon([project(8,8),project(8,0),project(8,0,-15),project(8,8,-15)], '#a7797b','#956c75');
@@ -421,6 +437,7 @@
   async function visit(room) {
     if (updating || !model) return;
     currentRoom=room;
+    offset=[0,0];
     renderControls();
     draw();
     if (model.positions[model.role]!==room) await update({ action:'move',place:room });
@@ -444,7 +461,12 @@
   for (const [place, data] of Object.entries(places)) addButton(roomBar,data.name,false,{room:place});
   canvas.addEventListener('click',floorClick);
   canvas.addEventListener('pointerdown',(event)=>{
-    if (panel!=='decorate' || updating || !model || !event.isPrimary) return;
+    if (updating || !model || !event.isPrimary) return;
+    if (panel!=='decorate') {
+      pan={pointer:event.pointerId,x:event.clientX,y:event.clientY,offset:[...offset],moved:false};
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
     const point=floorPoint(event);
     const candidates=Object.entries(model.furniture[currentRoom]).filter(([,item])=>item).map(([key,item])=>{
       const piece=furnitureAt(currentRoom,...item);
@@ -459,12 +481,26 @@
     renderDrawer();
   });
   canvas.addEventListener('pointermove',(event)=>{
+    if(pan?.pointer===event.pointerId){
+      const dx=event.clientX-pan.x,dy=event.clientY-pan.y;
+      if(Math.hypot(dx,dy)>5 || pan.moved){
+        pan.moved=true;
+        offset=[Math.max(-420,Math.min(420,pan.offset[0]+dx)),Math.max(-420,Math.min(420,pan.offset[1]+dy))];
+        draw();
+      }
+      return;
+    }
     if (dragging?.pointer!==event.pointerId) return;
     dragging.point=floorPoint(event);
     dragging.moved ||= Math.hypot(dragging.point.screenX-dragging.start.screenX,dragging.point.screenY-dragging.start.screenY)>8;
     if(dragging.moved) draw();
   });
   function endDrag(event, cancelled) {
+    if(pan?.pointer===event.pointerId){
+      if(pan.moved) suppressClickUntil=performance.now()+350;
+      pan=null;
+      return;
+    }
     if (dragging?.pointer!==event.pointerId) return;
     const {place,key,moved}=dragging;
     dragging=null;
@@ -482,8 +518,21 @@
   canvas.addEventListener('pointercancel',(event)=>endDrag(event,true));
   house.addEventListener('click',(event)=>{
     const action=event.target.closest('button');
-    if (!action || !model) return;
+    if (!action) return;
     const data=action.dataset;
+    if (data.command==='meals') {
+      if(standalone) window.location.href='heartnote://meals';
+      else window.dispatchEvent(new Event('heart-home-meal'));
+      return;
+    }
+    if (data.command==='overview') {
+      overview=!overview; offset=[0,0];
+      action.textContent=overview?'回到房间':'看全屋';
+      action.setAttribute('aria-pressed',String(overview));
+      draw();
+      return;
+    }
+    if (!model) return;
     if (data.room) { void visit(data.room); return; }
     if (data.command==='decorate' || data.command==='wardrobe') {
       panel=panel===data.command?'':data.command;
@@ -510,6 +559,8 @@
     }
   });
   furniture.onload = people.onload = () => { if(active) draw(); };
+  if(window.ResizeObserver) new ResizeObserver(()=>draw()).observe(canvas);
+  else window.addEventListener('resize',()=>draw());
   if (standalone) window.heartHomeNative = (token) => switchActivity(validToken(token));
   else window.addEventListener('heart-home-visibility',(event)=>switchActivity(event.detail?.visible ? getWebToken() : ''));
   document.addEventListener('visibilitychange',()=>{

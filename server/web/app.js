@@ -29,6 +29,9 @@ const errorLabels = {
   meal_not_current: '这张照片已经替换过，请重新确认。',
   meal_conflict: '打卡内容有变化，请重新选择照片。',
   meal_quota_exceeded: '打卡相册的空间已满，请先删除旧照片。',
+  vault_quota_exceeded: '私密相册的云空间已满。',
+  vault_unavailable: '暂时连不上私密相册的云备份。',
+  vault_conflict: '云端已有不同的照片，本机版本已保留。',
   body_too_large: '内容有点长，请缩短后再试。',
   rate_limited: '操作有点快，稍等一下再试。',
   internal_error: '信箱暂时连不上，请稍后再试。'
@@ -49,14 +52,22 @@ const photoPanels = { vault: $('album-vault'), meals: $('album-meals') };
 const photoTabButtons = Array.from(document.querySelectorAll('[data-photo-tab]'));
 const mealLabels = { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' };
 const vaultUrls = new Map();
+const cloudVault = new Map();
+const vaultUploads = new Map();
+const vaultRemovals = new Set();
 const meals = new Map();
 const wallpaperKey = 'heart-note-wallpaper';
 let wallpaper = readWallpaper();
 let currentTab = 'chat';
-let currentPhotoTab = 'vault';
+let currentPhotoTab = 'meals';
 let vaultDb;
 let vaultRead = 0;
 let vaultTarget;
+let vaultCloudRequest;
+let vaultCursor;
+let vaultHasOlder = false;
+let vaultCloudReady = false;
+let vaultBulkSession;
 let mealToday = chinaToday();
 let mealCursor = null;
 let mealHasLoadedOlder = false;
@@ -64,6 +75,7 @@ let mealRequest;
 let mealTimer;
 let mealTarget;
 let mealConfirmation;
+let mealSource;
 let mealMutation = false;
 let chatPosition = 0;
 let nativeKeyboard = false;
@@ -210,9 +222,10 @@ function applySettings() {
   const { dataset, style } = document.documentElement;
   const anchor = keepFollowing || currentTab !== 'chat' ? null : scrollAnchor();
   const previous = viewport.scrollTop;
-  const previousFonts = { small: 13, large: 18, larger: 21 };
-  const font = Math.min(21, Math.max(13, Number(settings.fontSize) || previousFonts[settings.font] || 21));
-  const gap = Math.min(10, Math.max(0, settings.bubbleGap ?? 10));
+  const previousFonts = { small: 13, large: 18, larger: 18 };
+  const font = Math.min(18, Math.max(12, Number(settings.fontSize) || previousFonts[settings.font] || 18));
+  const gap = Math.min(5, Math.max(0, settings.bubbleGap ?? 5));
+  const transparency = Math.min(100, Math.max(0, Number(settings.wallpaperTransparency) || 0));
   dataset.chatBackground = settings.background || 'petals';
   dataset.chatMetadata = settings.metadata === false ? 'off' : 'on';
   $('font-setting').value = font;
@@ -220,6 +233,8 @@ function applySettings() {
   $('background-setting').value = dataset.chatBackground;
   $('density-setting').value = gap;
   $('density-value').textContent = `${gap} px`;
+  $('wallpaper-transparency-setting').value = transparency;
+  $('wallpaper-transparency-value').textContent = `${transparency}%`;
   $('metadata-setting').checked = settings.metadata !== false;
   $('haptics-setting').checked = settings.haptics !== false;
   const color = /^#[a-f0-9]{6}$/i.test(settings.wallpaperColor) ? settings.wallpaperColor : '#f5e2e7';
@@ -227,6 +242,7 @@ function applySettings() {
   $('wallpaper-color-row').hidden = dataset.chatBackground !== 'color';
   style.setProperty('--message-font', `${font}px`);
   style.setProperty('--message-gap', `${gap}px`);
+  style.setProperty('--wallpaper-opacity', String(1 - transparency / 100));
   style.setProperty('--wallpaper-color', color);
   if (wallpaper) style.setProperty('--wallpaper-photo', `url("${wallpaper}")`);
   else style.removeProperty('--wallpaper-photo');
@@ -347,6 +363,7 @@ function observePhotos(root) {
 
 const photoObserver = observePhotos(viewport);
 const mealObserver = observePhotos($('album'));
+const vaultObserver = observePhotos($('album'));
 
 function photoButton(message) {
   const button = document.createElement('button');
@@ -359,7 +376,7 @@ function photoButton(message) {
 }
 
 function photoObject(photo) {
-  if (!/^\/heart-note\/api\/(?:meals\/)?photos\/[0-9a-f-]{36}$/i.test(photo.url)) return Promise.reject(new Error('invalid_photo'));
+  if (!/^\/heart-note\/api\/(?:(?:meals|vault)\/)?photos\/[0-9a-f-]{36}$/i.test(photo.url)) return Promise.reject(new Error('invalid_photo'));
   const existing = photos.get(photo.url);
   if (existing) {
     existing.usedAt = Date.now();
@@ -395,6 +412,7 @@ function discardPhoto(path) {
 function clearPhotos() {
   photoObserver.disconnect();
   mealObserver.disconnect();
+  vaultObserver.disconnect();
   for (const path of photos.keys()) discardPhoto(path);
   closePhoto();
 }
@@ -402,7 +420,7 @@ function clearPhotos() {
 function trimPhotos() {
   if (!photos.size || !paired || document.hidden) return;
   const cutoff = Date.now() - 3 * 60000;
-  const region = currentTab === 'chat' ? viewport : isPhotoPane('meals') ? $('album') : null;
+  const region = currentTab === 'chat' ? viewport : currentTab === 'album' ? $('album') : null;
   const rect = region?.getBoundingClientRect();
   const keep = new Set();
   for (const button of region?.querySelectorAll('.photo-thumb') || []) {
@@ -417,11 +435,13 @@ function trimPhotos() {
     const photo = sharedPhotoFor(button);
     if (!photo || photos.has(photo.url) || !button.querySelector('img')) continue;
     button.textContent = '照片加载中…';
-    (button.dataset.mealPhoto ? mealObserver : photoObserver).observe(button);
+    const observer = button.dataset.mealPhoto ? mealObserver : button.dataset.vaultPhoto ? vaultObserver : photoObserver;
+    observer.observe(button);
   }
 }
 
 function sharedPhotoFor(button) {
+  if (button.dataset.vaultPhoto) return cloudVault.get(button.dataset.vaultPhoto);
   return button.dataset.mealPhoto ? meals.get(button.dataset.mealPhoto)?.photo : allMessages.get(Number(button.dataset.photo))?.photo;
 }
 
@@ -571,7 +591,11 @@ function showPhotoPane() {
     if (button.dataset.photoTab === currentPhotoTab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
-  if (currentPhotoTab === 'vault') void renderVault();
+  if (currentPhotoTab === 'vault') {
+    void renderVault();
+    void loadVault();
+    void backupVault(false);
+  }
   else {
     renderMeals();
     void loadMeals();
@@ -584,10 +608,17 @@ function stopPhotoPane() {
   mealObserver.disconnect();
   mealTarget = null;
   closeMealConfirm();
+  closeMealSource();
   closeVaultDelete();
+  vaultCloudRequest?.abort();
+  vaultCloudRequest = null;
+  vaultObserver.disconnect();
   vaultRead++;
   for (const url of vaultUrls.values()) URL.revokeObjectURL(url);
   vaultUrls.clear();
+  for (const [path] of photos) {
+    if (path.startsWith('/heart-note/api/vault/photos/')) discardPhoto(path);
+  }
   $('vault-list').replaceChildren();
 }
 
@@ -616,69 +647,207 @@ async function vaultOperation(mode, operation) {
   });
 }
 
-async function renderVault() {
-  const version = ++vaultRead;
+async function vaultOwner(session) {
+  const hashed = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(session));
+  return Array.from(new Uint8Array(hashed), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function setVaultStatus(message) {
+  const status = $('vault-status');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
+function resetCloudVault() {
+  cloudVault.clear();
+  vaultCursor = null;
+  vaultHasOlder = false;
+  vaultCloudReady = false;
+  setVaultStatus('');
+}
+
+async function loadVault(older = false) {
+  if (!isPhotoPane('vault') || !token || vaultCloudRequest || (older && !vaultHasOlder)) return;
+  const controller = new AbortController();
+  const session = token;
+  vaultCloudRequest = controller;
+  $('vault-older').disabled = true;
   try {
-    const entries = await vaultOperation('readonly', (store) => store.getAll());
-    if (version !== vaultRead || !isPhotoPane('vault')) return;
-    const list = $('vault-list');
-    const fragment = document.createDocumentFragment();
-    const ids = new Set(entries.map(({ id }) => id));
-    for (const [id, url] of vaultUrls) {
-      if (!ids.has(id)) {
-        URL.revokeObjectURL(url);
-        vaultUrls.delete(id);
-      }
+    const page = await api(older ? `/vault?before=${encodeURIComponent(vaultCursor)}` : '/vault',
+      { session, signal: controller.signal });
+    if (session !== token || controller.signal.aborted || !isPhotoPane('vault')) return;
+    if (!older) cloudVault.clear();
+    for (const photo of page.photos) cloudVault.set(photo.id, photo);
+    vaultHasOlder = page.hasOlder;
+    vaultCursor = page.nextBefore;
+    vaultCloudReady = true;
+    setVaultStatus('');
+    await renderVault();
+  } catch (error) {
+    if (!controller.signal.aborted && session === token && isPhotoPane('vault')) {
+      if (error.message === 'unauthorized') expireSession();
+      else setVaultStatus('云端暂时无法读取，仍可查看本机照片。');
     }
-    for (const entry of entries.sort((a, b) => b.at - a.at)) {
-      const item = document.createElement('li');
-      const thumbnail = makeButton('查看本机照片', 'photo-thumb');
+  } finally {
+    if (vaultCloudRequest === controller) {
+      vaultCloudRequest = null;
+      $('vault-older').disabled = false;
+    }
+  }
+}
+
+async function renderVault() {
+  if (!isPhotoPane('vault') || !token) return;
+  const version = ++vaultRead;
+  const session = token;
+  let localEntries = [];
+  let localAvailable = true;
+  try {
+    const owner = await vaultOwner(session);
+    const entries = await vaultOperation('readonly', (store) => store.getAll());
+    localEntries = entries.filter((entry) => !entry.owner || entry.owner === owner);
+  } catch { localAvailable = false; }
+  if (version !== vaultRead || session !== token || !isPhotoPane('vault')) return;
+  const visible = new Map(cloudVault);
+  const awaiting = localEntries.filter((entry) => !entry.synced && !cloudVault.has(entry.id)).length;
+  for (const entry of localEntries) {
+    // A synced photo deleted on another device should not be resurfaced from this cache.
+    const remote = visible.get(entry.id);
+    if (remote || !entry.synced || !vaultCloudReady) visible.set(entry.id, { ...remote, ...entry });
+  }
+  const list = $('vault-list');
+  const fragment = document.createDocumentFragment();
+  for (const [id, url] of vaultUrls) {
+    if (!visible.has(id)) {
+      URL.revokeObjectURL(url);
+      vaultUrls.delete(id);
+    }
+  }
+  vaultObserver.disconnect();
+  const timestamp = (date) => typeof date === 'number' ? date : Date.parse(date) || 0;
+  for (const entry of [...visible.values()].sort((a, b) => timestamp(b.at) - timestamp(a.at))) {
+    const item = document.createElement('li');
+    const thumbnail = makeButton('照片加载中…', 'photo-thumb');
+    thumbnail.setAttribute('aria-label', '查看私密相册照片');
+    if (entry.blob) {
       const image = document.createElement('img');
       if (!vaultUrls.has(entry.id)) vaultUrls.set(entry.id, URL.createObjectURL(entry.blob));
       image.src = vaultUrls.get(entry.id);
       image.alt = '';
       image.loading = 'lazy';
-      thumbnail.setAttribute('aria-label', '查看本机照片');
       thumbnail.replaceChildren(image);
-      thumbnail.onclick = () => openVaultPhoto(entry, thumbnail);
-      const actions = document.createElement('div');
-      actions.className = 'vault-item-actions';
-      const view = makeButton('查看');
-      const remove = makeButton('删除');
-      view.onclick = () => openVaultPhoto(entry, view);
-      remove.onclick = () => {
-        vaultTarget = { id: entry.id, button: remove };
-        $('vault-confirm').hidden = false;
-        $('vault-cancel').focus();
-      };
-      actions.append(view, remove);
-      item.append(thumbnail, actions);
-      fragment.append(item);
+    } else {
+      thumbnail.dataset.vaultPhoto = entry.id;
     }
-    list.replaceChildren(fragment);
-    $('vault-empty').textContent = '这里还没有照片。';
-    $('vault-empty').hidden = entries.length > 0;
-  } catch {
-    if (version === vaultRead && isPhotoPane('vault')) {
-      $('vault-empty').textContent = '本机相册暂时无法读取。';
-      $('vault-empty').hidden = false;
+    thumbnail.onclick = () => void openVaultPhoto(entry, thumbnail);
+    const actions = document.createElement('div');
+    actions.className = 'vault-item-actions';
+    const view = makeButton('查看');
+    const remove = makeButton('删除');
+    view.onclick = () => void openVaultPhoto(entry, view);
+    remove.onclick = () => {
+      vaultTarget = { entry, button: remove };
+      $('vault-confirm').hidden = false;
+      $('vault-cancel').focus();
+    };
+    actions.append(view, remove);
+    item.append(thumbnail, actions);
+    fragment.append(item);
+  }
+  list.replaceChildren(fragment);
+  for (const thumbnail of list.querySelectorAll('[data-vault-photo]')) vaultObserver.observe(thumbnail);
+  $('vault-empty').textContent = localAvailable || visible.size ? '这里还没有照片。' : '本机相册暂时无法读取。';
+  $('vault-empty').hidden = visible.size > 0;
+  const backup = $('vault-backup');
+  backup.hidden = !awaiting;
+  backup.disabled = vaultBulkSession === session;
+  backup.textContent = vaultBulkSession === session ? '正在备份…' : '备份本机照片';
+  $('vault-older').hidden = !vaultHasOlder;
+}
+
+async function openVaultPhoto(entry, button) {
+  if (entry.blob) {
+    showPhoto({ path: `vault:${entry.id}`, url: URL.createObjectURL(entry.blob), blob: entry.blob,
+      mime: entry.blob.type, owned: true }, button);
+    return;
+  }
+  const session = token;
+  try {
+    const { blob, url } = await photoObject(entry);
+    if (session === token && isPhotoPane('vault') && cloudVault.has(entry.id)) {
+      showPhoto({ path: entry.url, url, blob, mime: entry.mime }, button);
     }
+  } catch { flash('云端照片暂时无法打开，请重试。'); }
+}
+
+function queueVaultUpload(entry, session) {
+  const key = `${session}:${entry.id}`;
+  const current = vaultUploads.get(key);
+  if (current) return current;
+  const queued = (async () => {
+    const owner = await vaultOwner(session);
+    const latest = await vaultOperation('readonly', (store) => store.get(entry.id));
+    if (session !== token || !latest || latest.synced || vaultRemovals.has(key) || (latest.owner && latest.owner !== owner)) return false;
+    const payload = { id: latest.id, mime: latest.blob.type, data: await toBase64(latest.blob) };
+    if (session !== token || vaultRemovals.has(key)) return false;
+    if (!latest.owner) await vaultOperation('readwrite', (store) => store.put({ ...latest, owner }));
+    if (session !== token || vaultRemovals.has(key)) return false;
+    const { photo } = await api('/vault', { session, data: payload, timeout: 30000 });
+    // Persist the sync state even when the user switches away during this request.
+    await vaultOperation('readwrite', (store) => store.put({ ...latest, owner, synced: true }));
+    if (session === token) cloudVault.set(photo.id, photo);
+    return true;
+  })().finally(() => { vaultUploads.delete(key); if (session === token) void renderVault(); });
+  vaultUploads.set(key, queued);
+  return queued;
+}
+
+async function backupVault(includeLegacy) {
+  const session = token;
+  if (!session || !isPhotoPane('vault') || vaultBulkSession === session) return;
+  vaultBulkSession = session;
+  let count = 0;
+  try {
+    const owner = await vaultOwner(session);
+    const local = await vaultOperation('readonly', (store) => store.getAll());
+    const entries = local.filter((entry) => !entry.synced &&
+      (entry.owner ? entry.owner === owner : includeLegacy));
+    if (session !== token || !isPhotoPane('vault') || !entries.length) return;
+    if (includeLegacy) setVaultStatus('正在备份本机照片…');
+    void renderVault();
+    for (const entry of entries) {
+      if (session !== token) return;
+      if (await queueVaultUpload(entry, session)) count++;
+    }
+    if (count && session === token && isPhotoPane('vault')) setVaultStatus('本机照片已同步至云端。');
+  } catch (error) {
+    if (session === token && isPhotoPane('vault')) {
+      setVaultStatus(errorLabels[error.message] || '还有照片留在本机，稍后可以再备份。');
+    }
+  } finally {
+    if (vaultBulkSession === session) vaultBulkSession = null;
+    if (session === token && isPhotoPane('vault')) void renderVault();
   }
 }
 
-function openVaultPhoto(entry, button) {
-  showPhoto({ path: `vault:${entry.id}`, url: URL.createObjectURL(entry.blob), blob: entry.blob,
-    mime: entry.blob.type, owned: true }, button);
-}
-
 async function saveVaultPhoto(file) {
+  const session = token;
   try {
     const blob = await preparePhoto(file);
-    await vaultOperation('readwrite', (store) => store.add({ id: messageId(), at: Date.now(), blob }));
+    const owner = await vaultOwner(session);
+    if (!session || session !== token) return;
+    const entry = { id: messageId(), at: Date.now(), owner, blob };
+    await vaultOperation('readwrite', (store) => store.add(entry));
     void renderVault();
-    flash('已存入本机私密相册。');
+    flash('已存入私密相册，正在云备份。');
+    try {
+      const finished = await queueVaultUpload(entry, session);
+      if (finished && session === token) flash('已备份至私密相册。');
+    } catch (error) {
+      if (session === token) flash(errorLabels[error.message] || '本机已保存，稍后可以再备份。');
+    }
   } catch (error) {
-    flash(error.name === 'QuotaExceededError' ? '本机相册空间不足。' : errorLabels[error.message] || '照片没有存入本机，请重试。');
+    if (session === token) flash(error.name === 'QuotaExceededError' ? '本机相册空间不足。' : errorLabels[error.message] || '照片没有存入本机，请重试。');
   }
 }
 
@@ -690,13 +859,29 @@ function closeVaultDelete() {
 
 async function deleteVaultPhoto() {
   if (!vaultTarget) return;
-  const { id } = vaultTarget;
+  const { entry } = vaultTarget;
+  const session = token;
+  const key = `${session}:${entry.id}`;
+  if (vaultRemovals.has(key)) return;
+  vaultRemovals.add(key);
   closeVaultDelete();
   try {
-    await vaultOperation('readwrite', (store) => store.delete(id));
-    if (preview?.path === `vault:${id}`) closePhoto();
+    const upload = vaultUploads.get(key);
+    if (upload) await upload.catch(() => {});
+    if (session !== token) return;
+    const local = entry.blob ? await vaultOperation('readonly', (store) => store.get(entry.id)) : null;
+    if (local?.owner || entry.url || cloudVault.has(entry.id)) {
+      await api('/vault/remove', { session, data: { id: entry.id } });
+    }
+    if (session !== token) return;
+    const photo = cloudVault.get(entry.id);
+    if (photo) discardPhoto(photo.url);
+    cloudVault.delete(entry.id);
+    if (entry.blob) await vaultOperation('readwrite', (store) => store.delete(entry.id));
+    if (preview?.path === `vault:${entry.id}`) closePhoto();
     void renderVault();
-  } catch { flash('未能从本机删除这张照片。'); }
+  } catch (error) { if (session === token) flash(errorLabels[error.message] || '未能从私密相册删除这张照片。'); }
+  finally { vaultRemovals.delete(key); }
 }
 
 function makeButton(label, className = '') {
@@ -751,15 +936,20 @@ function renderMeals() {
     camera.onclick = () => chooseMealPhoto(slot, mine, true);
     album.onclick = () => chooseMealPhoto(slot, mine, false);
     camera.disabled = album.disabled = mealMutation;
-    actions.append(camera, album);
+    if (mine) actions.append(camera, album);
     heading.append(title, actions);
     row.append(heading);
-    if (entries.length) {
-      const photosForSlot = document.createElement('div');
-      photosForSlot.className = 'meal-photos';
-      photosForSlot.append(...entries.map((meal) => mealCard(meal)));
-      row.append(photosForSlot);
+    const photosForSlot = document.createElement('div');
+    photosForSlot.className = 'meal-photos';
+    if (!mine) {
+      const add = makeButton('+', 'meal-add');
+      add.setAttribute('aria-label', `添加${label}打卡照片`);
+      add.disabled = mealMutation;
+      add.onclick = () => chooseMealSource(slot, add);
+      photosForSlot.append(add);
     }
+    photosForSlot.append(...entries.map((meal) => mealCard(meal)));
+    row.append(photosForSlot);
     todayList.append(row);
   }
   today.replaceChildren(todayList);
@@ -841,6 +1031,21 @@ function openMealPicker(slot, replaceId, camera) {
     if (native) native.postMessage('meal');
     else $('meal-camera-input').click();
   } else pickPhoto('meal');
+}
+
+function chooseMealSource(slot, button) {
+  mealSource = { slot, button };
+  $('meal-source-title').textContent = `添加${mealLabels[slot]}打卡照片`;
+  $('meal-source').hidden = false;
+  $('meal-source-camera').focus();
+}
+
+function closeMealSource() {
+  const source = mealSource;
+  mealSource = null;
+  $('meal-source').hidden = true;
+  source?.button?.focus({ preventScroll: true });
+  return source;
 }
 
 function confirmMeal(title, label, action) {
@@ -1363,6 +1568,7 @@ function showWelcome() {
   paired = false;
   showTab(currentTab);
   stopPhotoPane();
+  resetCloudVault();
   document.body.classList.remove('room-active');
   clearPhotos();
   closeVoice();
@@ -1386,11 +1592,12 @@ function openInbox(newToken, newInvite = '', restoreDraft = false) {
   saveToken(token);
   allMessages.clear();
   stopPhotoPane();
+  resetCloudVault();
   meals.clear();
   mealCursor = null;
   mealHasLoadedOlder = false;
   mealToday = chinaToday();
-  currentPhotoTab = 'vault';
+  currentPhotoTab = 'meals';
   clearPhotos();
   closeVoice();
   retracted.clear();
@@ -1855,6 +2062,15 @@ $('date-form').addEventListener('submit', async (event) => {
 });
 $('older').addEventListener('click', () => void loadOlder());
 $('meal-older').addEventListener('click', () => void loadMeals(true));
+$('meal-source-cancel').addEventListener('click', closeMealSource);
+$('meal-source-camera').addEventListener('click', () => {
+  const source = closeMealSource();
+  if (source) openMealPicker(source.slot, undefined, true);
+});
+$('meal-source-album').addEventListener('click', () => {
+  const source = closeMealSource();
+  if (source) openMealPicker(source.slot, undefined, false);
+});
 $('meal-cancel').addEventListener('click', closeMealConfirm);
 $('meal-confirm-action').addEventListener('click', () => closeMealConfirm()?.action());
 $('latest').addEventListener('click', scrollLatest);
@@ -1876,6 +2092,8 @@ $('retract-cancel').addEventListener('click', closeRetract);
 $('photo-pick').addEventListener('click', () => pickPhoto('chat'));
 $('wallpaper-pick').addEventListener('click', () => pickPhoto('wallpaper'));
 $('vault-pick').addEventListener('click', () => pickPhoto('vault'));
+$('vault-backup').addEventListener('click', () => void backupVault(true));
+$('vault-older').addEventListener('click', () => void loadVault(true));
 $('vault-cancel').addEventListener('click', closeVaultDelete);
 $('vault-delete').addEventListener('click', () => void deleteVaultPhoto());
 for (const [control, consume] of [[ $('photo-input'), sendPhoto ], [ $('wallpaper-input'), saveWallpaper ],
@@ -1924,7 +2142,7 @@ for (const key of ['background', 'metadata', 'haptics']) {
     applySettings();
   });
 }
-for (const [key, property] of [['font', 'fontSize'], ['density', 'bubbleGap']]) {
+for (const [key, property] of [['font', 'fontSize'], ['density', 'bubbleGap'], ['wallpaper-transparency', 'wallpaperTransparency']]) {
   $(`${key}-setting`).addEventListener('input', (event) => {
     settings[property] = event.target.valueAsNumber;
     writeSettings();
@@ -1946,10 +2164,21 @@ window.addEventListener('heart-note-notification-status', (event) => {
   if (event.detail?.label) $('notify-enable').textContent = event.detail.label;
   if (event.detail?.message) flash(event.detail.message, true);
 });
+window.addEventListener('heart-home-meal', () => {
+  if (!paired) return;
+  currentPhotoTab = 'meals';
+  if (currentTab !== 'album') selectTab('album');
+  else {
+    stopPhotoPane();
+    showPhotoPane();
+  }
+  $('album').scrollTop = 0;
+});
 window.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
   if (!$('retract-confirm').hidden) closeRetract();
   else if (!$('meal-confirm').hidden) closeMealConfirm();
+  else if (!$('meal-source').hidden) closeMealSource();
   else if (!$('vault-confirm').hidden) closeVaultDelete();
   else if (!$('photo-preview').hidden) closePhoto();
   else if (recording.phase !== 'idle') stopRecording(true);
@@ -2001,7 +2230,17 @@ function resume() {
   scheduleRead();
   if (isPhotoPane('meals')) void loadMeals();
   if ((roomState.retractionVersion || 0) > retractedCursor) void syncRetractions();
+  if (isPhotoPane('vault')) {
+    void loadVault();
+    void backupVault(false);
+  }
 }
+window.addEventListener('online', () => {
+  if (isPhotoPane('vault')) {
+    void loadVault();
+    void backupVault(false);
+  }
+});
 window.addEventListener('pagehide', suspend);
 window.addEventListener('pageshow', resume);
 window.addEventListener('heart-note-resume', resume);
