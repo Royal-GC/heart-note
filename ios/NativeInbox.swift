@@ -16,7 +16,7 @@ private let berry = rgb(142, 52, 86)
 private let card = rgb(255, 252, 248)
 private let blush = rgb(248, 224, 230)
 private let lavender = rgb(239, 227, 242)
-private let border = ink.opacity(0.10)
+private let outlineColor: Color = ink.opacity(0.10)
 
 private let nativePhotoThumbs: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
@@ -547,7 +547,7 @@ struct HeartNativeRoot: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 6)
         .background(alignment: .top) { card.ignoresSafeArea(edges: .bottom) }
-        .overlay(alignment: .top) { Rectangle().fill(border).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(outlineColor).frame(height: 1) }
     }
 
     private var onboarding: some View {
@@ -578,7 +578,7 @@ struct HeartNativeRoot: View {
             screenTitle("聊天", subtitle: status ?? "和\(NativeMember.peer)的聊天", symbol: "bubble.left.and.bubble.right")
                 .padding(.horizontal, 16).padding(.top, 7).padding(.bottom, 10)
                 .background(card)
-                .overlay(alignment: .bottom) { Rectangle().fill(border).frame(height: 1) }
+                .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1) }
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: spacing) {
@@ -662,7 +662,7 @@ struct HeartNativeRoot: View {
             }
             .padding(.horizontal, 11).padding(.vertical, 7)
             .background(item.mine ? blush : card, in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(border) }
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(outlineColor) }
             .contextMenu {
                 if !revoked {
                     Button { quoted = item; composing = true } label: { Label("引用", systemImage: "arrowshape.turn.up.left") }
@@ -706,14 +706,14 @@ struct HeartNativeRoot: View {
                 TextField("说点什么…", text: $draft).focused($composing)
                     .padding(.horizontal, 11).frame(minHeight: 40)
                     .background(paper, in: RoundedRectangle(cornerRadius: 13))
-                    .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(border).allowsHitTesting(false) }
+                    .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(outlineColor).allowsHitTesting(false) }
                     .onChange(of: draft) { model.typingChanged($0) }.onSubmit(sendDraft)
                 Button("发送", action: sendDraft).buttonStyle(.borderedProminent)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
             }.font(.system(size: 16, weight: .medium))
         }
         .padding(.horizontal, 10).padding(.vertical, 8).background(card)
-        .overlay(alignment: .top) { Rectangle().fill(border).frame(height: 1) }
+        .overlay(alignment: .top) { Rectangle().fill(outlineColor).frame(height: 1) }
     }
 
     private func composerIcon(_ symbol: String) -> some View {
@@ -769,24 +769,32 @@ struct HeartNativeRoot: View {
             VStack(alignment: .leading, spacing: 14) {
                 screenTitle("设置", subtitle: "当前身份 · \(NativeMember.own)")
                 anniversaryCard
-                VStack(alignment: .leading, spacing: 10) {
-                    Label("聊天外观", systemImage: "paintpalette").font(.headline)
-                    Text("消息字号 \(Int(fontSize))")
-                    Slider(value: $fontSize, in: 12...18, step: 1).accessibilityLabel("消息字号")
-                    Text("气泡间距 \(Int(spacing))")
-                    Slider(value: $spacing, in: 0...5, step: 1).accessibilityLabel("气泡间距")
-                    Picker("聊天壁纸", selection: $wallpaper) {
-                        Text("玫瑰信笺").tag("petals"); Text("月夜").tag("moon")
-                        Text("午后花园").tag("leaf"); Text("素色").tag("plain"); Text("本机照片").tag("photo")
-                    }
-                    Button { openPicker(.wallpaper, camera: false) } label: { Label("从相册选壁纸", systemImage: "photo.on.rectangle") }
-                    Text("壁纸透明度 \(Int(transparency*100))%")
-                    Slider(value: $transparency, in: 0...1, step: 0.01).accessibilityLabel("壁纸透明度")
-                }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
-                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(border) }
+                chatAppearance
                 permissions
             }.padding(.horizontal, 16).padding(.vertical, 8)
         }
+    }
+
+    private var chatAppearance: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("聊天外观", systemImage: "paintpalette").font(.headline)
+            Text("消息字号 \(Int(fontSize))")
+            Slider(value: $fontSize, in: 12...18, step: 1).accessibilityLabel("消息字号")
+            Text("气泡间距 \(Int(spacing))")
+            Slider(value: $spacing, in: 0...5, step: 1).accessibilityLabel("气泡间距")
+            Picker("聊天壁纸", selection: $wallpaper) {
+                Text("玫瑰信笺").tag("petals")
+                Text("月夜").tag("moon")
+                Text("午后花园").tag("leaf")
+                Text("素色").tag("plain")
+                Text("本机照片").tag("photo")
+            }
+            Button { openPicker(.wallpaper, camera: false) } label: { Label("从相册选壁纸", systemImage: "photo.on.rectangle") }
+            Text("壁纸透明度 \(Int(transparency * 100))%")
+            Slider(value: $transparency, in: 0...1, step: 0.01).accessibilityLabel("壁纸透明度")
+        }
+        .padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
+        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
     }
 
     private var anniversaryCard: some View {
@@ -852,7 +860,7 @@ struct HeartNativeRoot: View {
             Button("打开系统设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(card, in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(border) }
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
     }
 
     private func cameraPermission() async -> Bool {
@@ -1235,6 +1243,8 @@ private struct NativeMealScreen: View {
     private func memberCard(mine: Bool, day: String, editable: Bool) -> some View {
         let name = NativeMember.name(mine: mine)
         let canEdit = mine && editable && !day.isEmpty
+        let backgroundColor: Color = mine ? blush.opacity(0.34) : lavender.opacity(0.44)
+        let cardOutline: Color = mine ? berry.opacity(0.19) : outlineColor
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text(name).font(.subheadline.weight(.semibold))
@@ -1244,15 +1254,15 @@ private struct NativeMealScreen: View {
             }
             ForEach(slots, id: \.0) { slot in
                 VStack(alignment: .leading, spacing: 4) {
+                    let entry = entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine }
                     Text(slot.1).font(.caption.weight(.semibold))
-                    mealCell(entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine },
-                             slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit)
+                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit)
                 }
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(mine ? blush.opacity(0.34) : lavender.opacity(0.44), in: RoundedRectangle(cornerRadius: 17))
-        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(mine ? berry.opacity(0.19) : border) }
+        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 17))
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(cardOutline) }
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 
@@ -1325,49 +1335,10 @@ private struct NativeVaultScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Label("双人相册", systemImage: "photo.on.rectangle").font(.headline).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Button(action: add) { Label("添加照片", systemImage: "plus") }.buttonStyle(.borderedProminent)
-                    }
-                    Text("照片只对超超和萱萱可见。未备份的照片保存在本机。")
-                        .foregroundColor(ink.opacity(0.72)).font(.caption)
-                }
-                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                .background(card, in: RoundedRectangle(cornerRadius: 17))
-                .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(border) }
+                albumHeader
                 if !message.isEmpty { Text(message).font(.caption) }
-                if !local.isEmpty {
-                    HStack {
-                        Text("本机照片").font(.headline).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        Button("备份本机照片") { Task { await backup() } }.buttonStyle(.bordered).disabled(busy)
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
-                        ForEach(local, id: \.self) { file in
-                            NativeLocalPhoto(url: file, show: open).frame(height: 95)
-                                .contextMenu {
-                                    Button("删除照片", role: .destructive) { itemToDelete = DeleteItem(id: file.deletingPathExtension().lastPathComponent, local: file) }
-                                }
-                        }
-                    }
-                }
-                if !cloud.isEmpty {
-                    Text("云端照片").font(.headline).accessibilityAddTraits(.isHeader)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
-                        ForEach(cloud, id: \.seq) { item in
-                            if item.mine != false {
-                                remotePhoto(item)
-                                    .contextMenu {
-                                        Button("删除照片", role: .destructive) { itemToDelete = DeleteItem(id: item.id, local: local.first { $0.deletingPathExtension().lastPathComponent == item.id }) }
-                                    }
-                            } else {
-                                remotePhoto(item)
-                            }
-                        }
-                    }
-                }
+                if !local.isEmpty { localPhotos }
+                if !cloud.isEmpty { cloudPhotos }
                 if let cursor = nextBefore { Button("查看更早照片") { Task { await load(cursor: cursor) } }.buttonStyle(.bordered) }
             }.padding(14)
         }.task(id: refresh) { await load() }.refreshable { await load() }
@@ -1382,6 +1353,57 @@ private struct NativeVaultScreen: View {
                         await load()
                     } catch { message = error.localizedDescription }
                 } }
+            }
+        }
+    }
+
+    private var albumHeader: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Label("双人相册", systemImage: "photo.on.rectangle").font(.headline).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Button(action: add) { Label("添加照片", systemImage: "plus") }.buttonStyle(.borderedProminent)
+            }
+            Text("照片只对超超和萱萱可见。未备份的照片保存在本机。")
+                .foregroundColor(ink.opacity(0.72)).font(.caption)
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(card, in: RoundedRectangle(cornerRadius: 17))
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(outlineColor) }
+    }
+
+    @ViewBuilder private var localPhotos: some View {
+        HStack {
+            Text("本机照片").font(.headline).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button("备份本机照片") { Task { await backup() } }.buttonStyle(.bordered).disabled(busy)
+        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
+            ForEach(local, id: \.self) { file in
+                NativeLocalPhoto(url: file, show: open).frame(height: 95)
+                    .contextMenu {
+                        Button("删除照片", role: .destructive) {
+                            itemToDelete = DeleteItem(id: file.deletingPathExtension().lastPathComponent, local: file)
+                        }
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder private var cloudPhotos: some View {
+        Text("云端照片").font(.headline).accessibilityAddTraits(.isHeader)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
+            ForEach(cloud, id: \.seq) { item in
+                if item.mine != false {
+                    remotePhoto(item).contextMenu {
+                        Button("删除照片", role: .destructive) {
+                            let sameFile = local.first { $0.deletingPathExtension().lastPathComponent == item.id }
+                            itemToDelete = DeleteItem(id: item.id, local: sameFile)
+                        }
+                    }
+                } else {
+                    remotePhoto(item)
+                }
             }
         }
     }
