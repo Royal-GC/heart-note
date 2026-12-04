@@ -9,6 +9,11 @@ targets:
     sources:
       - path: sim-source
         excludes: ["Info.plist", "*.png"]
+      - path: SceneIcons
+        buildPhase: resources
+      - path: HomeScene
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote

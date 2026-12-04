@@ -8,6 +8,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     private static let requestPush = Notification.Name("heart-note-request-native-push")
     private static let pushStatus = Notification.Name("heart-note-native-push-status")
     private var observer: NSObjectProtocol?
+    private var sessionObserver: NSObjectProtocol?
     private var explicitlyRequested = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
@@ -16,12 +17,19 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         observer = NotificationCenter.default.addObserver(forName: Self.requestPush, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.authorizePush() }
         }
-        notifications.getNotificationSettings { settings in
+        sessionObserver = NotificationCenter.default.addObserver(forName: HeartNativeSession.sessionChanged, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.registerIfAuthorized() }
+        }
+        registerIfAuthorized()
+        return true
+    }
+
+    private func registerIfAuthorized() {
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
             if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
-                DispatchQueue.main.async { application.registerForRemoteNotifications() }
+                DispatchQueue.main.async { UIApplication.shared.registerForRemoteNotifications() }
             }
         }
-        return true
     }
 
     private func authorizePush() {
@@ -48,7 +56,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         let environment = apnsEnvironment()
         Task { @MainActor in
             do {
-                var request = URLRequest(url: URL(string: "https://royalgc.fun/heart-note/api/native-notifications")!, timeoutInterval: 12)
+                var request = URLRequest(url: URL(string: NativeAPI.base + "/native-notifications")!, timeoutInterval: 12)
                 request.httpMethod = "POST"
                 request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -58,7 +66,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
                 ])
                 let (_, response) = try await URLSession.shared.data(for: request)
                 if (response as? HTTPURLResponse)?.statusCode == 200 {
-                    report("原生后台消息通知已开启。")
+                    let settings = await UNUserNotificationCenter.current().notificationSettings()
+                    report(settings.lockScreenSetting == .enabled && settings.authorizationStatus == .authorized
+                           ? "已连接苹果推送，已允许锁定屏幕提醒。"
+                           : "已连接苹果推送。请在系统设置的通知中允许锁定屏幕提醒。")
                 } else if (response as? HTTPURLResponse)?.statusCode == 503 {
                     report("系统通知权限已开启，服务器的苹果推送密钥尚未配置。")
                 } else { report("通知注册失败，请检查签名和配对状态。") }
@@ -76,7 +87,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        if explicitlyRequested { report("系统通知权限与后台推送是分开的。请确认自签描述文件包含苹果推送权限。") }
+        report("当前签名未能连接苹果推送。可使用下方的主屏幕提醒。")
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
@@ -84,7 +95,16 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         completionHandler([.banner, .sound])
     }
 
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            NotificationCenter.default.post(name: Notification.Name("heart-note-open-chat"), object: nil)
+        }
+        completionHandler()
+    }
+
     private func report(_ message: String) {
+        UserDefaults.standard.set(message, forKey: "heart-note-push-status-message")
         NotificationCenter.default.post(name: Self.pushStatus, object: nil, userInfo: ["message": message])
     }
 }
@@ -200,7 +220,7 @@ struct HeartNotificationFallback: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Label("消息提醒", systemImage: "bell.badge").font(.headline)
+            Text("主屏幕提醒").font(.subheadline.weight(.semibold))
             Text(available ? (connected ? "已登记主屏幕提醒设备" : "尚未连接主屏幕提醒") : "正在检查提醒连接")
                 .font(.subheadline)
             Button(connected ? "重新连接主屏幕提醒" : "连接 iPhone 主屏幕提醒") {
@@ -220,7 +240,7 @@ struct HeartNotificationFallback: View {
 
     @MainActor private func pushAPI(_ path: String, post: Bool = false) async throws -> [String: Any] {
         let token = UserDefaults.standard.string(forKey: "heart-note-native-token") ?? ""
-        var request = URLRequest(url: URL(string: "https://royalgc.fun/heart-note/api/push/" + path)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 14)
+        var request = URLRequest(url: URL(string: NativeAPI.base + "/push/" + path)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 14)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         if post { request.httpMethod = "POST"; request.httpBody = Data("{}".utf8); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data,response) = try await URLSession.shared.data(for: request)
@@ -254,7 +274,7 @@ struct HeartNotificationFallback: View {
         pending = true
         defer { pending = false }
         do {
-            var request = URLRequest(url: URL(string: "https://royalgc.fun/heart-note/api/push/link")!, timeoutInterval: 10)
+            var request = URLRequest(url: URL(string: NativeAPI.base + "/push/link")!, timeoutInterval: 10)
             request.httpMethod = "POST"
             request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")

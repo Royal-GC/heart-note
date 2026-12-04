@@ -60,6 +60,10 @@ CREATE TABLE IF NOT EXISTS members (
     token_hash TEXT NOT NULL UNIQUE,
     UNIQUE(room_id, role)
 );
+CREATE TABLE IF NOT EXISTS member_locations (
+    member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS messages (
     room_id INTEGER NOT NULL REFERENCES rooms(id),
     seq INTEGER NOT NULL,
@@ -391,6 +395,41 @@ class Store:
         db.execute("PRAGMA foreign_keys = ON")
         db.execute("PRAGMA secure_delete = ON")
         return db
+
+    def locations(self, member):
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                """SELECT l.member_id, l.lat, l.lon, l.accuracy, l.at
+                   FROM members AS m JOIN member_locations AS l ON l.member_id = m.id
+                   WHERE m.room_id = ?""", (member["room_id"],)
+            ).fetchall()
+        result = {"mine": None, "peer": None}
+        for row in rows:
+            key = "mine" if row["member_id"] == member["id"] else "peer"
+            result[key] = {field: row[field] for field in ("lat", "lon", "accuracy", "at")}
+        return result
+
+    def update_location(self, member, body):
+        with closing(self.connect()) as db, db:
+            if set(body) == {"sharing"} and body["sharing"] is False:
+                db.execute("DELETE FROM member_locations WHERE member_id = ?", (member["id"],))
+            else:
+                limits = {"lat": (-90, 90), "lon": (-180, 180), "accuracy": (0, 100000)}
+                if body.keys() != limits.keys() or any(
+                    type(body[name]) not in (int, float) or not low <= body[name] <= high
+                    for name, (low, high) in limits.items()
+                ):
+                    raise ApiError(400, "invalid_location")
+                if not self.has_partner(db, member["room_id"]):
+                    raise ApiError(409, "not_paired")
+                at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+                db.execute(
+                    """INSERT INTO member_locations(member_id, lat, lon, accuracy, at)
+                       VALUES (?, ?, ?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET
+                       lat=excluded.lat, lon=excluded.lon, accuracy=excluded.accuracy, at=excluded.at""",
+                    (member["id"], body["lat"], body["lon"], body["accuracy"], at)
+                )
+        return self.locations(member)
 
     def new_invite(self, db):
         while True:
@@ -939,6 +978,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path == "/location":
+            member = self.member()
+            if self.command == "GET":
+                return store.locations(member)
+            if self.command == "POST":
+                return store.update_location(member, self.read_json())
+            raise ApiError(405, "method_not_allowed")
         if path == "/home/notes" and self.command == "GET":
             query = parse_qs(route.query, max_num_fields=2)
             return store.home.notes(self.member(), self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))

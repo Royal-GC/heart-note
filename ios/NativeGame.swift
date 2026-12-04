@@ -1,0 +1,125 @@
+import SwiftUI
+import WebKit
+
+/// The application ships a complete scene. Only the paired home's data travels over the network.
+struct NativeGame: UIViewRepresentable {
+    let token: String
+    let openMeals: () -> Void
+    let didLoad: (Bool) -> Void
+    private static let handler = "heartHomeAPI"
+    fileprivate static var page: URL? {
+        Bundle.main.url(forResource: "home", withExtension: "html", subdirectory: "HomeScene")
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        let scripts = configuration.userContentController
+        scripts.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: Self.handler)
+        scripts.addUserScript(WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.navigationDelegate = context.coordinator
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.backgroundColor = .clear
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.bounces = false
+        view.scrollView.pinchGestureRecognizer?.isEnabled = false
+        if let page = Self.page { view.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent()) }
+        else { DispatchQueue.main.async { didLoad(false) } }
+        return view
+    }
+    func updateUIView(_ view: WKWebView, context: Context) {
+        if context.coordinator.owner.token != token { context.coordinator.cancel() }
+        context.coordinator.owner = self
+    }
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
+        coordinator.cancel()
+        view.configuration.userContentController.removeScriptMessageHandler(forName: handler, contentWorld: .page)
+        view.navigationDelegate = nil
+        view.stopLoading()
+    }
+
+    private static let bridge = """
+    (() => {
+        const native = window.webkit.messageHandlers.heartHomeAPI;
+        const original = window.fetch.bind(window);
+        let count = 0;
+        window.fetch = async (path, options = {}) => {
+            if (typeof path !== 'string' || !path.startsWith('/heart-note/api/')) return original(path, options);
+            const id = String(++count), signal = options.signal;
+            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+            const stop = () => { native.postMessage({cancel:id}).catch(() => {}); };
+            signal?.addEventListener('abort', stop, {once:true});
+            try {
+                const result = await native.postMessage({id, path:path.slice('/heart-note/api'.length),
+                    method:options.method || 'GET', body:options.body || ''});
+                if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+                const bytes = result.image ? Uint8Array.from(atob(result.data), c => c.charCodeAt(0)) : result.data;
+                return new Response(bytes, {status:result.status, headers:{'Content-Type':result.mime}});
+            } finally { signal?.removeEventListener('abort', stop); }
+        };
+    })();
+    """
+
+    @MainActor final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
+        var owner: NativeGame
+        private var pending: [String: Task<Void, Never>] = [:]
+        private let session = URLSession(configuration: .ephemeral, delegate: HeartNoRedirect(), delegateQueue: nil)
+        init(_ owner: NativeGame) { self.owner = owner }
+        func cancel() {
+            for task in pending.values { task.cancel() }
+            pending.removeAll()
+        }
+        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+            // The scene expects a 43-character activity marker. Authentication stays in native code.
+            let activate = "typeof window.heartHomeNative === 'function' && (window.heartHomeNative('local_heart_scene_v1_0000000000000000000000', 'ios'),true)"
+            view.evaluateJavaScript(activate) { [weak self] value, _ in self?.owner.didLoad(value as? Bool == true) }
+        }
+        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { owner.didLoad(false) }
+        }
+        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            if (error as NSError).code != NSURLErrorCancelled { owner.didLoad(false) }
+        }
+        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { cancel(); owner.didLoad(false) }
+        func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            if action.request.url?.absoluteString == "heartnote://meals", view.url == NativeGame.page { owner.openMeals(); decisionHandler(.cancel); return }
+            decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == NativeGame.page ? .allow : .cancel)
+        }
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                                   replyHandler: @escaping (Any?, String?) -> Void) {
+            guard message.frameInfo.isMainFrame, let page = NativeGame.page,
+                  message.webView?.url == page, message.frameInfo.request.url == page,
+                  let arguments = message.body as? [String: String] else { replyHandler(nil, "Invalid source"); return }
+            if let id = arguments["cancel"] { pending[id]?.cancel(); replyHandler(true, nil); return }
+            guard let id = arguments["id"], id.count < 20, pending[id] == nil,
+                  let path = arguments["path"], path.utf8.count <= 300,
+                  let parts = URLComponents(string: path), parts.host == nil, parts.scheme == nil, parts.fragment == nil,
+                  let method = arguments["method"], let body = arguments["body"], body.utf8.count <= 32_768,
+                  HeartNativeSession.valid(owner.token) else { replyHandler(nil, "Invalid request"); return }
+            let photo = parts.path.range(of: "^/vault/photos/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil
+            let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo)
+            let write = method == "POST" && path == "/home" && !body.isEmpty
+            guard read || write, let url = URL(string: NativeAPI.base + path) else { replyHandler(nil, "Unknown operation"); return }
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
+            request.httpMethod = method
+            request.setValue("Bearer " + owner.token, forHTTPHeaderField: "Authorization")
+            if write { request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = Data(body.utf8) }
+            pending[id] = Task {
+                defer { pending.removeValue(forKey: id) }
+                do {
+                    let (data, response) = try await session.data(for: request)
+                    guard !Task.isCancelled, let http = response as? HTTPURLResponse else { throw URLError(.cancelled) }
+                    let image = photo && http.statusCode == 200
+                    replyHandler(["status": http.statusCode, "image": image, "mime": http.mimeType ?? "application/json",
+                                  "data": image ? data.base64EncodedString() : String(decoding: data, as: UTF8.self)], nil)
+                } catch { replyHandler(nil, "Request interrupted") }
+            }
+        }
+    }
+}

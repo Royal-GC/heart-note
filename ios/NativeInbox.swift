@@ -4,6 +4,7 @@ import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+import UserNotifications
 import WebKit
 
 private func rgb(_ red: Double, _ green: Double, _ blue: Double) -> Color {
@@ -16,7 +17,8 @@ private let berry = rgb(142, 52, 86)
 private let card = rgb(255, 252, 248)
 private let blush = rgb(248, 224, 230)
 private let lavender = rgb(239, 227, 242)
-private let outlineColor: Color = ink.opacity(0.10)
+private let muted = rgb(118, 89, 105)
+private let outlineColor = rgb(238, 219, 217)
 
 private let nativePhotoThumbs: NSCache<NSString, UIImage> = {
     let cache = NSCache<NSString, UIImage>()
@@ -112,14 +114,14 @@ private struct NativeError: LocalizedError {
     }
 }
 
-private final class HeartNoRedirect: NSObject, URLSessionTaskDelegate {
+final class HeartNoRedirect: NSObject, URLSessionTaskDelegate {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
         completionHandler(nil)
     }
 }
 
-private struct NativeAPI: Sendable {
+struct NativeAPI: Sendable {
     static let base = "https://royalgc.fun/heart-note/api"
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -455,18 +457,21 @@ struct HeartNativeRoot: View {
     @Environment(\.scenePhase) private var phase
     @StateObject private var model = NativeInboxModel()
     @StateObject private var audio = NativeAudio()
+    @StateObject private var location = HeartLocation()
     @AppStorage("hearted-font-size") private var fontSize = 18.0
     @AppStorage("hearted-spacing") private var spacing = 5.0
     @AppStorage("hearted-wall-transparency") private var transparency = 0.0
     @AppStorage("hearted-wall-style") private var wallpaper = "petals"
     @AppStorage("hearted-draft") private var draft = ""
-    @FocusState private var composing: Bool
+    @State private var composing = false
+    @State private var editorHeight: CGFloat = 44
     @State private var tab = Tab.chat
     @State private var photoTab = PhotoTab.meals
     @State private var inviteCode = ""
     @State private var lastMiss: Date?
     @State private var sendingMiss = false
-    @State private var pushMessage = ""
+    @AppStorage("heart-note-push-status-message") private var pushMessage = ""
+    @State private var lockScreenStatus = ""
     @State private var voiceDraft: (bytes: Data, duration: Int)?
     @State private var quoted: NativeMessage?
     @State private var removal: NativeMessage?
@@ -479,9 +484,9 @@ struct HeartNativeRoot: View {
     @State private var photoRefresh = 0
 
     private enum Tab: String, CaseIterable {
-        case chat = "聊天", photos = "照片", home = "小家", settings = "设置"
+        case chat = "聊天", photos = "照片", home = "小家", location = "位置", settings = "设置"
         var symbol: String {
-            switch self { case .chat: return "bubble.left"; case .photos: return "photo"; case .home: return "house"; case .settings: return "gearshape" }
+            switch self { case .chat: return "chat"; case .photos: return "photos"; case .home: return "home"; case .location: return "location"; case .settings: return "settings" }
         }
     }
     private enum PhotoTab { case meals, vault }
@@ -500,8 +505,7 @@ struct HeartNativeRoot: View {
             } else { onboarding.frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background {
-            LinearGradient(colors: [card, paper, lavender.opacity(0.75)], startPoint: .top, endPoint: .bottom)
-                .ignoresSafeArea()
+            paper.ignoresSafeArea()
         }
         .foregroundColor(ink)
         .tint(berry)
@@ -509,12 +513,16 @@ struct HeartNativeRoot: View {
         .task { model.importSession(); readWallpaper() }
         .onChange(of: phase) { value in
             model.foreground(value == .active)
-            if value == .background { audio.cancel() }
+            location.configure(token: model.paired ? model.token : "", active: value == .active)
+            if value == .background { composing = false; audio.cancel() }
         }
+        .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
+        .onChange(of: model.paired) { location.configure(token: $0 ? model.token : "", active: phase == .active) }
         .onOpenURL { url in if url.scheme == "heartnote" && url.host == "inbox" { tab = .chat } }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.sessionChanged)) { _ in model.importSession() }
-        .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.pushStatus)) { pushMessage = $0.userInfo?["message"] as? String ?? "已更新通知设置。" }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("heart-note-open-chat"))) { _ in tab = .chat }
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("heart-note-open-chat"))) { _ in
+            preview = nil; selected = nil; removal = nil; model.status = nil; tab = .chat
+        }
         .sheet(item: $selected) { pick in
             if pick.camera { NativeCamera { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
             else { NativeAlbumPicker { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
@@ -541,6 +549,7 @@ struct HeartNativeRoot: View {
         switch tab {
         case .chat: chat
         case .photos: photos
+        case .location: HeartLocationScreen(model: location)
         case .settings: settings
         case .home:
             NativeHomeScreen(token: model.token) { tab = .photos; photoTab = .meals }
@@ -549,26 +558,27 @@ struct HeartNativeRoot: View {
     }
 
     private var navigation: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 7) {
             ForEach(Tab.allCases, id: \.self) { destination in
                 Button {
                     if destination != .chat { composing = false; audio.cancel(); model.typingChanged("") }
                     tab = destination
                 } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: destination.symbol).font(.system(size: 19, weight: .semibold)).accessibilityHidden(true)
-                        Text(destination.rawValue).font(.caption.weight(.medium))
+                    VStack(spacing: 2) {
+                        HeartGlyph(name: destination.symbol, size: 24)
+                        Text(destination.rawValue).font(.system(size: 12, weight: .medium))
                     }
-                    .padding(.vertical, 6).frame(maxWidth: .infinity, minHeight: 46)
-                    .foregroundColor(tab == destination ? berry : ink.opacity(0.70))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .foregroundColor(tab == destination ? berry : muted)
                     .background(tab == destination ? blush : Color.clear, in: RoundedRectangle(cornerRadius: 15))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("tab." + destination.symbol)
                 .accessibilityAddTraits(tab == destination ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 14).padding(.vertical, 6)
+        .padding(.horizontal, 12).padding(.vertical, 5)
         .background(alignment: .top) { card.ignoresSafeArea(edges: .bottom) }
         .overlay(alignment: .top) { Rectangle().fill(outlineColor).frame(height: 1) }
     }
@@ -601,10 +611,10 @@ struct HeartNativeRoot: View {
         VStack(spacing: 0) {
             let status = model.reconnecting ? "正在重连…" : model.roomState?.peerTyping == true ? "\(NativeMember.peer)正在输入…" : nil
             HStack {
-                screenTitle("聊天", subtitle: status ?? "和\(NativeMember.peer)的聊天", symbol: "bubble.left.and.bubble.right")
+                screenTitle(NativeMember.peer, subtitle: status ?? "两个人的聊天", symbol: "chat")
                 Button {
                     composing = false
-                    guard !sendingMiss else { return }
+                    guard !sendingMiss, lastMiss == nil else { return }
                     sendingMiss = true
                     Task {
                         defer { sendingMiss = false }
@@ -615,17 +625,21 @@ struct HeartNativeRoot: View {
                     }
                 } label: {
                     let acknowledged = lastMiss != nil
-                        Label(sendingMiss ? "发送中" : acknowledged ? "已送出" : "想你了", systemImage: acknowledged ? "heart.circle.fill" : "heart.fill")
-                            .font(.subheadline.weight(.semibold)).fixedSize()
-                            .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.bordered).buttonBorderShape(.capsule)
+                    HStack(spacing: 6) {
+                        HeartGlyph(name: acknowledged ? "check" : "heart", size: 19)
+                        Text(sendingMiss ? "发送中" : acknowledged ? "已送出" : "想你了")
+                    }
+                    .font(.system(size: 15, weight: .semibold)).fixedSize()
+                    .padding(.horizontal, 14).frame(minHeight: 44)
+                    .foregroundColor(berry).background(blush, in: Capsule()).contentShape(Capsule())
+                }.buttonStyle(.plain)
                     .task(id: lastMiss) {
                         guard lastMiss != nil else { return }
                         try? await Task.sleep(nanoseconds: 1_600_000_000)
                         if !Task.isCancelled { lastMiss = nil }
                     }
-                    .accessibilityLabel("想你了").accessibilityIdentifier("chat.miss")
-                    .disabled(model.sending || sendingMiss)
+                    .accessibilityLabel(lastMiss == nil ? "想你了" : "已送出想你了").accessibilityIdentifier("chat.miss")
+                    .disabled(model.sending || sendingMiss || lastMiss != nil)
             }
                 .padding(.horizontal, 16).padding(.top, 7).padding(.bottom, 10)
                 .background(card)
@@ -658,13 +672,13 @@ struct HeartNativeRoot: View {
     private func screenTitle(_ title: String, subtitle: String? = nil, symbol: String? = nil) -> some View {
         HStack(spacing: 10) {
             if let symbol = symbol {
-                Image(systemName: symbol).font(.system(size: 17, weight: .semibold))
+                HeartGlyph(name: symbol, size: 22)
                     .foregroundColor(berry).frame(width: 38, height: 38)
                     .background(blush, in: RoundedRectangle(cornerRadius: 13)).accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.title2.weight(.bold)).accessibilityAddTraits(.isHeader)
-                if let subtitle = subtitle { Text(subtitle).font(.caption).foregroundColor(ink.opacity(0.72)) }
+                if let subtitle = subtitle { Text(subtitle).font(.caption).foregroundColor(muted) }
             }
             Spacer(minLength: 0)
         }
@@ -687,12 +701,13 @@ struct HeartNativeRoot: View {
 
     private func bubble(_ item: NativeMessage) -> some View {
         let revoked = item.kind == "retracted" || model.revoked.contains(item.seq)
+        let outgoing = item.mine && item.kind != "miss" && !revoked
         return HStack {
             if item.mine { Spacer(minLength: 44) }
             VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
                 if !revoked, let quote = item.reply {
                     Text(model.revoked.contains(quote.seq) ? "原消息已撤回" : caption(quote.kind, quote.text))
-                        .lineLimit(1).font(.caption).padding(5).background(berry.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        .lineLimit(1).font(.caption).padding(5).background(outgoing ? Color.white.opacity(0.18) : blush, in: RoundedRectangle(cornerRadius: 6))
                 }
                 if !revoked, let file = item.photo {
                     NativeRemotePhoto(file: file, token: model.token) { preview = NativeImage(image: $0) }
@@ -706,19 +721,23 @@ struct HeartNativeRoot: View {
                     } label: { Label("\(max(1, (voice.durationMs ?? 0) / 1000)) 秒", systemImage: "waveform") }
                         .buttonStyle(.bordered)
                 } else {
-                    Text(revoked ? "消息已撤回" : caption(item.kind, item.text)).font(.system(size: fontSize))
-                        .foregroundColor(revoked ? ink.opacity(0.55) : ink).textSelection(.enabled)
+                    HStack(spacing: 6) {
+                        if !revoked && item.kind == "miss" { HeartGlyph(name: "heart", size: 18) }
+                        Text(revoked ? "消息已撤回" : caption(item.kind, item.text)).font(.system(size: fontSize))
+                            .textSelection(.enabled)
+                    }
                 }
                 HStack(spacing: 5) {
                     Text(ChatTimestamp.label(item.at))
                     if item.mine && !revoked {
                         Text((model.roomState?.peerRead ?? 0) >= item.seq ? "已读" : "已发送")
                     }
-                }.font(.caption2.monospacedDigit()).foregroundColor(ink.opacity(0.72))
+                }.font(.caption2.monospacedDigit()).foregroundColor(outgoing ? .white.opacity(0.88) : muted)
             }
+            .foregroundColor(outgoing ? .white : revoked ? muted : ink)
             .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(item.mine ? blush : card, in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(outlineColor) }
+            .background(outgoing ? berry : item.kind == "miss" ? blush : card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(outgoing ? berry : outlineColor).allowsHitTesting(false) }
             .contextMenu {
                 if !revoked {
                     Button { quoted = item; composing = true } label: { Label("引用", systemImage: "arrowshape.turn.up.left") }
@@ -735,7 +754,7 @@ struct HeartNativeRoot: View {
                 HStack {
                     Text("引用 · " + caption(quoted.kind, quoted.text)).lineLimit(1).font(.caption)
                     Spacer()
-                    Button { self.quoted = nil } label: { Image(systemName: "xmark.circle.fill") }
+                    Button { self.quoted = nil } label: { HeartGlyph(name: "close", size: 19) }.accessibilityLabel("取消引用")
                 }
             }
             if audio.recording {
@@ -770,8 +789,8 @@ struct HeartNativeRoot: View {
                 HStack {
                     Spacer()
                     Button { composing = false } label: {
-                        Label("完成", systemImage: "keyboard.chevron.compact.down")
-                            .font(.subheadline.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 36)
+                        HStack(spacing: 4) { HeartGlyph(name: "keyboard_down", size: 20); Text("完成") }
+                            .font(.subheadline.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 44)
                     }.accessibilityIdentifier("chat.dismissKeyboard")
                 }
             }
@@ -779,19 +798,24 @@ struct HeartNativeRoot: View {
                 Menu {
                     Button { openPicker(.chat, camera: false) } label: { Label("从相册选", systemImage: "photo") }
                     Button { openPicker(.chat, camera: true) } label: { Label("拍照", systemImage: "camera") }
-                } label: { composerIcon("photo").accessibilityLabel("发送照片") }
+                } label: { composerIcon("photos") }.accessibilityLabel("发送照片")
                 Button {
                     recordVoice()
-                } label: { composerIcon("mic.fill") }
+                } label: { composerIcon("mic") }
                     .accessibilityLabel("录制语音").disabled(model.sending)
-                TextField("说点什么…", text: $draft).focused($composing)
-                    .padding(.horizontal, 11).frame(minHeight: 40)
-                    .background(paper, in: RoundedRectangle(cornerRadius: 13))
-                    .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(outlineColor).allowsHitTesting(false) }
-                    .onChange(of: draft) { model.typingChanged($0) }.onSubmit(sendDraft)
-                Button(action: sendDraft) { Text("发送").foregroundColor(.white) }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending)
+                ZStack(alignment: .leading) {
+                    if draft.isEmpty { Text("说点什么…").font(.system(size: fontSize)).foregroundColor(muted).padding(.leading, 10).allowsHitTesting(false).accessibilityHidden(true) }
+                    HeartDraftEditor(text: $draft, focused: $composing, height: $editorHeight, fontSize: fontSize)
+                }
+                .frame(height: editorHeight)
+                .background(paper, in: RoundedRectangle(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(outlineColor).allowsHitTesting(false) }
+                .onChange(of: draft) { if composing { model.typingChanged($0) } }
+                let disabled = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending
+                Button(action: sendDraft) {
+                    Text("发送").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                        .frame(width: 57, height: 44).background(berry.opacity(disabled ? 0.5 : 1), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain).disabled(disabled)
             }.font(.system(size: 16, weight: .medium))
             }
         }
@@ -800,8 +824,8 @@ struct HeartNativeRoot: View {
     }
 
     private func composerIcon(_ symbol: String) -> some View {
-        Image(systemName: symbol).frame(width: 35, height: 44)
-            .foregroundColor(berry).contentShape(Rectangle())
+        HeartGlyph(name: symbol, size: 21).frame(width: 44, height: 44)
+            .foregroundColor(berry).background(blush, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
     }
 
     private func sendDraft() {
@@ -831,11 +855,11 @@ struct HeartNativeRoot: View {
 
     private var photos: some View {
         VStack(spacing: 8) {
-            screenTitle("照片").padding(.horizontal, 16).padding(.top, 6)
-            Picker("照片功能", selection: $photoTab) {
-                Text("吃饭打卡").tag(PhotoTab.meals)
-                Text("私密相册").tag(PhotoTab.vault)
-            }.pickerStyle(.segmented).padding(.horizontal, 16)
+            screenTitle("照片", symbol: "photos").padding(.horizontal, 16).padding(.top, 6)
+            HStack(spacing: 6) {
+                photoSection("吃饭打卡", .meals)
+                photoSection("私密相册", .vault)
+            }.padding(.horizontal, 16)
             if photoTab == .meals {
                 NativeMealScreen(api: model.api, refresh: photoRefresh, choose: { slot, prior, camera in
                     openPicker(.meal(slot, prior), camera: camera)
@@ -850,12 +874,22 @@ struct HeartNativeRoot: View {
     private var settings: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                screenTitle("设置", subtitle: "当前身份 · \(NativeMember.own)")
+                screenTitle("设置", subtitle: "当前身份 · \(NativeMember.own)", symbol: "settings")
                 anniversaryCard
+                HeartLocationSettings(model: location)
                 chatAppearance
                 permissions
             }.padding(.horizontal, 16).padding(.vertical, 8)
         }
+    }
+
+    private func photoSection(_ title: String, _ section: PhotoTab) -> some View {
+        Button { photoTab = section } label: {
+            Text(title).font(.system(size: 15, weight: .semibold))
+                .foregroundColor(photoTab == section ? berry : muted)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(photoTab == section ? blush : card, in: RoundedRectangle(cornerRadius: 14))
+        }.buttonStyle(.plain).accessibilityAddTraits(photoTab == section ? .isSelected : [])
     }
 
     private var chatAppearance: some View {
@@ -926,14 +960,16 @@ struct HeartNativeRoot: View {
 
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HeartNotificationFallback()
-            Divider()
-            Label("系统权限", systemImage: "slider.horizontal.3").font(.headline)
+            HStack(spacing: 7) { HeartGlyph(name: "bell"); Text("锁屏消息提醒").font(.headline) }
+            if !lockScreenStatus.isEmpty { Text(lockScreenStatus).font(.footnote).foregroundColor(muted) }
             Button {
                 pushMessage = "正在检查通知权限…"
                 NotificationCenter.default.post(name: HeartNativeSession.pushRequest, object: nil)
-            } label: { Label("注册苹果原生推送", systemImage: "bell") }
+            } label: { Text("开启 iPhone 消息提醒") }.buttonStyle(.bordered)
             if !pushMessage.isEmpty { Text(pushMessage).font(.subheadline) }
+            HeartNotificationFallback()
+            Divider()
+            Label("系统权限", systemImage: "slider.horizontal.3").font(.headline)
             Button { Task {
                 let allowed = await NativeAudio.authorize()
                 model.status = allowed ? "麦克风权限已开启。" : "请在系统设置中允许麦克风。"
@@ -943,6 +979,15 @@ struct HeartNativeRoot: View {
                 model.status = allowed ? "相机权限已开启。" : "请在系统设置中允许相机。"
             } } label: { Label("相机权限", systemImage: "camera") }
             Button("打开系统设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+        }.task(id: phase) {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            switch settings.authorizationStatus {
+            case .authorized:
+                lockScreenStatus = settings.lockScreenSetting == .enabled ? "系统已允许在锁定屏幕显示通知。" : "系统已允许通知，锁定屏幕显示尚未开启。"
+            case .denied: lockScreenStatus = "系统已关闭通知，可在 iPhone 的通知设置中开启。"
+            case .provisional: lockScreenStatus = "系统当前为安静递送，可在通知设置中开启锁定屏幕显示。"
+            default: lockScreenStatus = "此 iPhone 尚未授权消息通知。"
+            }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(card, in: RoundedRectangle(cornerRadius: 18))
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
@@ -1273,61 +1318,6 @@ private struct NativeHomeScreen: View {
                     } else { ProgressView() }
                 }.foregroundColor(Color(red: 0.40, green: 0.30, blue: 0.21))
             }
-        }
-    }
-}
-
-private struct NativeGame: UIViewRepresentable {
-    let token: String
-    let openMeals: () -> Void
-    let didLoad: (Bool) -> Void
-    private let origin = URL(string: "https://royalgc.fun/heart-note/home.html")!
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-    func makeUIView(context: Context) -> WKWebView {
-        let preferences = WKWebViewConfiguration()
-        preferences.websiteDataStore = .default()
-        preferences.ignoresViewportScaleLimits = false
-        let view = WKWebView(frame: .zero, configuration: preferences)
-        view.navigationDelegate = context.coordinator
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.scrollView.backgroundColor = .clear
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.scrollView.pinchGestureRecognizer?.isEnabled = false
-        view.load(URLRequest(url: origin, cachePolicy: .useProtocolCachePolicy))
-        return view
-    }
-    func updateUIView(_ view: WKWebView, context: Context) {
-        context.coordinator.owner = self
-        context.coordinator.publish(view)
-    }
-    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
-        view.evaluateJavaScript("window.heartHomeNative && window.heartHomeNative('')")
-        view.stopLoading()
-    }
-    final class Coordinator: NSObject, WKNavigationDelegate {
-        var owner: NativeGame
-        init(_ owner: NativeGame) { self.owner = owner }
-        func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
-            publish(view)
-            owner.didLoad(true)
-        }
-        func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { owner.didLoad(false) }
-        }
-        func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            if (error as NSError).code != NSURLErrorCancelled { owner.didLoad(false) }
-        }
-        func webViewWebContentProcessDidTerminate(_ view: WKWebView) { owner.didLoad(false) }
-        func publish(_ view: WKWebView) {
-            guard view.url == owner.origin, HeartNativeSession.valid(owner.token) else { return }
-            view.evaluateJavaScript("window.heartHomeNative && window.heartHomeNative('\(owner.token)', 'ios')")
-        }
-        func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
-                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            let url = action.request.url
-            if url?.scheme == "heartnote", url?.host == "meals" { owner.openMeals(); decisionHandler(.cancel); return }
-            decisionHandler(url == owner.origin ? .allow : .cancel)
         }
     }
 }

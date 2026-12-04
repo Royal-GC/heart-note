@@ -19,23 +19,44 @@ final class ChatControls: XCTestCase {
         screenshot.name = "chat-times"
         screenshot.lifetime = .keepAlways
         add(screenshot)
-        let input = app.textFields.firstMatch
+        let input = app.textViews["chat.draft"]
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        input.typeText("12345")
+        input.typeText("12345\n67890")
         let done = app.buttons["chat.dismissKeyboard"]
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.tap()
         waitForDismissal(app.keyboards.firstMatch)
         XCTAssertFalse(done.exists)
-        XCTAssertEqual(input.value as? String, "12345")
+        XCTAssertEqual(input.value as? String, "12345\n67890")
         input.tap()
         app.scrollViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
         waitForDismissal(app.keyboards.firstMatch)
         XCTAssertFalse(done.exists)
-        XCTAssertEqual(input.value as? String, "12345")
+        XCTAssertEqual(input.value as? String, "12345\n67890")
+        input.tap()
         miss.tap()
-        XCTAssertEqual(input.value as? String, "12345")
+        waitForDismissal(app.keyboards.firstMatch)
+        XCTAssertEqual(input.value as? String, "12345\n67890")
         XCTAssertTrue(app.staticTexts["想你了"].waitForExistence(timeout: 12))
+        app.buttons["tab.photos"].tap()
+        XCTAssertTrue(app.buttons["私密相册"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        app.buttons["tab.location"].tap()
+        XCTAssertTrue(app.staticTexts["萱萱的位置"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["萱萱还没有可查看的位置"].waitForExistence(timeout: 8))
+        app.buttons["tab.home"].tap()
+        let room = app.webViews.firstMatch.buttons["找对方"]
+        XCTAssertTrue(room.waitForExistence(timeout: 20), "Bundled scene must read its paired home through the native API")
+        let house = XCTAttachment(screenshot: app.screenshot())
+        house.name = "bundled-home"
+        house.lifetime = .keepAlways
+        add(house)
+        app.buttons["tab.chat"].tap()
+        XCTAssertEqual(input.value as? String, "12345\n67890")
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        XCTAssertEqual(input.value as? String, "12345\n67890")
     }
 }

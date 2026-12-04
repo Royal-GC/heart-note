@@ -64,6 +64,28 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return created["token"], joined["token"], created["invite"]
 
+    def test_partner_location_does_not_require_reciprocity_or_keep_a_trail(self):
+        first, second, _ = self.create_pair()
+        outsider, _, _ = self.create_pair()
+        fix = {"lat": 30.123, "lon": 120.235, "accuracy": 31.5}
+        empty = {"mine": None, "peer": None}
+        self.assertEqual(self.request("GET", "/location")[0], 401)
+        self.assertEqual(self.request("GET", "/location", token=second), (200, empty))
+        code, state = self.request("POST", "/location", token=first, body=fix)
+        self.assertEqual(code, 200)
+        self.assertIsNone(state["peer"])
+        self.assertRegex(state["mine"]["at"], r"Z$")
+        self.assertEqual(self.request("GET", "/location", token=second)[1]["peer"], state["mine"])
+        self.assertEqual(self.request("GET", "/location", token=outsider), (200, empty))
+        for invalid in ({**fix, "lat": 91}, {**fix, "lon": False}, {**fix, "accuracy": -1},
+                        {**fix, "member_id": 2}, {"sharing": 0}):
+            self.assertEqual(self.request("POST", "/location", token=first, body=invalid)[0], 400)
+        self.assertEqual(self.request("POST", "/location", token=first, body={**fix, "lon": 90})[0], 200)
+        with closing(self.store.connect()) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM member_locations").fetchone()[0], 1)
+        self.assertEqual(self.request("POST", "/location", token=first, body={"sharing": False}), (200, empty))
+        self.assertEqual(self.request("GET", "/location", token=second), (200, empty))
+
     def test_room_is_private_and_pair_is_limited_to_two_members(self):
         first, second, code = self.create_pair()
         outsider = self.request("POST", "/rooms", body={})[1]["token"]

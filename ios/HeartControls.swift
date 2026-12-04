@@ -1,0 +1,75 @@
+import SwiftUI
+import UIKit
+
+struct HeartGlyph: View {
+    let name: String
+    var size: CGFloat = 22
+
+    var body: some View {
+        Image("hn_" + name).renderingMode(.template).resizable().scaledToFit()
+            .frame(width: size, height: size).accessibilityHidden(true)
+    }
+}
+
+/// UIKit owns marked text, selection, line wrapping and the system keyboard.
+struct HeartDraftEditor: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var focused: Bool
+    @Binding var height: CGFloat
+    let fontSize: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let input = UITextView()
+        input.backgroundColor = .clear
+        input.textColor = UIColor(red: 65/255, green: 42/255, blue: 54/255, alpha: 1)
+        input.textContainerInset = UIEdgeInsets(top: 11, left: 10, bottom: 10, right: 10)
+        input.textContainer.lineFragmentPadding = 0
+        input.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        input.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        input.autocapitalizationType = .sentences
+        input.accessibilityIdentifier = "chat.draft"
+        input.accessibilityLabel = "说点什么…"
+        input.delegate = context.coordinator
+        return input
+    }
+
+    func updateUIView(_ input: UITextView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.owner = self
+        if input.font?.pointSize != fontSize { input.font = .systemFont(ofSize: fontSize) }
+        if input.text != text && input.markedTextRange == nil { input.text = text }
+        if focused && !input.isFirstResponder && input.window != nil { input.becomeFirstResponder() }
+        if !focused && input.isFirstResponder { input.resignFirstResponder() }
+        coordinator.measure(input)
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var owner: HeartDraftEditor
+        init(_ owner: HeartDraftEditor) { self.owner = owner }
+
+        func textViewDidBeginEditing(_ input: UITextView) { owner.focused = true }
+        func textViewDidEndEditing(_ input: UITextView) {
+            if owner.text != input.text { owner.text = input.text }
+            if owner.focused { owner.focused = false }
+        }
+
+        func textViewDidChange(_ input: UITextView) {
+            if owner.text != input.text { owner.text = input.text }
+            measure(input)
+        }
+
+        func measure(_ input: UITextView) {
+            guard input.bounds.width > 0, let lineHeight = input.font?.lineHeight else { return }
+            let inset = input.textContainerInset.top + input.textContainerInset.bottom
+            let natural = input.sizeThatFits(CGSize(width: input.bounds.width, height: .greatestFiniteMagnitude)).height
+            let capped = ceil(max(44, min(natural, inset + 4 * lineHeight)))
+            let scrolls = natural > capped + 1
+            if input.isScrollEnabled != scrolls { input.isScrollEnabled = scrolls }
+            if abs(owner.height - capped) > 0.5 {
+                DispatchQueue.main.async { [weak self] in self?.owner.height = capped }
+            }
+        }
+    }
+}

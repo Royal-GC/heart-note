@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - 'ios/**'
+      - 'shared/icons/**'
+      - 'server/web/home*'
       - 'ops/ios-ui/**'
       - '.github/workflows/ios.yml'
 
@@ -26,6 +28,9 @@ jobs:
           bundle="$RUNNER_TEMP/ipa/Payload/HeartNote.app"
           mkdir -p "$bundle" "$GITHUB_WORKSPACE/ios-artifact"
           cp ios/Info.plist ios/AppIcon*.png "$bundle/"
+          cp shared/icons/*.png "$bundle/"
+          mkdir -p "$bundle/HomeScene"
+          cp server/web/home.html server/web/home*.js server/web/home.css server/web/home-*.webp "$bundle/HomeScene/"
           plutil -lint "$bundle/Info.plist"
           xcrun --sdk iphoneos swiftc \
             -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
@@ -67,6 +72,9 @@ jobs:
           xcrun simctl boot "$device"
           mkdir -p "$RUNNER_TEMP/ios-smoke"
           cp -R ios "$RUNNER_TEMP/sim-source"
+          mkdir -p "$RUNNER_TEMP/SceneIcons" "$RUNNER_TEMP/HomeScene"
+          cp shared/icons/*.png "$RUNNER_TEMP/SceneIcons/"
+          cp server/web/home.html server/web/home*.js server/web/home.css server/web/home-*.webp "$RUNNER_TEMP/HomeScene/"
           sed -i '' 's@https://royalgc.fun/heart-note/api@http://127.0.0.1:18317/heart-note/api@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Info.plist"
           export HEART_SMOKE_DB="$RUNNER_TEMP/smoke.sqlite3"
