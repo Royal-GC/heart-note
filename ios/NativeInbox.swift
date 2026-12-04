@@ -307,7 +307,6 @@ private func caption(_ kind: String, _ text: String) -> String {
     func retract(_ item: NativeMessage) async {
         do {
             let response: NativeMessageWrite = try await api.json("/messages/retract", ["seq": item.seq])
-            if let photo = item.photo { forgetNativePhoto(photo.url, token: token) }
             revoked.insert(item.seq)
             merge([response.message])
         } catch { status = error.localizedDescription }
@@ -385,10 +384,11 @@ private func caption(_ kind: String, _ text: String) -> String {
                 while retractionVersion < (result.state.retractionVersion ?? 0) {
                     let history: NativeRetractions = try await connection.json("/retractions?after=\(retractionVersion)")
                     guard !Task.isCancelled else { return }
-                    for item in messages where history.retractions.contains(item.seq) {
+                    let retracted = Set(history.retractions)
+                    for item in messages where retracted.contains(item.seq) {
                         if let photo = item.photo { forgetNativePhoto(photo.url, token: connection.token) }
                     }
-                    revoked.formUnion(history.retractions)
+                    revoked.formUnion(retracted)
                     guard history.version > retractionVersion else { break }
                     retractionVersion = history.version
                 }
@@ -639,7 +639,7 @@ struct HeartNativeRoot: View {
                 }
                 if !revoked, let file = item.photo {
                     NativeRemotePhoto(file: file, token: model.token) { preview = NativeImage(image: $0) }
-                        .frame(maxWidth: 212, maxHeight: 212)
+                        .frame(width: 193, height: 156)
                 } else if !revoked, let voice = item.voice {
                     Button {
                         Task {
@@ -795,6 +795,8 @@ struct HeartNativeRoot: View {
                     .font(.title.weight(.bold).monospacedDigit())
                     .fixedSize(horizontal: false, vertical: true)
                 Text(NativeAnniversary.display(current)).font(.subheadline).foregroundColor(ink.opacity(0.76))
+            } else if model.roomState == nil {
+                Text("正在读取纪念日…").font(.subheadline).foregroundColor(ink.opacity(0.76))
             } else {
                 Text("还未设置纪念日").font(.title3.weight(.semibold))
             }
@@ -812,7 +814,7 @@ struct HeartNativeRoot: View {
                     }.buttonStyle(.borderedProminent)
                     Button("取消") { editingAnniversary = false }.buttonStyle(.bordered)
                 }.disabled(savingAnniversary)
-            } else {
+            } else if model.roomState != nil {
                 Button {
                     anniversary = current ?? Date()
                     editingAnniversary = true

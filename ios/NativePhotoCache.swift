@@ -15,7 +15,7 @@ actor NativePhotoCache {
     private var requests: [URL: Request] = [:]
 
     func data(token: String, path: String, fetch: @escaping @Sendable () async throws -> Data) async throws -> Data {
-        let destination = try file(token: token, path: path)
+        guard let destination = try? file(token: token, path: path) else { return try await fetch() }
         if let bytes = try? Data(contentsOf: destination), isPhoto(bytes) {
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: destination.path)
             return bytes
