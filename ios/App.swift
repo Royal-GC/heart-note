@@ -191,19 +191,58 @@ private final class LegacyInboxMigration: NSObject, WKScriptMessageHandler, WKNa
 }
 
 struct HeartNotificationFallback: View {
+    @Environment(\.scenePhase) private var phase
     @State private var hint = ""
     @State private var pending = false
+    @State private var connected = false
+    @State private var available = false
+    @State private var codeText = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Button("用主屏幕提醒作为备用") {
+            Label("消息提醒", systemImage: "bell.badge").font(.headline)
+            Text(available ? (connected ? "已登记主屏幕提醒设备" : "尚未连接主屏幕提醒") : "正在检查提醒连接")
+                .font(.subheadline)
+            Button(connected ? "重新连接主屏幕提醒" : "连接 iPhone 主屏幕提醒") {
                 Task { await enableLink() }
+            }.buttonStyle(.bordered).disabled(pending)
+            if connected {
+                Button("给自己发一条测试提醒") { Task { await testReminder() } }.disabled(pending)
+            } else {
+                Text("iOS 16.4 及以上：把提醒页添加到主屏幕，再从新图标打开，粘贴连接码并允许通知。")
+                    .font(.footnote).foregroundColor(.secondary)
             }
-            .disabled(pending)
-            if !hint.isEmpty {
-                Text(hint).font(.footnote).foregroundColor(.secondary)
-            }
-        }
+            if !codeText.isEmpty { Text("连接码 " + codeText).font(.body.monospaced()).textSelection(.enabled) }
+            if !hint.isEmpty { Text(hint).font(.footnote).foregroundColor(.secondary) }
+        }.task { await refresh() }
+            .onChange(of: phase) { state in if state == .active { Task { await refresh() } } }
+    }
+
+    @MainActor private func pushAPI(_ path: String, post: Bool = false) async throws -> [String: Any] {
+        let token = UserDefaults.standard.string(forKey: "heart-note-native-token") ?? ""
+        var request = URLRequest(url: URL(string: "https://royalgc.fun/heart-note/api/push/" + path)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 14)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        if post { request.httpMethod = "POST"; request.httpBody = Data("{}".utf8); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        let (data,response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw URLError(.badServerResponse) }
+        return value
+    }
+
+    @MainActor private func refresh() async {
+        do {
+            let status = try await pushAPI("status")
+            connected = status["companion"] as? Bool ?? false; available = true
+            if connected { codeText = "" }
+        } catch { available = false; hint = "暂时查不到提醒连接，请检查网络。" }
+    }
+
+    @MainActor private func testReminder() async {
+        pending = true; defer { pending = false }
+        do {
+            let response = try await pushAPI("test", post: true)
+            hint = response["accepted"] as? Bool == true ? "推送服务已接收，请查看本机通知中心。" : "推送服务未接收，请重新连接提醒。"
+        } catch { hint = "测试未送出，稍后可再试一次。" }
     }
 
     @MainActor private func enableLink() async {
@@ -224,6 +263,7 @@ struct HeartNotificationFallback: View {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let code = body["code"] as? String else { throw URLError(.cannotParseResponse) }
+            codeText = code
             UIPasteboard.general.string = code
             hint = "连接码已复制。请将提醒页添加到主屏幕，从新图标打开并粘贴连接码。"
             await UIApplication.shared.open(URL(string: "https://royalgc.fun/heart-note/notifications.html")!)

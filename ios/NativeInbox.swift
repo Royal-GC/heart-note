@@ -509,6 +509,7 @@ struct HeartNativeRoot: View {
             model.foreground(value == .active)
             if value == .background { audio.cancel() }
         }
+        .onOpenURL { url in if url.scheme == "heartnote" && url.host == "inbox" { tab = .chat } }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.sessionChanged)) { _ in model.importSession() }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.pushStatus)) { pushMessage = $0.userInfo?["message"] as? String ?? "已更新通知设置。" }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("heart-note-open-chat"))) { _ in tab = .chat }
@@ -894,13 +895,14 @@ struct HeartNativeRoot: View {
 
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 12) {
+            HeartNotificationFallback()
+            Divider()
             Label("系统权限", systemImage: "slider.horizontal.3").font(.headline)
             Button {
                 pushMessage = "正在检查通知权限…"
                 NotificationCenter.default.post(name: HeartNativeSession.pushRequest, object: nil)
-            } label: { Label("开启消息通知", systemImage: "bell") }
+            } label: { Label("注册苹果原生推送", systemImage: "bell") }
             if !pushMessage.isEmpty { Text(pushMessage).font(.subheadline) }
-            HeartNotificationFallback()
             Button { Task {
                 let allowed = await NativeAudio.authorize()
                 model.status = allowed ? "麦克风权限已开启。" : "请在系统设置中允许麦克风。"
