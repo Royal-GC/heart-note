@@ -36,6 +36,7 @@ final class PartnerMap extends FrameLayout {
     private final TextView hint;
     private final TextView retryButton;
     private final ImageButton recenterButton;
+    private final int touchSlop;
     private final Runnable loadTimeout = this::loadFailed;
     private final Runnable updateAfterTouch = this::loadUpdate;
     private final float[] distance = new float[1];
@@ -56,6 +57,7 @@ final class PartnerMap extends FrameLayout {
     PartnerMap(Context context, HeartStyle style) {
         super(context);
         this.style = style;
+        touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
         setBackground(style.surface(0xFFF3E9E5, 18, HeartStyle.LINE));
         setClipToOutline(true);
         prompt = style.column();
@@ -81,6 +83,8 @@ final class PartnerMap extends FrameLayout {
         recenterButton = style.iconButton(R.drawable.location_recenter, "回到对方位置", this::recenter);
         recenterButton.setBackground(new InsetDrawable(
                 style.selection(HeartStyle.CARD, 18, HeartStyle.LINE), style.dp(6)));
+        int iconPadding = style.dp(15);
+        recenterButton.setPadding(iconPadding, iconPadding, iconPadding, iconPadding);
         recenterButton.setTooltipText("回到对方位置");
         recenterButton.setVisibility(GONE);
         FrameLayout.LayoutParams recenterSpace = new FrameLayout.LayoutParams(style.dp(48), style.dp(48), Gravity.TOP | Gravity.END);
@@ -219,7 +223,7 @@ final class PartnerMap extends FrameLayout {
                     downY = event.getY();
                     removeCallbacks(updateAfterTouch);
                 } else if (!legacy && (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_MOVE
-                        && Math.hypot(event.getX() - downX, event.getY() - downY) > ViewConfiguration.get(getContext()).getScaledTouchSlop())) {
+                        && Math.hypot(event.getX() - downX, event.getY() - downY) > touchSlop)) {
                     recenterButton.setVisibility(VISIBLE);
                 } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                     touching = false;
@@ -270,7 +274,8 @@ final class PartnerMap extends FrameLayout {
 
     private void awaitEmbed(WebView view, long version) {
         if (view != browser || version != loadVersion || legacy || prompt.getVisibility() != VISIBLE) return;
-        view.evaluateJavascript("Boolean(document.querySelector('.amap-layers canvas')"
+        // AMap renders bitmap tiles on devices whose WebView cannot use WebGL.
+        view.evaluateJavascript("Boolean(document.querySelector('.amap-layers canvas, .amap-layer-tile')"
                 + " && document.querySelector('.amap-marker'))", ready -> {
             if (view != browser || version != loadVersion || legacy) return;
             if ("true".equals(ready)) reveal();
@@ -344,7 +349,7 @@ final class PartnerMap extends FrameLayout {
     private static boolean mapResource(Uri uri) {
         String host = uri.getHost();
         return "https".equals(uri.getScheme()) && host != null
-                && (host.endsWith(".amap.com") || "g.alicdn.com".equals(host)
+                && (host.endsWith(".amap.com") || host.endsWith(".is.autonavi.com") || "g.alicdn.com".equals(host)
                 || "d.alicdn.com".equals(host) || "img.alicdn.com".equals(host) || "o.alicdn.com".equals(host));
     }
 }

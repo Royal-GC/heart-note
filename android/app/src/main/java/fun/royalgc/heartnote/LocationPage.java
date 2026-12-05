@@ -127,9 +127,9 @@ final class LocationPage extends LinearLayout {
 
     private ImageButton mapButton(int resource, String description, Runnable action) {
         ImageButton button = style.iconButton(resource, description, action);
+        button.setBackground(new InsetDrawable(style.selection(HeartStyle.BLUSH, 17, 0), style.dp(7)));
         int iconPadding = style.dp(15);
         button.setPadding(iconPadding, iconPadding, iconPadding, iconPadding);
-        button.setBackground(new InsetDrawable(style.selection(HeartStyle.BLUSH, 17, 0), style.dp(7)));
         button.setTooltipText(description);
         return button;
     }
