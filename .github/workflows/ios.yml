@@ -153,11 +153,28 @@ jobs:
           command -v xcodegen >/dev/null || brew install xcodegen
           (cd "$RUNNER_TEMP" && xcodegen generate)
           xcrun simctl bootstatus "$device" -b
-          if ! xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test; then
+          test_exit=0
+          xcodebuild -resultBundlePath "$RUNNER_TEMP/chat-controls.xcresult" -project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test || test_exit=$?
+          if [[ "$test_exit" != 0 ]]; then
+            if xcrun xcresulttool export attachments --path "$RUNNER_TEMP/chat-controls.xcresult" --output-path "$RUNNER_TEMP/failure-attachments"; then
+              python3 - <<'PY'
+          import json, os, shutil
+          from pathlib import Path
+          tmp = Path(os.environ['RUNNER_TEMP'])
+          directory = tmp/'failure-attachments'
+          for record in json.loads((directory/'manifest.json').read_text()):
+              for index, item in enumerate(record.get('attachments', [])):
+                  source = directory/item['exportedFileName']
+                  name = item.get('suggestedHumanReadableName', '')
+                  if source.suffix == '.png' and any(key in name for key in ('chat-times', 'keyboard-bottom', 'meal-history')):
+                      shutil.copyfile(source, tmp/'ios-smoke'/f'failure-{name}.png')
+          PY
+            fi
             xcrun simctl io "$device" screenshot "$RUNNER_TEMP/ios-smoke/failure.png" || true
-            exit 1
           fi
-          group=$(xcrun simctl get_app_container "$device" fun.royalgc.heartnote group.fun.royalgc.heartnote)
+          group=$(xcrun simctl get_app_container "$device" fun.royalgc.heartnote group.fun.royalgc.heartnote || \
+            xcrun simctl get_app_container "$device" fun.royalgc.heartnote groups | awk '/group.fun.royalgc.heartnote/ {print $NF}')
+          test -d "$group"
           WIDGET_GROUP="$group" python3 - <<'PY'
           import json, os, plistlib, time
           from pathlib import Path
@@ -173,7 +190,9 @@ jobs:
           state = json.loads(snapshot)
           assert state['anniversary'] == '2025-08-20' and state['myMeals'] == ['breakfast'], state
           assert state['peerMeals'] == ['dinner'] and state['peerCooking'], state
+          print('Verified shared WidgetKit summary for anniversary, meals and home')
           PY
+          if [[ "$test_exit" != 0 ]]; then exit "$test_exit"; fi
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/chat-controls.xcresult" --output-path "$RUNNER_TEMP/chat-attachments"
           python3 - <<'PY'
           import json, os, shutil

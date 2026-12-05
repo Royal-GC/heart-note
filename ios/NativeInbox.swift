@@ -491,6 +491,14 @@ private func caption(_ kind: String, _ text: String) -> String {
     }
 }
 
+private struct ChatTailPosition: PreferenceKey {
+    static let defaultValue: CGFloat? = nil
+
+    static func reduce(value: inout CGFloat?, nextValue: () -> CGFloat?) {
+        if let next = nextValue() { value = next }
+    }
+}
+
 struct HeartNativeRoot: View {
     @EnvironmentObject private var lifecycle: HeartSceneLifecycle
     private var phase: ScenePhase { lifecycle.phase }
@@ -503,6 +511,8 @@ struct HeartNativeRoot: View {
     @AppStorage("hearted-wall-style") private var wallpaper = "petals"
     @AppStorage("hearted-draft") private var draft = ""
     @State private var composing = false
+    @State private var chatTailY: CGFloat?
+    @State private var keyboardOpening = false
     @State private var editorHeight: CGFloat = 44
     @State private var tab = Tab.chat
     @State private var photoTab = PhotoTab.meals
@@ -695,19 +705,29 @@ struct HeartNativeRoot: View {
                 .padding(.horizontal, 14).padding(.vertical, 4)
                 .background(card)
                 .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1).allowsHitTesting(false) }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(spacing: spacing) {
-                        if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
-                        if model.messages.isEmpty {
-                            Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
-                        }
-                        ForEach(model.messages, id: \.seq) { item in
-                            bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
-                        }
-                        Color.clear.frame(height: 2).id("bottom")
-                    }.padding([.horizontal, .vertical], 12)
-                }.onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+            GeometryReader { viewport in
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: spacing) {
+                            if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
+                            if model.messages.isEmpty {
+                                Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
+                            }
+                            ForEach(model.messages, id: \.seq) { item in
+                                bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
+                            }
+                            Color.clear.frame(height: 2)
+                                .background {
+                                    GeometryReader { tail in
+                                        Color.clear.preference(key: ChatTailPosition.self,
+                                                               value: tail.frame(in: .named("chat.viewport")).maxY)
+                                    }
+                                }.id("bottom")
+                        }.padding([.horizontal, .vertical], 12)
+                    }
+                    .coordinateSpace(name: "chat.viewport")
+                    .onPreferenceChange(ChatTailPosition.self) { chatTailY = $0 }
+                    .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                     .onChange(of: model.messages.last?.seq) { _ in
                         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                     }
@@ -715,11 +735,24 @@ struct HeartNativeRoot: View {
                         let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
                         DispatchQueue.main.async {
                             guard composing else { return }
+                            keyboardOpening = true
                             withAnimation(duration > 0 ? .easeInOut(duration: duration) : nil) {
                                 proxy.scrollTo("bottom", anchor: .bottom)
                             }
                         }
                     }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                        guard composing, keyboardOpening else { return }
+                        keyboardOpening = false
+                        // The keyboard changes the safe area while the initial scroll is running.
+                        if chatTailY.map({ $0 > viewport.size.height + 1 }) ?? true {
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        }
+                    }
+                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in
+                        if keyboardOpening { keyboardOpening = false }
+                    })
+                }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { if composing { composing = false } })

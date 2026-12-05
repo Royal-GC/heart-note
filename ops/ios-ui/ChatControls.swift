@@ -86,6 +86,21 @@ final class ChatControls: XCTestCase {
             XCTAssertTrue(conversation.staticTexts[title].waitForExistence(timeout: 8))
             XCTAssertEqual(input.value as? String, "12345\n67890")
         }
+        app.terminate()
+        app.launchEnvironment.removeValue(forKey: "HEARTNOTE_TEST_SESSION")
+        app.launch()
+        XCTAssertTrue(input.waitForExistence(timeout: 12))
+        XCTAssertEqual(input.value as? String, "12345\n67890")
+    }
+
+    func testMealHistoryAndPairedScreens() throws {
+        let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
+        continueAfterFailure = false
+        app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
+        app.launchEnvironment["TZ"] = "UTC"
+        app.launch()
+        app.activate()
+        XCTAssertTrue(app.buttons["tab.photos"].waitForExistence(timeout: 20))
         app.buttons["tab.photos"].tap()
         XCTAssertTrue(app.buttons["私密相册"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.webViews.firstMatch.exists)
@@ -160,12 +175,5 @@ final class ChatControls: XCTestCase {
         house.name = "bundled-home"
         house.lifetime = .keepAlways
         add(house)
-        app.buttons["tab.chat"].tap()
-        XCTAssertEqual(input.value as? String, "12345\n67890")
-        app.terminate()
-        app.launchEnvironment.removeValue(forKey: "HEARTNOTE_TEST_SESSION")
-        app.launch()
-        XCTAssertTrue(input.waitForExistence(timeout: 12))
-        XCTAssertEqual(input.value as? String, "12345\n67890")
     }
 }
