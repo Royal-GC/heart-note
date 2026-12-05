@@ -926,9 +926,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     private View makeSettingsPage() {
+        LinearLayout page = column();
         ScrollView scroll = new ScrollView(this);
         LinearLayout options = column();
-        options.setPadding(dp(16), dp(9), dp(16), dp(16));
+        options.setPadding(dp(16), 0, dp(16), dp(16));
         scroll.addView(options);
 
         LinearLayout heading = new LinearLayout(this);
@@ -937,7 +938,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         LinearLayout.LayoutParams identity = new LinearLayout.LayoutParams(-2, -2);
         identity.leftMargin = dp(8);
         heading.addView(label("当前身份 · " + SELF_NAME, 12, MUTED), identity);
-        add(options, heading, 0);
+        heading.setPadding(dp(16), dp(9), dp(16), dp(4));
+        page.addView(heading, new LinearLayout.LayoutParams(-1, -2));
+        page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         add(options, makeAnniversaryCard(), 9);
 
         LinearLayout appearance = settingsGroup("聊天外观");
@@ -963,7 +966,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         add(options, reminders, 12);
         add(options, locationPage.settings(), 12);
         add(options, button("添加桌面小组件", false, () -> HeartWidgets.offerPin(this)), 12);
-        return scroll;
+        return page;
     }
 
     private LinearLayout settingsGroup(String name) {

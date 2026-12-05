@@ -471,6 +471,7 @@ final class ChatView extends LinearLayout {
                 holdCancelled = false;
                 holdQualified = false;
                 view.setPressed(true);
+                if (!recording && !sending) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 postDelayed(startVoicePress, 240);
                 return true;
             case MotionEvent.ACTION_MOVE:
@@ -499,7 +500,6 @@ final class ChatView extends LinearLayout {
             voiceMode = true;
             voiceClock.setBase(android.os.SystemClock.elapsedRealtime());
             voiceClock.start();
-            holdToTalk.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
         } else {
             voiceClock.stop();
         }
@@ -737,6 +737,8 @@ final class ChatView extends LinearLayout {
             bubble.addView(body, new LayoutParams(-2, -2));
             image = new ImageView(ChatView.this.getContext());
             image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            image.setAdjustViewBounds(true);
+            image.setMaxHeight(dp(216));
             image.setBackground(style.surface(0xFFF0DBDF, 11, 0));
             image.setClipToOutline(true);
             image.setContentDescription("照片，点按查看");
@@ -746,6 +748,13 @@ final class ChatView extends LinearLayout {
             bubble.addView(meta, new LayoutParams(-1, -2));
             aligned.addView(bubble, new LayoutParams(-2, -2));
             addView(aligned, new LayoutParams(-1, -2));
+        }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int available = MeasureSpec.getSize(widthSpec);
+            int photoWidth = Math.min(dp(216), Math.max(1, available * 79 / 100 - dp(12)));
+            if (image.getMaxWidth() != photoWidth) image.setMaxWidth(photoWidth);
+            super.onMeasure(widthSpec, heightSpec);
         }
 
         void bindVoice(JSONObject message) {
@@ -758,7 +767,6 @@ final class ChatView extends LinearLayout {
 
         void bind(JSONObject message, JSONObject previous) {
             setPadding(0, dp(spacing / 2), 0, dp((spacing + 1) / 2));
-            bubble.setPadding(dp(12), dp(4), dp(12), dp(4));
             ZonedDateTime currentTime = timestamp(message);
             ZonedDateTime previousTime = previous == null ? null : timestamp(previous);
             boolean showDay = currentTime != null
@@ -792,6 +800,8 @@ final class ChatView extends LinearLayout {
             JSONObject photo = message.optJSONObject("photo");
             String id = photo == null || removed ? "" : photo.optString("id");
             boolean changedPhoto = !id.equals(imageId);
+            int horizontalPadding = dp(id.isEmpty() ? 12 : 6);
+            bubble.setPadding(horizontalPadding, dp(4), horizontalPadding, dp(4));
             imageId = id;
             image.setVisibility(id.isEmpty() ? GONE : VISIBLE);
             body.setVisibility(id.isEmpty() ? VISIBLE : GONE);
@@ -802,11 +812,7 @@ final class ChatView extends LinearLayout {
             if (!id.isEmpty() && image.getDrawable() == null) {
                 actions.thumbnail(photo, bitmap -> {
                     if (!id.equals(imageId) || bitmap == null) return;
-                    float scale = Math.min(1, Math.min((float) Math.min(maxText, dp(216)) / bitmap.getWidth(),
-                            (float) dp(214) / bitmap.getHeight()));
-                    int width = Math.max(1, Math.round(bitmap.getWidth() * scale));
-                    int height = Math.max(1, Math.round(bitmap.getHeight() * scale));
-                    image.setLayoutParams(new LayoutParams(width, height));
+                    image.setLayoutParams(new LayoutParams(-2, -2));
                     image.setImageBitmap(bitmap);
                 });
             }

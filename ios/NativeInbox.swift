@@ -782,14 +782,14 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func chatMessages(loadOlder: @escaping () -> Void) -> some View {
+    private func chatMessages(width: CGFloat, loadOlder: @escaping () -> Void) -> some View {
         LazyVStack(spacing: spacing) {
             if model.hasOlder { Button("查看更早的消息", action: loadOlder).font(.caption).buttonStyle(.bordered) }
             if model.messages.isEmpty {
                 Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
             }
             ForEach(model.messages, id: \.seq) { item in
-                bubble(item).id(item.seq).background {
+                bubble(item, photoWidth: min(216, max(1, width - 90))).id(item.seq).background {
                     if !item.mine && item.kind != "retracted" && !model.revoked.contains(item.seq) {
                         GeometryReader { row in
                             Color.clear.preference(key: ChatRowFrames.self, value: [item.seq: row.frame(in: .named("chatViewport"))])
@@ -810,7 +810,7 @@ struct HeartNativeRoot: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        chatMessages {
+                        chatMessages(width: viewport.size.width) {
                             guard let oldest = model.messages.first?.seq else { return }
                             chatScroll.keepReadingHistory()
                             Task {
@@ -882,10 +882,11 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func bubble(_ item: NativeMessage) -> some View {
+    private func bubble(_ item: NativeMessage, photoWidth: CGFloat) -> some View {
         let revoked = item.kind == "retracted" || model.revoked.contains(item.seq)
         let shortcut = revoked ? nil : ChatShortcut(kind: item.kind, text: item.text)
         let outgoing = item.mine && shortcut == nil && !revoked
+        let photo = revoked ? nil : item.photo
         return HStack {
             if item.mine { Spacer(minLength: 44) }
             VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
@@ -893,9 +894,10 @@ struct HeartNativeRoot: View {
                     Text(model.revoked.contains(quote.seq) ? "原消息已撤回" : caption(quote.kind, quote.text))
                         .lineLimit(1).font(.caption).padding(5).background(outgoing ? Color.white.opacity(0.18) : blush, in: RoundedRectangle(cornerRadius: 6))
                 }
-                if !revoked, let file = item.photo {
-                    NativeRemotePhoto(file: file, token: model.token) { preview = NativeImage(image: $0) }
-                        .frame(width: 193, height: 156)
+                if let file = photo {
+                    NativeRemotePhoto(file: file, token: model.token, previewWidth: photoWidth) {
+                        preview = NativeImage(image: $0)
+                    }
                 } else if !revoked, let voice = item.voice {
                     Button {
                         Task {
@@ -920,7 +922,7 @@ struct HeartNativeRoot: View {
                 }.font(.caption2.monospacedDigit()).foregroundColor(outgoing ? .white.opacity(0.88) : muted)
             }
             .foregroundColor(shortcut != nil ? shortcutInk : outgoing ? .white : revoked ? muted : ink)
-            .padding(.horizontal, 11).padding(.vertical, 7)
+            .padding(.horizontal, photo == nil ? 11 : 6).padding(.vertical, photo == nil ? 7 : 5)
             .background(shortcut != nil ? lavender : outgoing ? berry : card, in: RoundedRectangle(cornerRadius: 16))
             .overlay {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(shortcut != nil ? shortcutBorder : outgoing ? berry : outlineColor)
@@ -1042,13 +1044,17 @@ struct HeartNativeRoot: View {
             .frame(maxWidth: .infinity, minHeight: 44)
             .foregroundColor(berry).background(blush, in: RoundedRectangle(cornerRadius: 14))
             .overlay {
-                HeartVoiceHold(began: startVoiceHold, changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
+                HeartVoiceHold(touched: voiceTouchFeedback, began: startVoiceHold,
+                               changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(audio.recording ? "结束录音" : "按住说话")
-            .accessibilityAction { if audio.recording { finishVoiceHold(true) } else { startVoiceHold() } }
+            .accessibilityAction {
+                if audio.recording { finishVoiceHold(true) }
+                else { voiceTouchFeedback(); startVoiceHold() }
+            }
             .accessibilityAction(named: Text("取消录音")) { finishVoiceHold(false) }
             .disabled(model.sending)
         }
@@ -1076,6 +1082,11 @@ struct HeartNativeRoot: View {
         }
     }
 
+    private func voiceTouchFeedback() {
+        guard voiceMode, !model.sending, !audio.recording else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
     private func startVoiceHold() {
         guard voiceMode, !model.sending, !audio.recording else { return }
         voiceCancelled = false
@@ -1093,7 +1104,6 @@ struct HeartNativeRoot: View {
                 if let bytes = bytes, let duration = duration { voiceDraft = (bytes, duration) }
                 else { voiceFeedback = "录音太短，请按住说话" }
             }
-            if audio.recording { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         } catch { model.status = error.localizedDescription }
     }
 
@@ -1122,15 +1132,18 @@ struct HeartNativeRoot: View {
     }
 
     private var settings: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                HeartPageTitle(title: "设置", subtitle: "当前身份 · \(NativeMember.own)", symbol: "settings")
-                anniversaryCard
-                HeartLocationSettings(model: location)
-                chatAppearance
-                widgetGuide
-                reminders
-            }.padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 8)
+        VStack(spacing: 0) {
+            HeartPageTitle(title: "设置", subtitle: "当前身份 · \(NativeMember.own)", symbol: "settings")
+                .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 8)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    anniversaryCard
+                    HeartLocationSettings(model: location)
+                    chatAppearance
+                    widgetGuide
+                    reminders
+                }.padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 8)
+            }
         }
     }
 
@@ -1412,6 +1425,7 @@ private struct NativeRemotePhoto: View {
     let file: NativeFile
     let token: String
     var fillsCell = false
+    var previewWidth: CGFloat = 216
     let show: (UIImage) -> Void
     @State private var loaded: (key: String, image: UIImage)?
     @State private var failed = false
@@ -1432,11 +1446,13 @@ private struct NativeRemotePhoto: View {
                                 .frame(width: geometry.size.width, height: geometry.size.height).clipped()
                         }
                     } else {
-                        Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 212, maxHeight: 212)
+                        let scale = min(previewWidth / image.size.width, 216 / image.size.height)
+                        Image(uiImage: image).resizable()
+                            .frame(width: image.size.width * scale, height: image.size.height * scale)
                     }
                 } else {
                     Label(failed ? "重试照片" : "加载中…", systemImage: "photo").font(.caption)
-                        .frame(maxWidth: fillsCell ? .infinity : 145, minHeight: 48)
+                        .frame(maxWidth: fillsCell ? .infinity : min(145, previewWidth), minHeight: 48)
                         .padding(.horizontal, 4)
                 }
             }

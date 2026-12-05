@@ -125,32 +125,34 @@
 
       <section class="tab-page settings-page" id="settings-panel" aria-labelledby="settings-title" hidden>
         <header class="tab-head"><h2 id="settings-title">设置</h2></header>
-        <section class="anniversary" aria-labelledby="anniversary-title">
-          <div class="date-top"><h3 id="anniversary-title">♡ 纪念日</h3><button id="date-toggle" class="date-edit" type="button" aria-controls="date-form" aria-expanded="false">设置纪念日</button></div>
-          <p id="date-title" class="date-title">一起选个日子</p>
-          <p id="date-caption" class="date-caption">设置后，对方也能看到。</p>
-          <form id="date-form" class="date-form" hidden>
-            <label for="date-input" class="sr-only">纪念日</label>
-            <input type="date" id="date-input" required>
-            <button type="submit" id="date-save" class="secondary">保存</button>
-          </form>
-        </section>
-        <section class="paper settings-group" aria-labelledby="appearance-title">
-          <h3 id="appearance-title">聊天外观</h3>
-          <div class="slider-row"><label for="font-setting">消息字号</label><output for="font-setting" id="font-value"></output><input type="range" id="font-setting" min="12" max="18" value="18" step="1"></div>
-          <label for="background-setting">聊天壁纸</label>
-          <select id="background-setting"><option value="petals">玫瑰信笺</option><option value="moon">月夜</option><option value="leaf">午后花园</option><option value="plain">素笺</option><option value="color">自选颜色</option><option value="photo">本地照片</option></select>
-          <div class="wallpaper-option" id="wallpaper-color-row" hidden><label for="wallpaper-color">选择颜色</label><input type="color" id="wallpaper-color" value="#f5e2e7"></div>
-          <div class="wallpaper-option" id="wallpaper-photo-row"><p>壁纸仅保存在本机</p><button type="button" class="secondary" id="wallpaper-pick">从相册选照片</button><input type="file" id="wallpaper-input" accept="image/*" hidden></div>
-          <div class="slider-row"><label for="wallpaper-transparency-setting">壁纸透明度</label><output for="wallpaper-transparency-setting" id="wallpaper-transparency-value"></output><input type="range" id="wallpaper-transparency-setting" min="0" max="100" value="0" step="1"></div>
-          <div class="slider-row"><label for="density-setting">气泡上下间距</label><output for="density-setting" id="density-value"></output><input type="range" id="density-setting" min="0" max="5" value="5" step="1"></div>
-          <label class="setting-check"><input type="checkbox" id="metadata-setting" checked> 显示时间和已读状态</label>
-        </section>
-        <section class="paper settings-group" aria-labelledby="alerts-title">
-          <h3 id="alerts-title">通知与反馈</h3>
-          <label class="setting-check"><input type="checkbox" id="haptics-setting" checked> 触感反馈</label>
-          <button type="button" id="notify-enable" class="secondary">开启消息通知</button>
-        </section>
+        <div class="settings-scroll">
+          <section class="anniversary" aria-labelledby="anniversary-title">
+            <div class="date-top"><h3 id="anniversary-title">♡ 纪念日</h3><button id="date-toggle" class="date-edit" type="button" aria-controls="date-form" aria-expanded="false">设置纪念日</button></div>
+            <p id="date-title" class="date-title">一起选个日子</p>
+            <p id="date-caption" class="date-caption">设置后，对方也能看到。</p>
+            <form id="date-form" class="date-form" hidden>
+              <label for="date-input" class="sr-only">纪念日</label>
+              <input type="date" id="date-input" required>
+              <button type="submit" id="date-save" class="secondary">保存</button>
+            </form>
+          </section>
+          <section class="paper settings-group" aria-labelledby="appearance-title">
+            <h3 id="appearance-title">聊天外观</h3>
+            <div class="slider-row"><label for="font-setting">消息字号</label><output for="font-setting" id="font-value"></output><input type="range" id="font-setting" min="12" max="18" value="18" step="1"></div>
+            <label for="background-setting">聊天壁纸</label>
+            <select id="background-setting"><option value="petals">玫瑰信笺</option><option value="moon">月夜</option><option value="leaf">午后花园</option><option value="plain">素笺</option><option value="color">自选颜色</option><option value="photo">本地照片</option></select>
+            <div class="wallpaper-option" id="wallpaper-color-row" hidden><label for="wallpaper-color">选择颜色</label><input type="color" id="wallpaper-color" value="#f5e2e7"></div>
+            <div class="wallpaper-option" id="wallpaper-photo-row"><p>壁纸仅保存在本机</p><button type="button" class="secondary" id="wallpaper-pick">从相册选照片</button><input type="file" id="wallpaper-input" accept="image/*" hidden></div>
+            <div class="slider-row"><label for="wallpaper-transparency-setting">壁纸透明度</label><output for="wallpaper-transparency-setting" id="wallpaper-transparency-value"></output><input type="range" id="wallpaper-transparency-setting" min="0" max="100" value="0" step="1"></div>
+            <div class="slider-row"><label for="density-setting">气泡上下间距</label><output for="density-setting" id="density-value"></output><input type="range" id="density-setting" min="0" max="5" value="5" step="1"></div>
+            <label class="setting-check"><input type="checkbox" id="metadata-setting" checked> 显示时间和已读状态</label>
+          </section>
+          <section class="paper settings-group" aria-labelledby="alerts-title">
+            <h3 id="alerts-title">通知与反馈</h3>
+            <label class="setting-check"><input type="checkbox" id="haptics-setting" checked> 触感反馈</label>
+            <button type="button" id="notify-enable" class="secondary">开启消息通知</button>
+          </section>
+        </div>
       </section>
 
       <nav class="bottom-tabs" id="bottom-tabs" aria-label="主要导航" hidden>

@@ -2067,7 +2067,13 @@ $('note-form').addEventListener('submit', (event) => {
 });
 $('voice-toggle').addEventListener('click', () => {
   if (recording.phase === 'recording') stopRecording();
-  else void beginRecording();
+  else {
+    if (settings.haptics !== false) {
+      if (window.webkit?.messageHandlers?.heartFeedback) vibration('select');
+      else navigator.vibrate?.(18);
+    }
+    void beginRecording();
+  }
 });
 $('voice-cancel').addEventListener('click', () => stopRecording(true));
 for (const action of ['play', 'pause', 'ended']) voicePlayer.addEventListener(action, updateVoicePlayers);
