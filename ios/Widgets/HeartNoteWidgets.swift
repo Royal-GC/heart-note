@@ -4,24 +4,32 @@ import WidgetKit
 @main
 struct HeartNoteWidgets: WidgetBundle {
     var body: some Widget {
-        HeartWidget(destination: .anniversary)
-        HeartWidget(destination: .meals)
-        HeartWidget(destination: .home)
+        AnniversaryWidget()
+        MealsWidget()
+        HomeWidget()
     }
 }
 
-private struct HeartWidget: Widget {
-    let destination: HeartWidgetDestination
+private struct AnniversaryWidget: Widget {
+    var body: some WidgetConfiguration { heartConfiguration(for: .anniversary) }
+}
 
-    var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "heart-note-" + destination.rawValue, provider: HeartTimeline()) { entry in
-            HeartWidgetView(destination: destination, entry: entry)
-                .widgetURL(destination.url)
-        }
-        .configurationDisplayName(destination.title)
-        .description(destination.description)
-        .supportedFamilies([.systemSmall])
+private struct MealsWidget: Widget {
+    var body: some WidgetConfiguration { heartConfiguration(for: .meals) }
+}
+
+private struct HomeWidget: Widget {
+    var body: some WidgetConfiguration { heartConfiguration(for: .home) }
+}
+
+@MainActor private func heartConfiguration(for destination: HeartWidgetDestination) -> some WidgetConfiguration {
+    StaticConfiguration(kind: "heart-note-" + destination.rawValue, provider: HeartTimeline()) { entry in
+        HeartWidgetView(destination: destination, entry: entry)
+            .widgetURL(destination.url)
     }
+    .configurationDisplayName(destination.title)
+    .description(destination.description)
+    .supportedFamilies([.systemSmall])
 }
 
 private struct HeartTimelineEntry: TimelineEntry {
