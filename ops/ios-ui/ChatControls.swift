@@ -226,6 +226,12 @@ final class ChatControls: XCTestCase {
         app.buttons["tab.location"].tap()
         XCTAssertTrue(app.staticTexts["萱萱的位置"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["在地图中查看"].waitForExistence(timeout: 12), "Reading a peer location requires no local location permission")
+        let uploadTime = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "更新于 ")).firstMatch
+        XCTAssertTrue(uploadTime.exists)
+        let lastUpload = uploadTime.label
+        app.buttons["location.refresh"].tap()
+        XCTAssertTrue(app.staticTexts["已刷新，暂无新位置。"].waitForExistence(timeout: 8))
+        XCTAssertEqual(uploadTime.label, lastUpload)
         app.buttons["tab.home"].tap()
         let room = app.webViews.firstMatch.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "找对方")).firstMatch
         XCTAssertTrue(room.waitForExistence(timeout: 20), "Bundled scene must read its paired home through the native API")

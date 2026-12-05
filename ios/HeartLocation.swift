@@ -3,7 +3,7 @@ import CryptoKit
 import MapKit
 import SwiftUI
 
-private struct HeartLocationPoint: Decodable {
+private struct HeartLocationPoint: Decodable, Equatable {
     let lat: Double, lon: Double, accuracy: Double
     let at: String
     var mapCoordinate: CLLocationCoordinate2D {
@@ -28,6 +28,9 @@ private struct LocationResponse: Decodable { let peer: HeartLocationPoint? }
     @Published private(set) var status = ""
     @Published private(set) var peerStatus = ""
     @Published private(set) var active = false
+    @Published private(set) var refreshingPeer = false
+    @Published private(set) var peerRefreshMessage = ""
+    @Published fileprivate var peerCenterRequest = 0
     private var asked = false
     private var token = ""
     private var key = ""
@@ -52,6 +55,11 @@ private struct LocationResponse: Decodable { let peer: HeartLocationPoint? }
     func configure(token next: String, active foreground: Bool) {
         let changed = token != next
         let wasActive = active
+        if changed || (wasActive && !foreground) {
+            peek += 1
+            refreshingPeer = false
+            peerRefreshMessage = ""
+        }
         if changed {
             stopUpdates()
             token = next
@@ -236,17 +244,33 @@ private struct LocationResponse: Decodable { let peer: HeartLocationPoint? }
         return true
     }
 
-    func readPeer() async {
-        guard active else { return }
+    func readPeer(manual: Bool = false) async {
+        guard active, !refreshingPeer else { return }
+        if manual {
+            refreshingPeer = true
+            peerRefreshMessage = ""
+        }
         peek += 1
         let id = peek, session = token
+        defer {
+            if manual, id == peek { refreshingPeer = false }
+        }
         do {
             let result: LocationResponse = try await NativeAPI(token: session).json("/location")
             guard !Task.isCancelled, active, token == session, id == peek else { return }
+            let changed = peer != result.peer
             peer = result.peer
             peerStatus = result.peer == nil ? "萱萱还没有可查看的位置" : ""
+            if manual, result.peer != nil {
+                peerCenterRequest += 1
+                peerRefreshMessage = changed ? "已刷新，收到新位置。" : "已刷新，暂无新位置。"
+            } else if changed {
+                peerRefreshMessage = ""
+            }
         } catch {
-            if !Task.isCancelled, !stopInvalidPair(error, session: session), token == session, active, id == peek {
+            if !Task.isCancelled, token == session, active, id == peek,
+               !stopInvalidPair(error, session: session) {
+                peerRefreshMessage = ""
                 peerStatus = "暂时无法更新位置，请检查网络。"
             }
         }
@@ -280,17 +304,20 @@ struct HeartLocationScreen: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 HeartPageTitle(title: "萱萱的位置", symbol: "location")
-                Button("刷新") {
-                    model.refreshOwn()
-                    Task { await model.readPeer() }
+                Button(model.refreshingPeer ? "刷新中" : "刷新") {
+                    Task { await model.readPeer(manual: true) }
                 }
                     .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered).controlSize(.small)
                     .frame(minHeight: 34)
+                    .disabled(!model.active || model.refreshingPeer)
+                    .accessibilityIdentifier("location.refresh")
             }
             if let point = model.peer {
-                PeerMap(point: point).clipShape(RoundedRectangle(cornerRadius: 16))
+                PeerMap(point: point, centerRequest: model.peerCenterRequest)
+                    .clipShape(RoundedRectangle(cornerRadius: 16))
                 Text("更新于 " + point.updated + " · 精度约 \(Int(point.accuracy.rounded(.up))) 米").font(.subheadline)
-                if !model.peerStatus.isEmpty { Text(model.peerStatus).font(.footnote) }
+                let feedback = model.peerStatus.isEmpty ? model.peerRefreshMessage : model.peerStatus
+                if !feedback.isEmpty { Text(feedback).font(.footnote) }
                 Button("在地图中查看") {
                     let place = MKMapItem(placemark: MKPlacemark(coordinate: point.mapCoordinate))
                     place.name = "萱萱的位置"
@@ -298,7 +325,7 @@ struct HeartLocationScreen: View {
                 }
             } else {
                 Spacer()
-                Text(model.peerStatus.isEmpty ? "正在读取位置…" : model.peerStatus)
+                Text(model.refreshingPeer || model.peerStatus.isEmpty ? "正在读取位置…" : model.peerStatus)
                     .foregroundColor(.secondary).frame(maxWidth: .infinity)
                 Spacer()
             }
@@ -315,17 +342,34 @@ struct HeartLocationScreen: View {
 
 private struct PeerMap: UIViewRepresentable {
     let point: HeartLocationPoint
+    let centerRequest: Int
+
+    final class Coordinator {
+        var centerRequest: Int?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIView(context: Context) -> MKMapView { MKMapView() }
+
     func updateUIView(_ view: MKMapView, context: Context) {
         let coordinate = point.mapCoordinate
-        if let previous = view.annotations.first,
-           previous.coordinate.latitude == coordinate.latitude, previous.coordinate.longitude == coordinate.longitude { return }
-        view.removeAnnotations(view.annotations)
-        let pin = MKPointAnnotation()
-        pin.title = "萱萱"
-        pin.coordinate = coordinate
-        view.addAnnotation(pin)
+        let manuallyCentered = context.coordinator.centerRequest.map { $0 != centerRequest } ?? false
+        context.coordinator.centerRequest = centerRequest
+        let previous = view.annotations.first
+        let samePoint = previous?.coordinate.latitude == coordinate.latitude
+            && previous?.coordinate.longitude == coordinate.longitude
+        guard manuallyCentered || !samePoint else { return }
+        if !samePoint {
+            view.removeAnnotations(view.annotations)
+            let pin = MKPointAnnotation()
+            pin.title = "萱萱"
+            pin.coordinate = coordinate
+            view.addAnnotation(pin)
+        }
         let span = max(600, min(20000, point.accuracy * 4))
-        view.setRegion(MKCoordinateRegion(center: coordinate, latitudinalMeters: span, longitudinalMeters: span), animated: false)
+        view.setRegion(
+            MKCoordinateRegion(center: coordinate, latitudinalMeters: span, longitudinalMeters: span),
+            animated: manuallyCentered
+        )
     }
 }
