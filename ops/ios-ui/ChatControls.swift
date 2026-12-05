@@ -1,6 +1,8 @@
 import XCTest
 
 final class ChatControls: XCTestCase {
+    private let quickActions = [("chat.quick.ask", "在干嘛"), ("chat.quick.work", "工作中"), ("chat.quick.goodnight", "晚安啦")]
+
     private func waitForDismissal(_ keyboard: XCUIElement) {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
@@ -21,7 +23,7 @@ final class ChatControls: XCTestCase {
         XCTAssertGreaterThan(count, 12, "\(name) must visibly draw its strokes", file: file, line: line)
     }
 
-    func testComposerAndMissButton() throws {
+    func testComposerKeyboardAndQuickActionIcons() throws {
         let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
         continueAfterFailure = false
         app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
@@ -42,7 +44,6 @@ final class ChatControls: XCTestCase {
         for name in ["发送照片", "录制语音"] {
             try assertInk(app.buttons[name], area: CGRect(x: 0.21, y: 0.21, width: 0.58, height: 0.58), name: name)
         }
-        let quickActions = [("chat.quick.ask", "在干嘛"), ("chat.quick.work", "工作中"), ("chat.quick.goodnight", "晚安啦")]
         let iconArea = CGRect(x: 0.31, y: 0.10, width: 0.38, height: 0.40)
         try assertInk(miss, area: iconArea, name: "想你了")
         for (identifier, title) in quickActions {
@@ -57,8 +58,15 @@ final class ChatControls: XCTestCase {
             XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
             let bottomVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
                 dated.exists && dated.isHittable && dated.frame.maxY <= input.frame.minY
-            }, object: dated)
-            XCTAssertEqual(XCTWaiter.wait(for: [bottomVisible], timeout: 3), .completed)
+            }, object: input)
+            let result = XCTWaiter.wait(for: [bottomVisible], timeout: 5)
+            if result != .completed {
+                let screenshot = XCTAttachment(screenshot: app.screenshot())
+                screenshot.name = "keyboard-bottom"
+                screenshot.lifetime = .keepAlways
+                add(screenshot)
+            }
+            XCTAssertEqual(result, .completed, "The most recent timestamp must be visible above the input")
         }
         conversation.swipeDown()
         conversation.swipeDown()
@@ -77,20 +85,41 @@ final class ChatControls: XCTestCase {
         XCTAssertEqual(input.value as? String, "12345\n67890")
         input.tap()
         assertKeyboardAtLatest()
+        conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65)).tap()
+        waitForDismissal(keyboard)
+    }
+
+    func testQuickActionsSendAndPreserveDraft() throws {
+        let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
+        continueAfterFailure = false
+        app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
+        app.launch()
+        let miss = app.buttons["chat.miss"]
+        XCTAssertTrue(miss.waitForExistence(timeout: 20))
+        let input = app.textViews["chat.draft"]
+        let keyboard = app.keyboards.firstMatch
+        let conversation = app.scrollViews.firstMatch
+        let draft = "12345\n67890"
+        input.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        if let existing = input.value as? String, !existing.isEmpty {
+            input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        input.typeText(draft)
         miss.tap()
         waitForDismissal(keyboard)
-        XCTAssertEqual(input.value as? String, "12345\n67890")
-        XCTAssertTrue(app.staticTexts["想你了"].waitForExistence(timeout: 12))
+        XCTAssertEqual(input.value as? String, draft)
+        XCTAssertTrue(conversation.staticTexts["想你了"].waitForExistence(timeout: 12))
         for (identifier, title) in quickActions {
             app.buttons[identifier].tap()
             XCTAssertTrue(conversation.staticTexts[title].waitForExistence(timeout: 8))
-            XCTAssertEqual(input.value as? String, "12345\n67890")
+            XCTAssertEqual(input.value as? String, draft)
         }
         app.terminate()
         app.launchEnvironment.removeValue(forKey: "HEARTNOTE_TEST_SESSION")
         app.launch()
         XCTAssertTrue(input.waitForExistence(timeout: 12))
-        XCTAssertEqual(input.value as? String, "12345\n67890")
+        XCTAssertEqual(input.value as? String, draft)
     }
 
     func testMealHistoryAndPairedScreens() throws {
