@@ -665,7 +665,7 @@ struct HeartNativeRoot: View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Button {
-                    composing = false
+                    dismissChatKeyboard()
                     guard !sendingMiss, lastMiss == nil else { return }
                     sendingMiss = true
                     Task {
@@ -696,42 +696,9 @@ struct HeartNativeRoot: View {
                 .padding(.horizontal, 14).padding(.vertical, 4)
                 .background(card)
                 .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1).allowsHitTesting(false) }
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 0) {
-                        LazyVStack(spacing: spacing) {
-                            if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
-                            if model.messages.isEmpty {
-                                Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
-                            }
-                            ForEach(model.messages, id: \.seq) { item in
-                                bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
-                            }
-                        }.padding([.horizontal, .vertical], 12)
-                        // Keep the target in the layout even when the last bubble has been unloaded.
-                        Color.clear.frame(height: 1).id("bottom")
-                    }.background { HeartChatScrollAnchor(scroll: chatScroll).allowsHitTesting(false) }
-                }.onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
-                    .onChange(of: model.messages.last?.seq) { _ in
-                        DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
-                    }
-                    .onChange(of: composing) { focused in
-                        guard focused else { return }
-                        DispatchQueue.main.async {
-                            guard composing else { return }
-                            withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                        }
-                    }
-                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                        guard composing else { return }
-                        DispatchQueue.main.async {
-                            guard composing else { return }
-                            if !chatScroll.settleAtBottom() { proxy.scrollTo("bottom", anchor: .bottom) }
-                        }
-                    }
-            }
+            chatConversation
             .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { if composing { composing = false } })
+            .simultaneousGesture(TapGesture().onEnded { if composing { dismissChatKeyboard() } })
             .background { chatWallpaper.clipped().allowsHitTesting(false) }
             .overlay(alignment: .top) {
                 if let status = model.reconnecting ? "正在重连…" : model.roomState?.peerTyping == true ? "\(NativeMember.peer)正在输入…" : nil {
@@ -742,6 +709,56 @@ struct HeartNativeRoot: View {
             }
             .clipped()
             composer
+        }
+    }
+
+    private var chatMessages: some View {
+        LazyVStack(spacing: spacing) {
+            if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
+            if model.messages.isEmpty {
+                Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
+            }
+            ForEach(model.messages, id: \.seq) { item in
+                bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
+            }
+        }.padding(12)
+    }
+
+    private func dismissChatKeyboard() {
+        composing = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    @ViewBuilder private var chatConversation: some View {
+        if #available(iOS 18.0, *) {
+            ScrollView { chatMessages }
+                .modifier(HeartChatBottomPosition(focused: composing, latest: model.messages.last?.seq))
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: 0) {
+                        chatMessages
+                        Color.clear.frame(height: 1).id("bottom")
+                    }.background { HeartChatScrollAnchor(scroll: chatScroll).allowsHitTesting(false) }
+                }
+                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+                .onChange(of: model.messages.last?.seq) { _ in
+                    DispatchQueue.main.async {
+                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                }
+                .onChange(of: composing) { focused in
+                    if focused {
+                        withAnimation(.easeInOut(duration: 0.26)) { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    DispatchQueue.main.async {
+                        guard composing else { return }
+                        if !chatScroll.settleAtBottom() { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
+                }
+            }
         }
     }
 

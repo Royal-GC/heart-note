@@ -49,6 +49,45 @@ struct HeartChatScrollAnchor: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) { scroll.anchor = view }
 }
 
+/// A bottom-edge scroll position stays attached during the keyboard's viewport resize.
+@available(iOS 18.0, *)
+struct HeartChatBottomPosition: ViewModifier {
+    let focused: Bool
+    let latest: Int?
+    @State private var position = ScrollPosition(edge: .bottom)
+    @State private var atBottom = false
+    @State private var openingKeyboard = false
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                geometry.visibleRect.maxY >= geometry.contentSize.height - 2
+            } action: { _, nearBottom in
+                atBottom = nearBottom
+            }
+            .onChange(of: latest) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) }
+            }
+            .onChange(of: focused) { _, active in
+                openingKeyboard = active
+                if active {
+                    withAnimation(.easeInOut(duration: 0.26)) { position.scrollTo(edge: .bottom) }
+                }
+            }
+            .onScrollPhaseChange { _, next in
+                if next == .interacting { openingKeyboard = false }
+            }
+            .task(id: focused) {
+                guard focused else { return }
+                try? await Task.sleep(nanoseconds: 420_000_000)
+                guard !Task.isCancelled, openingKeyboard else { return }
+                openingKeyboard = false
+                if !atBottom { position.scrollTo(edge: .bottom) }
+            }
+    }
+}
+
 /// UIKit owns marked text, selection, line wrapping and the system keyboard.
 struct HeartDraftEditor: UIViewRepresentable {
     @Binding var text: String

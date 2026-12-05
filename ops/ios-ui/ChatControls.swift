@@ -3,9 +3,19 @@ import XCTest
 final class ChatControls: XCTestCase {
     private let quickActions = [("chat.quick.ask", "在干嘛"), ("chat.quick.work", "工作中"), ("chat.quick.goodnight", "晚安啦")]
 
-    private func waitForDismissal(_ keyboard: XCUIElement) {
+    private func waitForDismissal(_ keyboard: XCUIElement, in app: XCUIApplication, after action: String,
+                                  file: StaticString = #filePath, line: UInt = #line) {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
-        XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
+        let result = XCTWaiter.wait(for: [hidden], timeout: 5)
+        if result != .completed { attachKeyboardSurface(app, name: "dismiss-\(action)") }
+        XCTAssertEqual(result, .completed, "The keyboard must dismiss after \(action)", file: file, line: line)
+    }
+
+    private func attachKeyboardSurface(_ app: XCUIApplication, name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "keyboard-bottom-\(name)"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
     }
     /// Count dark strokes inside the actual rendered icon area, excluding the text and surrounding border.
     private func assertInk(_ element: XCUIElement, area: CGRect, name: String, file: StaticString = #filePath, line: UInt = #line) throws {
@@ -60,12 +70,7 @@ final class ChatControls: XCTestCase {
                 dated.exists && dated.isHittable && dated.frame.maxY <= input.frame.minY
             }, object: input)
             let result = XCTWaiter.wait(for: [bottomVisible], timeout: 5)
-            if result != .completed {
-                let screenshot = XCTAttachment(screenshot: app.screenshot())
-                screenshot.name = "keyboard-bottom"
-                screenshot.lifetime = .keepAlways
-                add(screenshot)
-            }
+            if result != .completed { attachKeyboardSurface(app, name: "latest") }
             XCTAssertEqual(result, .completed, "The most recent timestamp must be visible above the input")
         }
         conversation.swipeDown()
@@ -80,13 +85,13 @@ final class ChatControls: XCTestCase {
         XCTAssertFalse(dated.isHittable)
         XCTAssertTrue(keyboard.exists)
         conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65)).tap()
-        waitForDismissal(keyboard)
+        waitForDismissal(keyboard, in: app, after: "first-blank-tap")
         XCTAssertFalse(done.exists)
         XCTAssertEqual(input.value as? String, "12345\n67890")
         input.tap()
         assertKeyboardAtLatest()
         conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65)).tap()
-        waitForDismissal(keyboard)
+        waitForDismissal(keyboard, in: app, after: "second-blank-tap")
     }
 
     func testQuickActionsSendAndPreserveDraft() throws {
@@ -106,10 +111,15 @@ final class ChatControls: XCTestCase {
             input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
         }
         input.typeText(draft)
-        miss.tap()
-        waitForDismissal(keyboard)
         XCTAssertEqual(input.value as? String, draft)
-        XCTAssertTrue(conversation.staticTexts["想你了"].waitForExistence(timeout: 12))
+        if !miss.isHittable { attachKeyboardSurface(app, name: "miss-unhittable") }
+        XCTAssertTrue(miss.isHittable)
+        miss.tap()
+        let sent = conversation.staticTexts["想你了"].waitForExistence(timeout: 12)
+        if !sent { attachKeyboardSurface(app, name: "miss-not-sent") }
+        XCTAssertTrue(sent, "Tapping the shortcut with the keyboard visible must send a message")
+        waitForDismissal(keyboard, in: app, after: "miss")
+        XCTAssertEqual(input.value as? String, draft)
         for (identifier, title) in quickActions {
             app.buttons[identifier].tap()
             XCTAssertTrue(conversation.staticTexts[title].waitForExistence(timeout: 8))
