@@ -109,15 +109,24 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 }
 
+@MainActor final class HeartSceneLifecycle: ObservableObject {
+    @Published var phase: ScenePhase = .inactive
+}
+
 @objc(HeartNoteSceneDelegate)
 final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var migration: LegacyInboxMigration?
+    private let lifecycle = HeartSceneLifecycle()
+
+    func sceneDidBecomeActive(_ scene: UIScene) { lifecycle.phase = .active }
+    func sceneWillResignActive(_ scene: UIScene) { lifecycle.phase = .inactive }
+    func sceneDidEnterBackground(_ scene: UIScene) { lifecycle.phase = .background }
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let screen = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: screen)
-        let root = UIHostingController(rootView: HeartNativeRoot())
+        let root = UIHostingController(rootView: HeartNativeRoot().environmentObject(lifecycle))
         window.rootViewController = root
         window.makeKeyAndVisible()
         self.window = window
@@ -223,7 +232,8 @@ private final class LegacyInboxMigration: NSObject, WKScriptMessageHandler, WKNa
 }
 
 struct HeartNotificationFallback: View {
-    @Environment(\.scenePhase) private var phase
+    @EnvironmentObject private var lifecycle: HeartSceneLifecycle
+    private var phase: ScenePhase { lifecycle.phase }
     @State private var hint = ""
     @State private var pending = false
     @State private var connected = false

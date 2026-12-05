@@ -454,7 +454,8 @@ private func caption(_ kind: String, _ text: String) -> String {
 }
 
 struct HeartNativeRoot: View {
-    @Environment(\.scenePhase) private var phase
+    @EnvironmentObject private var lifecycle: HeartSceneLifecycle
+    private var phase: ScenePhase { lifecycle.phase }
     @StateObject private var model = NativeInboxModel()
     @StateObject private var audio = NativeAudio()
     @StateObject private var location = HeartLocation()
