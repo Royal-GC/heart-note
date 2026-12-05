@@ -1,0 +1,49 @@
+# 心上铃构建与发布
+
+`Royal-GC/heart-note` 的 `main` 是正式源码分支。开始前确认目标提交、版本和本地改动，从 `main` 的目标提交开独立工作树。已有配对、聊天、相册、打卡及小家数据跨版本沿用。升级时覆盖安装应用，并保留原有数据库、签名身份和存储配置。
+
+## 版本记录
+
+| 版本 | 发布方式与注意点 |
+| --- | --- |
+| 2.0–2.4 | 双端原生信箱、语音、相册和小家陆续进入客户端。本机已有历史安装包。发布流程逐步固定为 Windows 本地签名 APK 与 macOS 真机目标未签名 IPA，服务端数据通过原配对继续读取。 |
+| 2.5.x | 安卓在 Windows 用原发布密钥构建 APK。iPhone 用 GitHub Actions 的 macOS runner 编译未签名 IPA。 |
+| 2.6.x–2.7.x | 延续 APK、IPA 分别构建的方式。iPhone 构建开始随包放入小家场景与共享图标，发布前曾并行跑模拟器回归。主仓 macOS Actions 后来出现账单或额度拦截，旧私有构建仓 `Chaochao-yes/heart-note-ios-build` 产出过 IPA 与模拟器报告。 |
+| 2.8.0 | 安卓 `versionCode=14`，iPhone `CFBundleVersion=16`。iPhone 加入 WidgetKit 扩展，必须与主 App 同包并对齐版本。当前 iPhone 发布改用已授权的私有构建仓 `Chaochao-test/heart-note111`，一次手动构建完整 IPA。 |
+
+## iPhone 完整 IPA
+
+1. 从正式仓指定提交取 `ios/`、`shared/icons/`、`server/web/home.html`、`server/web/home*.js`、`server/web/home.css` 和 `server/web/home-*.webp`。在已有私有构建仓的分支上同步这些文件和 `.github/workflows/ios.yml`。构建仓只用于打包，正式源码与提交历史留在主仓。不要复制 `.git`、服务端数据库、签名材料、生产环境配置或私密内容。
+2. 确认构建仓工作流只配置 `workflow_dispatch`，仅含一个 `ipa` 任务，runner 为 `macos-15-intel`。先把工作流放到构建仓默认分支，再手动发起一次，例如 `gh workflow run ios.yml --repo Chaochao-test/heart-note111 --ref <构建分支>`。用 `gh run view <运行编号> --repo Chaochao-test/heart-note111` 查看结果。发布打包用单次额度，跳过 push 自动触发和模拟器任务，查看结果时别另开构建或重复运行。
+3. 下载 `HeartNote-unsigned-IPA` 工件中的 `HeartNote-unsigned.ipa`。工件保留 30 天，下载后核对 ZIP 完整性、主 App 与扩展的 arm64 架构、版本号及 bundle ID，并记录 SHA-256。主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上。确认包与指定源码提交对应，避免把同版本号的旧工件当成本次产物。
+
+真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。需要使用桌面组件时，让两侧的签名都包含 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。签名工具需保留 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和三种桌面组件跳转；IPA 构建成功仅表示已生成可签名的包。
+
+工作流出错时先看该任务的注释或日志。账户付款或预算拦截需要由构建仓所有者处理，再决定是否重跑。功能验证用已有安装包、本机模拟器或获准使用的真机，保持与发布构建分开。
+
+## 安卓 APK
+
+- 安卓由 Windows 的 `android/build.ps1` 在本机构建，消耗 0 分钟 GitHub Actions 额度。只有安卓源码或它打包的共享资源变动需要发版时，才构建一次本地签名 APK。普通回归可用独立本地测试环境，复用已经验签、且对应当前安卓源码的上一版 APK。
+- 用 PowerShell 7 运行脚本，默认使用 JDK 17、本机 Android 35 平台及 Build Tools 35.0.1。根据需要传入 `-SdkRoot`、`-JavaHome` 和 `-OutputApk`。默认产物是工作树下的 `output/心上铃.apk`，当前支持 Android 8.0（API 26）及以上。
+- 构建脚本使用当前 Windows 用户本地保存的发布密钥与 DPAPI 口令。维护已有安装时先确认原发布密钥可正常读取。换电脑或账户时先恢复同一密钥及受保护口令，保留现有签名证书以支持覆盖安装。
+- 用同一套 SDK 的 `apksigner verify --verbose --print-certs <APK>` 验签并和上一版比较证书。检查包名 `fun.royalgc.heartnote`、Android 版本号、APK 哈希和覆盖升级后的配对记录。若本次只发 iPhone IPA，沿用现有安卓包。
+
+```powershell
+pwsh -NoProfile -File android/build.ps1 -OutputApk ./output/HeartNote-Android-2.8.0.apk
+```
+
+Windows 上使用 Playwright 时，用 `chromium.launch({ channel: 'chromium', headless: true })`。
+
+## 服务端上线
+
+1. 先确认正式分支、待发布差异及当前运行版本，在 `server/` 运行 `python -m unittest discover -v`。本地功能联调用独立测试库和测试配对。
+2. 用现有 root 运维链路检查服务状态、`/opt/heart-note/current`、Nginx 路由和盘上空间。若修改数据读写，部署前对服务器 `/var/lib/heart-note/heart-note.sqlite3` 做一致性备份，并核对备份可读。部署脚本自动备份 Nginx 与 systemd 配置，数据库备份需单独完成。生产数据库留在服务器。禁止重置配对、删除或覆盖生产数据库、清除加密密钥或相册存储。
+3. 从核对过的目标工作树运行 `ops/Deploy-HeartNote.ps1`。独立工作树若没有正确解析共享运维目录，传入 `-OperationsDirectory <RoyalGC-Services 的 _ops 目录>`。如果线上发布含有仓库以外的生产补丁，先核对差异，按本次变更叠加发布。脚本用已有 SSH 配置走 root，在服务端锁定部署、切换发布目录里的代码和资源，并在验证失败时回滚代码链接及配置。
+4. 确认 systemd 正常运行，本机 `127.0.0.1:8317/healthz` 和 HTTPS 源站 `/heart-note/api/healthz` 返回 `{"ok":true}`，线上页面对应目标发布，已有记录仍可读取。正式主页保持正常日志策略，验收从服务器使用脚本已有的源站检查，不另访问主站首页。心上铃服务端是 Python；只有同次改到需要 Node 的主站任务时，才分别核对本机和服务器 Node 版本及主站发布规则。
+
+## 本次 iPhone IPA 记录
+
+- 2026-12-05，正式源码基线 `7f98b65`，版本 `2.8.0 (16)`。
+- 私有构建仓 `Chaochao-test/heart-note111`，构建快照 `71ffcf3`。手动运行一次，唯一的 `ipa` 任务通过。 [Actions 运行 47503630483](https://github.com/Chaochao-test/heart-note111/actions/runs/47503630483)
+- `HeartNote-unsigned.ipa` 已补到正式发布。ZIP、主 App 和扩展的 arm64 架构与版本、编入的小家资源和共享图标均已校验。SHA-256 为 `ecd8df165eb2794acd2a847a124b3c06a1d5480d41f9be19f3a916e3c6c5b69f`。Android APK 沿用已发布的签名包。 [v2.8.0 下载](https://github.com/Royal-GC/heart-note/releases/tag/v2.8.0)
+- 这次只验证正式 IPA 构建和包内容。最终版 iPhone 的键盘滚动、覆盖安装与桌面组件添加待签名后用真机确认。
