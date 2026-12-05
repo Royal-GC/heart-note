@@ -13,6 +13,7 @@
 | 2.8.1 | 安卓 `versionCode=15`，iPhone `CFBundleVersion=17`。聊天未读数使用服务端已有的已读进度。位置后台更新由设备用户单独开启。 |
 | 2.8.2 | 安卓 `versionCode=16`，iPhone `CFBundleVersion=18`。键盘展开时保留底部导航，四种快捷消息统一用浅紫气泡；前台其他页面的新消息走系统通知，角标跟随已读进度。 |
 | 2.8.3 | 安卓 `versionCode=17`，iPhone `CFBundleVersion=19`。安卓位置页改为大幅地图，地点详情按需展开。小家更新手机端界面、走动与家具反馈，并为厨房接力增加选材、制作和上桌体验。 |
+| 2.8.4 | 安卓 `versionCode=18`，iPhone `CFBundleVersion=20`。保留小家全景，进入房间时切换到四张独立长屏近景。房间之间增加走到门口、穿门和上下楼的过程，手记只显示生活互动。iPhone 位置刷新显示读取结果并让地图回到对方的位置。 |
 
 ## iPhone 完整 IPA
 

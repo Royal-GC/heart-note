@@ -1,6 +1,6 @@
 #home-page { padding: 0; overflow: hidden; }
 html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-house { height: 100%; min-height: 0; }
-.heart-home-host { position: relative; margin: 0; background: #c3c7a1; overflow: hidden; }
+.heart-home-host { position: relative; margin: 0; background: #514a39; overflow: hidden; }
 #home-page > [data-heart-home] { flex: 1; }
 
 [data-heart-home] {
@@ -38,12 +38,11 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 [data-heart-home] button:not(:disabled):active { transform: translateY(1px); }
 
-.little-house { position: relative; overflow: hidden; isolation: isolate; background: #c5c8a0; }
+.little-house { position: relative; overflow: hidden; isolation: isolate; background: #514a39; }
 .house-stage {
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: #c5c8a0 url('home-garden-v2.webp') center / cover no-repeat;
 }
 .house-stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
 .house-stage canvas:active { cursor: grabbing; }

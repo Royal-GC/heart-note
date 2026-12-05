@@ -144,8 +144,12 @@ final class HomePage extends FrameLayout {
             case "home-path.js":
             case "home.js": mime = "application/javascript"; break;
             case "home-garden.webp":
-            case "home-garden-v2.webp":
             case "home-cook.webp":
+            case "home-room-living.webp":
+            case "home-room-kitchen.webp":
+            case "home-room-bedroom.webp":
+            case "home-room-balcony.webp":
+            case "home-travel.webp":
             case "home-cottage.webp":
             case "home-rooms.webp":
             case "home-shell.webp":

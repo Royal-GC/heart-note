@@ -29,6 +29,8 @@
   cottage.src='home-shell.webp';
   const kitchenArt=new Image();
   kitchenArt.src='home-cook.webp';
+  const travelArt=new Image();
+  travelArt.src='home-travel.webp';
   const ingredients=['番茄','鸡蛋','青菜','面条','米饭','海苔'];
   const recipes={
     '番茄炒蛋':{art:6,items:[0,1],gesture:'翻炒'},
@@ -37,7 +39,7 @@
   };
   let kitchenDraft=null, kitchenPointer=null, kitchenServeTap=null, kitchenDraggedAt=-Infinity;
   kitchenArt.onload=()=>draw();
-  // Floor footprints, entrances and overview hit polygons use the original 500 × 750 concept coordinates.
+  // Overview hotspots use the 500 × 750 cutaway illustration.
   const rooms = {
     bedroom:{tile:[0,1],level:'二楼',mark:[183,204],focus:[190,204,242],floor:[112,222,45,-4,-6,11],
       areas:[[[70,155],[307,144],[310,249],[75,277]]],exits:[['living','下楼',[3.75,1.25]],['balcony','去露台',[.25,2.9]]]},
@@ -50,6 +52,15 @@
       areas:[[[24,520],[300,496],[483,466],[499,706],[244,744],[27,705]],[[308,155],[485,144],[492,254],[328,271]]],
       exits:[['living','进客厅',[3.65,1.1]],['bedroom','上露台',[.45,3.3]],['kitchen','去厨房',[3.35,3.6]]]}
   };
+  // Each 500 × 900 close-up maps the shared 0–4 floor grid to its own artwork.
+  const interiors = {
+    living:{floor:[80,465,84,-4,-7,69],frame:[327,336],light:[110,346],entry:[269,477]},
+    kitchen:{floor:[98,505,79,-5,-9,61],light:[170,346],entry:[273,505]},
+    bedroom:{floor:[85,486,84,-4,-8,65],light:[111,367],entry:[265,483]},
+    balcony:{floor:[86,499,83,-5,-8,62],entry:[291,455]},
+  };
+  const roomImages=Object.fromEntries(Object.keys(interiors).map(place=>[place,new Image()]));
+  const interiorReady=new Set();
   const nav = window.HeartFloor;
   target.innerHTML = `
     <div class="little-house">
@@ -77,14 +88,17 @@
         <nav class="house-rooms" aria-label="房间"></nav>
       </fieldset>
     </div>`;
-  const canvas=target.querySelector('canvas'), ctx=canvas.getContext('2d');
+  const canvas=target.querySelector('canvas'), screen=canvas.getContext('2d');
+  const blendLayer=document.createElement('canvas');
+  let ctx=screen, drawingCamera=null;
   const house=target.querySelector('.little-house'), roomBar=target.querySelector('.house-rooms');
+  const controls=target.querySelector('.house-controls');
   const drawer=target.querySelector('.house-drawer'), status=target.querySelector('.house-status');
   const heading=target.querySelector('.house-room-name h2'), tools=target.querySelector('.house-tools');
   const prop=name=>target.querySelector(`[data-command="${name}"]`);
   let active=false, credential='', nativePlatform='', generation=0, model=null;
   let currentRoom='living', overview=true, panel='', slot='seat', notice='';
-  let camera=null, transition=null, frame=0, hits=[], trails={}, drag=null, dockHeight=58;
+  let camera=null, transition=null, frame=0, hits=[], trails={}, drag=null;
   let selected='seat', ambientTimer=0;
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   let zoom=1, panX=0, panY=0, gesture=null, overviewView=null;
@@ -92,6 +106,7 @@
 
   let timer=0, poll=null, writing=false, intent=0;
   let motion=null, motionFlight=null, arrivalTimer=0, floorMark=null, actionEffect=null;
+  let travel=null;
   let draft=null, noteText='', reply=null, noteKey='', olderNotes=[], moreNotes=false;
   let gallery=[], galleryNext=null, galleryBusy=false, galleryError='';
   let photoBitmap=null, photoKey='', photoRequest=0;
@@ -116,8 +131,14 @@
   }
 
   function floorPixel(place,x,y,z=0) {
-    const [ox,oy,xx,xy,yx,yy]=rooms[place].floor;
+    return projectFloor(place,drawingCamera,x,y,z);
+  }
+  function projectFloor(place,scene,x,y,z=0) {
+    const [ox,oy,xx,xy,yx,yy]=floorFor(place,scene);
     return [ox+x*xx+y*yx,oy+x*xy+y*yy-z];
+  }
+  function floorFor(place,scene) {
+    return scene?.mode==='interior'?interiors[place].floor:rooms[place].floor;
   }
 
   function polygon(points, fill, outline) {
@@ -136,6 +157,148 @@
     ctx.drawImage(atlas,fromX,fromY,width,height,x-size/2,y-size,size,size);
     return true;
   }
+
+  function doorOpening(x,y,size) {
+    const left=x-size*.171, right=x+size*.206, head=y-size*.872;
+    ctx.beginPath();
+    ctx.moveTo(left,y-size*.103);
+    ctx.lineTo(left,head+size*.15);
+    ctx.quadraticCurveTo(left,head,x+size*.018,head);
+    ctx.quadraticCurveTo(right,head,right,head+size*.15);
+    ctx.lineTo(right,y-size*.103);
+    ctx.closePath();
+  }
+
+  function drawTravelDoor(x,y,size,openness) {
+    const ready=travelArt.complete && travelArt.naturalWidth>0;
+    if(ready && openness>=.99){
+      sprite(travelArt,1,2,2,x,y,size);
+      return;
+    }
+    if(ready)sprite(travelArt,0,2,2,x,y,size);
+    else {
+      ctx.fillStyle='#9a6840';
+      ctx.fillRect(x-size*.25,y-size*.88,size*.54,size*.85);
+      ctx.fillStyle='#b8ae80';
+      doorOpening(x,y,size);
+      ctx.fill();
+    }
+    if(openness<=.01)return;
+    ctx.save();
+    doorOpening(x,y,size);
+    ctx.clip();
+    if(ready)sprite(travelArt,1,2,2,x,y,size);
+    else {
+      ctx.fillStyle='#493423';
+      ctx.fillRect(x-size*.25,y-size*.9,size*.52,size);
+    }
+    ctx.restore();
+
+    // Keep the leaf hinged at the left jamb while its apparent width and depth change.
+    const hinge=x-size*.171, bottom=y-size*.103, angle=openness*2.1;
+    ctx.save();
+    ctx.transform(Math.cos(angle),Math.sin(angle)*.20,0,1,hinge,bottom);
+    doorOpening(size*.171,size*.103,size);
+    ctx.clip();
+    if(ready)sprite(travelArt,0,2,2,size*.171,size*.103,size);
+    else {
+      ctx.fillStyle='#829071';
+      ctx.fillRect(0,-size,size*.38,size);
+    }
+    ctx.fillStyle='rgba(57,39,24,'+(openness*.20)+')';
+    ctx.fillRect(0,-size,size*.38,size);
+    ctx.restore();
+  }
+
+  function passageAvatar(avatar,x,y,size,face,stride,alpha=1,lean=0) {
+    ctx.save();
+    ctx.globalAlpha*=alpha;
+    ctx.translate(x,y);
+    ctx.fillStyle='#49322538';
+    ctx.beginPath();
+    ctx.ellipse(0,0,size*.19,size*.05,0,0,Math.PI*2);
+    ctx.fill();
+    ctx.rotate(reduced.matches?0:stride*.055+face*lean);
+    ctx.scale(face,1);
+    sprite(people,avatar,3,2,0,reduced.matches?1:1-Math.abs(stride)*2.5,size);
+    ctx.restore();
+  }
+
+  function drawStairPassage(x,y,progress,avatar,arriving,ascending,size,side) {
+    const startsAtBottom=ascending!==arriving;
+    const bottomY=y+size*(startsAtBottom?.055:.745);
+    const centerX=x+side*size*(startsAtBottom?.115:-.105);
+    const tile=side>0?2:3;
+    const artOpacity=clamp((arriving?1-progress:progress)*9,0,1);
+    ctx.save();
+    ctx.globalAlpha*=artOpacity;
+    const painted=sprite(travelArt,tile,2,2,centerX,bottomY,size);
+    if(!painted){
+      for(let step=6;step>=0;step--){
+        const rise=step*size*.104, offset=side*step*size*.031;
+        ctx.fillStyle=['#9a6c44','#b28253'][step%2];
+        ctx.fillRect(centerX-size*.32+offset,bottomY-rise-size*.13,size*.49,size*.128);
+      }
+    }
+    ctx.restore();
+    const part=arriving?.5+progress*.5:progress*.5;
+    const slope=ascending?part:1-part;
+    const tread=slope*7, phase=tread-Math.floor(tread);
+    const height=reduced.matches?slope:(Math.floor(tread)+ease(phase))/7;
+    const feetX=centerX+side*size*(-.115+.22*height);
+    const feetY=bottomY-size*(.055+.69*height);
+    const stride=reduced.matches?0:Math.sin(progress*Math.PI*8);
+    passageAvatar(avatar,feetX,feetY,49*(1-height*.15),side*(ascending?1:-1),stride);
+    if(painted){
+      // Redraw the foreground handrail over the traveller, leaving the treads behind them.
+      const edgeX=centerX-side*size*.5, top=bottomY-size;
+      const rail=[[.138,.944],[.139,.544],[.36,.074],[.402,.025],[.456,.045],[.447,.108],[.225,.619],[.227,.944]];
+      ctx.save();
+      ctx.globalAlpha*=artOpacity;
+      ctx.beginPath();
+      rail.forEach(([a,b],index)=>(index?ctx.lineTo(edgeX+side*a*size,top+b*size):ctx.moveTo(edgeX+side*a*size,top+b*size)));
+      ctx.clip();
+      sprite(travelArt,tile,2,2,centerX,bottomY,size);
+      ctx.restore();
+    }
+  }
+
+  function drawTravelPortal({from,to,point,standPoint=point,progress,avatar,arriving=false,ascending=(arriving?from:to)==='bedroom'},now) {
+    const [x,y]=floorPixel(from,...point);
+    const [standX,standY]=floorPixel(from,...standPoint);
+    const interior=drawingCamera?.mode==='interior';
+    const towardRight=point[0]<2;
+    if((from==='bedroom')!==(to==='bedroom')){
+      drawStairPassage(standX,standY,progress,avatar,arriving,ascending,interior?148:100,towardRight?1:-1);
+      return;
+    }
+    const size=interior?112:76;
+    const step=ease(clamp((progress-(arriving?0:.3))/(arriving?.62:.7),0,1));
+    const cross=arriving?1-step:step;
+    const latch=clamp((progress-(arriving?.62:.09))/(arriving?.26:.23),0,1);
+    const swing=arriving?1-ease(latch):ease(latch);
+    const reach=reduced.matches?0:Math.sin(latch*Math.PI);
+    const show=clamp((arriving?1-progress:progress)*10,0,1);
+    const thresholdY=y-size*.04;
+    const doorX=standX+(x-standX)*.7;
+    ctx.save();
+    ctx.globalAlpha*=show;
+    drawTravelDoor(doorX,thresholdY,size,swing);
+    ctx.restore();
+    const feetX=standX+(doorX+size*.022-standX)*cross;
+    const feetY=standY+(thresholdY-size*.18-standY)*cross;
+    const stride=step>0 && step<1?Math.sin(now/70):0;
+    const face=doorX+size*.022-standX<0?-1:1;
+    ctx.save();
+    if(cross>.58 && swing>.7){
+      doorOpening(doorX,thresholdY,size);
+      ctx.clip();
+    }
+    passageAvatar(avatar,feetX+face*reach*4,feetY-reach*2,49*(1-cross*.22),
+      arriving && !reach?-face:face,stride,1-clamp((cross-.74)/.26,0,1),reach*.17);
+    ctx.restore();
+  }
+
   // Sample once at thumbnail resolution. Touches through a transparent corner reach the floor or the piece behind.
   function buildPieceMasks(){
     const tile=40, atlas=document.createElement('canvas');
@@ -261,36 +424,78 @@
     return {point:[a.point[0]+dx*progress,a.point[1]+dy*progress],moving:true,face:trail.face};
   }
   const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
-  function cameraTarget(w,h) {
-    const [cx,cy,span]=overview?[250,375,500]:rooms[currentRoom].focus;
-    if(!roomBar.hidden && roomBar.offsetHeight)dockHeight=roomBar.offsetHeight;
-    const bottom=dockHeight+(overview?14:53);
-    const top=target.querySelector('.house-head').offsetHeight;
-    const sceneHeight=Math.max(h*.45,h-top-bottom);
-    const fit=Math.min(Math.max(1,w-16)/500,sceneHeight/750);
-    // Frame the whole house on entry and keep the room framed when a sheet opens.
-    const scale=(overview?fit:Math.max(fit,Math.min(w/span,sceneHeight/290)))*zoom;
-    const bx=w/2-cx*scale,by=top+sceneHeight/2-cy*scale;
-    const x=500*scale<=w?bx:clamp(bx+panX,w-500*scale-8,8);
-    const y=750*scale<=h?by:clamp(by+panY,h-750*scale-bottom*.35,top*.3);
-    panX=x-bx;panY=y-by;
-    return {scale,x,y,overviewMix:overview?1:0};
+  function desiredScene() {
+    if(overview)return {mode:'overview',place:null};
+    return {mode:interiorReady.has(currentRoom)?'interior':'fallback',place:currentRoom};
+  }
+  function sameScene(a,b) {
+    return !!a && a.mode===b.mode && a.place===b.place;
+  }
+  function frameScene(scene,w,h,scale,cx,cy,dx=0,dy=0) {
+    const imageHeight=scene.mode==='interior'?900:750;
+    const bx=w/2-cx*scale,by=h/2-cy*scale;
+    const axis=(base,offset,view,image)=>image>view?clamp(base+offset,view-image,0):(view-image)/2;
+    const x=axis(bx,dx,w,500*scale),y=axis(by,dy,h,imageHeight*scale);
+    return {...scene,scale,x,y,panX:x-bx,panY:y-by,w,h};
+  }
+  function cameraTarget(w,h,scene=desiredScene()) {
+    const imageHeight=scene.mode==='interior'?900:750;
+    const cover=Math.max(w/500,h/imageHeight), fit=Math.min(w/500,h/imageHeight);
+    // Wide screens show the whole walkable area over an extension of the same artwork.
+    const base=w>h*.9?Math.min(cover,fit*1.27):cover;
+    const [cx,cy,span]=scene.mode==='fallback'?rooms[scene.place].focus:[250,imageHeight/2,500];
+    const normalScale=scene.mode==='fallback'?Math.max(base,Math.min(w/span,h/290)):base;
+    const result=frameScene(scene,w,h,normalScale*zoom,cx,cy,panX,panY);
+    panX=result.panX;panY=result.panY;
+    return result;
+  }
+  function entryFrame(scene,other,w,h) {
+    if(scene.mode==='overview'){
+      const [x,y,span]=rooms[other.place].focus;
+      const scale=Math.max(scene.scale,Math.min(w/(span*.85),h/275));
+      return frameScene(scene,w,h,scale,x,y);
+    }
+    if(scene.mode==='interior'){
+      const gate=[travel?.arrival,travel?.departure].find(step=>step?.from===scene.place);
+      const [x,y]=gate?projectFloor(scene.place,scene,...gate.point):interiors[scene.place].entry;
+      return frameScene(scene,w,h,scene.scale*1.14,x,y);
+    }
+    return scene;
+  }
+  const ease=(t)=>t*t*(3-2*t);
+  function cameraBetween(from,to,t,w,h) {
+    const p=ease(t);
+    const scale=from.scale*Math.pow(to.scale/from.scale,p);
+    const lerp=(a,b)=>a+(b-a)*p;
+    const center=(size,key)=>lerp((size/2-from[key])/from.scale,(size/2-to[key])/to.scale);
+    return frameScene(from,w,h,scale,center(w,'x'),center(h,'y'));
   }
   function animateCamera() {
-    transition=camera && !reduced.matches?{from:{...camera},start:performance.now(),duration:490}:null;
+    const to=desiredScene();
+    const from=camera;
+    if(from && !sameScene(from,to) && !reduced.matches){
+      let snapshot=null;
+      if(transition){
+        snapshot=document.createElement('canvas');
+        snapshot.width=canvas.width;snapshot.height=canvas.height;
+        snapshot.getContext('2d').drawImage(canvas,0,0);
+      }
+      transition={from,to,snapshot,start:performance.now(),duration:620};
+    }else if(!transition || !sameScene(transition.to,to))transition=null;
     draw();
   }
   function worldPoint(event) {
     const rect=canvas.getBoundingClientRect();
     const sx=(event.clientX-rect.left-camera.x)/camera.scale,sy=(event.clientY-rect.top-camera.y)/camera.scale;
-    const [ox,oy,xx,xy,yx,yy]=rooms[currentRoom].floor, det=xx*yy-xy*yx;
+    const [ox,oy,xx,xy,yx,yy]=floorFor(currentRoom,camera), det=xx*yy-xy*yx;
     return {sx,sy,x:((sx-ox)*yy-(sy-oy)*yx)/det,y:(xx*(sy-oy)-xy*(sx-ox))/det};
   }
   function zone(id,x,y,w,h,point,slot) {
     hits.push({id,x,y,w,h,point,slot});
   }
   function wallObject(place) {
-    const [x,y]=floorPixel(place,2.57,0,48);
+    const detail=drawingCamera.mode==='interior'?interiors[place]:null;
+    const [x,y]=detail?.frame || floorPixel(place,2.57,0,48);
     if(place==='living'){
       ctx.save();ctx.translate(x,y);ctx.transform(1,-.09,0,1,0,0);
       ctx.fillStyle='#674631';ctx.fillRect(-13,-11,26,22);
@@ -305,7 +510,7 @@
       ctx.restore();zone('frame',x-15,y-17,30,34,[2.57,.5]);
     }
     if(place!=='balcony'){
-      const [lx,ly]=floorPixel(place,.78,0,45);
+      const [lx,ly]=detail?.light || floorPixel(place,.78,0,45);
       ctx.fillStyle='#825d3d';ctx.fillRect(lx-1.6,ly-8,3,11);
       polygon([[lx-3,ly-5],[lx+3,ly-5],[lx+5,ly+1],[lx-5,ly+1]],model?.lights[place]?'#fff1a4':'#e8c488','#9a7652');
       if(model?.lights[place]){
@@ -317,7 +522,7 @@
     }
   }
   function drawFloorMark(place,now) {
-    if(floorMark?.room!==place || overview || panel==='decorate')return false;
+    if(floorMark?.room!==place || drawingCamera.mode==='overview' || panel==='decorate')return false;
     const {point,at,end,blocked,hit}=floorMark, until=Math.max(at+420,end+460);
     if(now>=until)return false;
     const [x,y]=floorPixel(place,...point);
@@ -337,7 +542,7 @@
     return !reduced.matches;
   }
   function drawActionEffect(place,now) {
-    if(actionEffect?.place!==place || overview)return false;
+    if(actionEffect?.place!==place || drawingCamera.mode==='overview')return false;
     const {id,point,at}=actionEffect, time=(now-at)/850;
     if(time>=1)return false;
     const [x,y]=floorPixel(place,...point,id==='water'?31:35);
@@ -359,14 +564,17 @@
   }
   function drawRoom(place,now) {
     const local=(x,y,z=0)=>floorPixel(place,x,y,z);
-    wallObject(place);
-    drawPlacement(place);
+    const detailed=drawingCamera.mode!=='overview';
+    const spriteScale=drawingCamera.mode==='interior'?1.35:1;
+    if(detailed){wallObject(place);drawPlacement(place);}
     let moving=drawFloorMark(place,now);
     const objects=pieces(place).map(p=>({...p,type:'piece',depth:local(p.x,p.y)[1]}));
     const seats=objects.filter(p=>p.slot==='seat');
     const cookSpot=place==='kitchen' && (objects.find(p=>p.id==='range') || objects.find(p=>p.slot==='table'));
     if(model) for(const [role,roomId] of Object.entries(model.positions)) {
-      if(roomId!==place || (role!==model.role && !model.paired)) continue;
+      if(roomId!==place || (role!==model.role && !model.paired) ||
+          (!reduced.matches && role===travel?.role &&
+            (travel.departure?.from===place || travel.arrival?.from===place)))continue;
       const pos=sample(role,now), [x,y]=pos.point;
       const actor=motion?.role===role && motion.room===place?
         (motion.saved?motion.action:null):model.actors?.[role];
@@ -384,10 +592,10 @@
       if(obj.type==='piece') {
         const plant=obj.id==='plant' || obj.id==='flowers';
         const growth=plant?Math.min(1,(model?.careTotal || 0)/12):0;
-        const size=pieceSize(obj.id)*(1+growth*.26);
+        const size=pieceSize(obj.id)*(1+growth*.26)*spriteScale;
         const flip=obj.flip;
         ctx.save();ctx.translate(x,y);ctx.fillStyle='#62422932';ctx.beginPath();ctx.ellipse(0,0,size*.32,size*.08,-.12,0,Math.PI*2);ctx.fill();
-        const focused=!overview && !panel && currentRoom===place && (
+        const focused=detailed && !panel && currentRoom===place && (
           gesture?.hit?.slot===obj.key || (motion?.hit?.slot===obj.key && motion.room===place && motion.ticket===intent));
         if(focused){
           ctx.strokeStyle='#fff4ce';ctx.lineWidth=2.4;ctx.stroke();
@@ -421,7 +629,7 @@
         if(obj===cookSpot)renderSupper(place,x,y,size);
         zone(action,x-size/2,y+3-size,size,size,[obj.x,obj.y],obj.key);
         Object.assign(hits[hits.length-1],{asset:obj.id,flipped:flip});
-        if(action==='notes' && model?.notes.length && !overview) {
+        if(action==='notes' && model?.notes.length && detailed) {
           polygon([[x-6,y-16],[x+4,y-17],[x+6,y-12],[x-4,y-11]],'#fff1b1','#ba9b72');
         }
       } else {
@@ -430,7 +638,7 @@
         const seated=obj.seat;
         const seatBase=seated?local(seated.x,seated.y):[x,y];
         const offset=seated?.id==='armchair'?0:obj.role==='1'?-11:11;
-        const px=seated?seatBase[0]+offset:x;
+        const px=seated?seatBase[0]+offset*spriteScale:x;
         const py=seated?seatBase[1]-3:y;
         actorPoints[obj.role]=[px,py];
         ctx.save();ctx.translate(px,py);
@@ -449,14 +657,14 @@
         }
         if(obj.face<0)ctx.scale(-1,1);
         if(seated && pose==='sleep'){ctx.translate(0,-9);ctx.rotate(-.8);}
-        const size=seated?47:49;
+        const size=(seated?47:49)*spriteScale;
         if(!sprite(seated?sitting:people,model.avatars[obj.role],3,2,0,2+bob,size))
           sprite(people,model.avatars[obj.role],3,2,0,2+bob,size);
         ctx.restore();
-        if(camera.overviewMix<1 && currentRoom===place) {
-          ctx.globalAlpha*=1-camera.overviewMix;
+        if(detailed) {
           const label=pose==='sleep'?' · zZ':pose==='wave'?' · ♡':'';
-          ctx.translate(seated?(obj.role==='1'?-5:5):0,seated?-42:-49);ctx.scale(.54,.54);rectangleLabel(memberName(obj.role)+label,0,0);
+          ctx.translate(seated?(obj.role==='1'?-5:5):0,(seated?-42:-49)*spriteScale);
+          ctx.scale(.54*spriteScale,.54*spriteScale);rectangleLabel(memberName(obj.role)+label,0,0);
         }
         ctx.restore();
       }
@@ -472,16 +680,31 @@
       drawHeart(from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t-58-Math.sin(t*Math.PI)*12,5.2);
       ctx.restore();moving||=!reduced.matches;
     }
-    if(camera.overviewMix<1 && currentRoom===place && panel!=='decorate')for(const [to,label,point] of rooms[place].exits){
+    if(detailed && panel!=='decorate')for(const [to,label,point] of rooms[place].exits){
       const [x,y]=local(...point);
-      const edge=28,visibleX=clamp(x,(-camera.x)/camera.scale+edge,(canvas.clientWidth-camera.x)/camera.scale-edge);
-      if(Math.abs(visibleX-x)>44)continue;
-      ctx.save();ctx.globalAlpha=1-camera.overviewMix;ctx.translate(visibleX,y);ctx.scale(.49,.49);rectangleLabel('↗ '+label,0,0,'#315348');ctx.restore();
-      zone('exit',visibleX-18,y-8,36,14,point);hits[hits.length-1].to=to;
+      const {x:left,scale,w}=drawingCamera;
+      const caption='↗ '+label, captionScale=.84/scale;
+      ctx.save();
+      ctx.font='bold 15px sans-serif';
+      const halfWidth=Math.max(22/scale,(ctx.measureText(caption).width+17)*captionScale/2);
+      const margin=halfWidth+6/scale,visibleX=clamp(x,-left/scale+margin,(w-left)/scale-margin);
+      if(Math.abs(visibleX-x)>52/scale){ctx.restore();continue;}
+      ctx.translate(visibleX,y);ctx.scale(captionScale,captionScale);
+      rectangleLabel(caption,0,0,'#315348');ctx.restore();
+      zone('exit',visibleX-halfWidth,y-22/scale,halfWidth*2,40/scale,point);
+      hits[hits.length-1].to=to;
     }
-    if(place==='bedroom' && model?.bouquet?.step==='leave'){
+    if(detailed && place==='bedroom' && model?.bouquet?.step==='leave'){
       const [x,y]=local(1.7,.72);
       sprite(furniture,10,4,3,x,y+2,33);zone('gift',x-15,y-28,30,34,[1.7,.72]);
+    }
+    if(!reduced.matches){
+      const portal=[travel?.arrival,travel?.departure].find(step=>step?.from===place);
+      if(portal){
+        const progress=clamp((now-portal.start)/portal.duration,0,1);
+        drawTravelPortal({...portal,progress},now);
+        moving ||= progress<1;
+      }
     }
     moving=drawActionEffect(place,now)||moving;
     return moving;
@@ -511,51 +734,110 @@
     ctx.fillStyle=glow;ctx.fillRect(348,338,32,32);
     ctx.restore();
   }
+  function drawInteriorAmbience(place,now) {
+    if(reduced.matches)return;
+    ctx.save();
+    if(place==='living'){
+      const x=450,y=338,r=32+Math.sin(now/180)*3;
+      const glow=ctx.createRadialGradient(x,y,3,x,y,r);
+      glow.addColorStop(0,'rgba(255,170,62,'+(.23+Math.sin(now/190)*.06)+')');
+      glow.addColorStop(1,'rgba(255,148,33,0)');
+      ctx.fillStyle=glow;ctx.fillRect(x-r,y-r,r*2,r*2);
+    }else{
+      const anchors={kitchen:[97,281],bedroom:[237,206],balcony:[373,316]};
+      const [x,y]=anchors[place];
+      for(let index=0;index<6;index++){
+        const phase=(now/(3600+index*330)+index/6)%1;
+        const opacity=Math.sin(Math.PI*phase)*.38;
+        const dx=Math.sin(phase*5+index*2.1)*18+(index-2.5)*10;
+        const dy=(index%3)*21-phase*36;
+        ctx.fillStyle='rgba(255,239,175,'+opacity+')';
+        ctx.beginPath();ctx.arc(x+dx,y+dy,1+(index%2)*.65,0,Math.PI*2);ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  function paintScene(scene, now, ratio, context) {
+    ctx=context;drawingCamera=scene;hits=[];
+    const {mode,place,x,y,scale,w,h}=scene;
+    const interior=mode==='interior',height=interior?900:750;
+    const image=interior?roomImages[place]:cottage;
+    ctx.setTransform(ratio,0,0,ratio,0,0);
+    if(500*scale<w-.5 || height*scale<h-.5){
+      // Extra-wide viewports retain the scene's own colors and detail at their sides.
+      const cover=Math.max(w/500,h/height)*1.08;
+      ctx.save();
+      ctx.filter='blur(12px) brightness(.78)';
+      ctx.drawImage(image,(w-500*cover)/2,(h-height*cover)/2,500*cover,height*cover);
+      ctx.restore();
+    }
+    ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
+    ctx.drawImage(image,0,0,500,height);
+    if(interior)drawInteriorAmbience(place,now);
+    else ambience(now);
+    let moving=false;
+    const drawn=mode==='overview'?Object.keys(rooms):[place];
+    for(const room of drawn){
+      const first=hits.length;
+      moving=drawRoom(room,now)||moving;
+      for(let n=first;n<hits.length;n++)hits[n].place=room;
+    }
+    if(mode==='overview' && model)for(const [room,value] of Object.entries(rooms)){
+      const [px,py]=value.mark;
+      ctx.save();ctx.translate(px,py-37);ctx.scale(.85,.85);
+      rectangleLabel(places[room].name,0,0,'#3e4e40');ctx.restore();
+    }
+    ctx.restore();
+    drawingCamera=null;ctx=screen;
+    return moving;
+  }
+  function paintTransition(end,now,ratio,w,h) {
+    const {from,snapshot,start,duration}=transition;
+    const t=clamp((now-start)/duration,0,1);
+    const leavingOverview=from.mode==='overview', enteringOverview=end.mode==='overview';
+    const startFade=leavingOverview?.26:.1, endFade=enteringOverview?.68:.9;
+    const blend=ease(clamp((t-startFade)/(endFade-startFade),0,1));
+    if(t===1){
+      transition=null;
+      return paintScene(end,now,ratio,screen);
+    }
+    if(snapshot)screen.drawImage(snapshot,0,0,w,h);
+    else {
+      const exit=entryFrame(from,end,w,h);
+      paintScene(cameraBetween(from,exit,Math.min(1,t/(enteringOverview?.68:.8)),w,h),now,ratio,screen);
+    }
+    if(blend>0){
+      const startCamera=entryFrame(end,from,w,h);
+      const arrival=cameraBetween(startCamera,end,clamp((t-startFade)/(1-startFade),0,1),w,h);
+      const blendRatio=Math.min(1.25,ratio);
+      const bw=Math.round(w*blendRatio),bh=Math.round(h*blendRatio);
+      if(blendLayer.width!==bw || blendLayer.height!==bh){blendLayer.width=bw;blendLayer.height=bh;}
+      const layer=blendLayer.getContext('2d');
+      layer.setTransform(1,0,0,1,0,0);layer.clearRect(0,0,bw,bh);
+      paintScene(arrival,now,blendRatio,layer);
+      screen.save();screen.globalAlpha=blend;
+      screen.drawImage(blendLayer,0,0,w,h);
+      screen.restore();
+    }
+    hits=[];
+    return true;
+  }
   function draw(now=performance.now()) {
     cancelAnimationFrame(frame);clearTimeout(ambientTimer);
     const {width:w,height:h}=canvas.getBoundingClientRect();
-    if(!ctx || !w || !h)return;
+    if(!screen || !w || !h)return;
     const ratio=Math.min(3,devicePixelRatio||1);
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);}
-    ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
+    screen.setTransform(ratio,0,0,ratio,0,0);screen.clearRect(0,0,w,h);
     if(!cottage.naturalWidth)return;
-    const end=cameraTarget(w,h);
-    camera=end;
-    if(transition){
-      const t=clamp((now-transition.start)/transition.duration,0,1),ease=t*t*t*(10+t*(-15+6*t));
-      const from=transition.from;
-      // Interpolate the viewport center in world coordinates and zoom on a logarithmic scale.
-      const scale=from.scale*Math.pow(end.scale/from.scale,ease);
-      const center=(size,k)=>((size/2-from[k])/from.scale)*(1-ease)+((size/2-end[k])/end.scale)*ease;
-      camera={scale,x:w/2-center(w,'x')*scale,y:h/2-center(h,'y')*scale,
-        overviewMix:from.overviewMix+(end.overviewMix-from.overviewMix)*ease};
-      if(t>=1)transition=null;
-    }
-    ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
-    if(camera.overviewMix>0 && ctx.roundRect){
-      ctx.beginPath();
-      ctx.roundRect(0,0,500,750,13*camera.overviewMix);
-      ctx.clip();
-    }
-    ctx.drawImage(cottage,0,0,500,750);ambience(now);
-    hits=[];let moving=false;
-    for(const place of Object.keys(rooms)){
-      const first=hits.length;moving=drawRoom(place,now)||moving;
-      for(let n=first;n<hits.length;n++)hits[n].place=place;
-    }
-    if(camera.overviewMix<1){
-      const [cx,cy,span]=rooms[currentRoom].focus;
-      const shade=ctx.createRadialGradient(cx,cy-22,span*.35,cx,cy-22,span*.96);
-      shade.addColorStop(0,'#42372900');
-      shade.addColorStop(1,'rgba(52,42,29,'+((1-camera.overviewMix)*.49)+')');
-      ctx.fillStyle=shade;
-      ctx.fillRect(0,0,500,750);
-    }
-    if(camera.overviewMix>0 && model)for(const [place,room] of Object.entries(rooms)){
-      const [x,y]=room.mark;ctx.save();ctx.globalAlpha=camera.overviewMix;ctx.translate(x,y-37);
-      ctx.scale(.85,.85);rectangleLabel(places[place].name,0,0,'#3e4e40');ctx.restore();
-    }
-    ctx.restore();
+    const end=cameraTarget(w,h,transition?.to ?? desiredScene());
+    const departure=travel?.departure;
+    if(!transition && !reduced.matches && end.mode==='interior' && departure?.from===end.place){
+      const focus=entryFrame(end,{place:departure.to},w,h);
+      camera=cameraBetween(end,focus,clamp((now-departure.start)/(departure.duration*.75),0,1),w,h);
+    }else camera=end;
+    const moving=transition?paintTransition(end,now,ratio,w,h):paintScene(camera,now,ratio,screen);
+    if(!transition && !sameScene(end,desiredScene())){frame=requestAnimationFrame(animateCamera);return;}
     if(active && !document.hidden){
       if(moving||transition)frame=requestAnimationFrame(draw);
       else if(!reduced.matches)ambientTimer=setTimeout(()=>draw(),150);
@@ -606,7 +888,7 @@
     else for(const role of Object.keys(next.positions)) {
       const room=next.positions[role], oldRoom=model.positions[role];
       if(room!==oldRoom){delete trails[role];continue;}
-      if(role===motion?.role && room===motion.room)continue;
+      if((role===motion?.role && room===motion.room) || (role===travel?.role && room===travel.walking))continue;
       const dest=anchor(role,next), old=anchor(role,model);
       if(dest[0]===old[0] && dest[1]===old[1])continue;
       const start=sample(role,now);
@@ -654,7 +936,7 @@
     const stamp=generation, controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),12000);
     writing=true;
-    target.querySelector(".house-controls").disabled=true;
+    controls.disabled=true;
     try {
       // A room change must follow any destination already being sent for the old room.
       if(motionFlight)await motionFlight.request.catch(()=>{});
@@ -674,7 +956,7 @@
         render();draw();
       }
       return false;
-    } finally {clearTimeout(timeout);if(stamp===generation){writing=false;target.querySelector(".house-controls").disabled=false;sendMotion();}}
+    } finally {clearTimeout(timeout);if(stamp===generation){writing=false;controls.disabled=!!travel;sendMotion();}}
   }
   function closePanel() {
     ++galleryTicket;
@@ -682,17 +964,89 @@
     gallery=[];galleryNext=null;galleryError='';galleryBusy=false;
     drawer.replaceChildren();delete drawer.dataset.gallery;drawer.hidden=true;
   }
-  async function visit(place) {
-    if(!model || writing)return;
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  function showRoom(place) {
     if(overview)overviewView={zoom,panX,panY};
-    if(motion && motion.room!==place) {
-      delete trails[motion.role];motion=null;clearTimeout(arrivalTimer);
-    }
-    floorMark=null;
-    ++intent;closePanel();currentRoom=place;overview=false;notice='';
+    currentRoom=place;overview=false;
     zoom=1;panX=panY=0;render();animateCamera();
-    if(model.positions[model.role]!==place && !await update({action:'move',place})) {
-      if(model){currentRoom=model.positions[model.role];render();animateCamera();}
+  }
+  async function travelWalk(trip,place,path,face) {
+    const now=performance.now(), trail=makeTrail(path,now,face);
+    trip.walking=place;
+    trails[trip.role]=trail;
+    draw(now);
+    const [saved]=await Promise.all([
+      update({action:'walk',place,x:path.x,y:path.y,pose:'idle'}),
+      wait(Math.max(0,trail.end-now)),
+    ]);
+    trip.walking=null;
+    return travel===trip && saved && model.positions[trip.role]===place;
+  }
+  async function travelLeg(trip,from,to,showDestination) {
+    const exit=rooms[from].exits.find(([place])=>place===to)?.[2];
+    const entry=rooms[to].exits.find(([place])=>place===from)?.[2];
+    if(!exit || !entry)return false;
+    const start=sample(trip.role,performance.now());
+    const outward=nav.route(start.point,exit,pieces(from),{point:exit,reach:.62});
+    const spawn=nav.route(entry,entry,pieces(to),{point:entry,reach:.62});
+    if(!outward.reached || !spawn.reached){
+      notice='出入口被家具挡住了，挪开后就能过去。';
+      return false;
+    }
+    if(!await travelWalk(trip,from,outward,start.face))return false;
+    const stairs=from==='bedroom' || to==='bedroom', duration=reduced.matches?0:stairs?670:520;
+    const avatar=model.avatars[trip.role], ascending=to==='bedroom';
+    const standPoint=[nav.center(outward.x),nav.center(outward.y)];
+    if(duration){
+      trip.departure={from,to,point:exit,standPoint,avatar,ascending,start:performance.now(),duration};
+      draw();
+      await wait(duration);
+      if(travel!==trip)return false;
+    }
+    if(!await update({action:'walk',place:to,x:spawn.x,y:spawn.y,pose:'idle'}) ||
+        travel!==trip || model.positions[trip.role]!==to)return false;
+    const landing=[nav.center(spawn.x),nav.center(spawn.y)];
+    const shouldShow=!overview || showDestination;
+    if(duration){
+      const delay=shouldShow?175:0;
+      trip.arrival={from:to,to:from,point:entry,standPoint:landing,avatar,ascending,arriving:true,
+        start:performance.now()+delay,duration};
+      if(shouldShow)showRoom(to);
+      draw();
+      await wait(duration+delay);
+      if(travel!==trip)return false;
+      trip.arrival=null;
+      trip.departure=null;
+    }else if(shouldShow)showRoom(to);
+    const inward=landing.map(value=>value+(2-value)*.43);
+    const approach=nav.route(landing,inward,pieces(to));
+    if(approach.x===spawn.x && approach.y===spawn.y){draw();return true;}
+    return travelWalk(trip,to,approach,landing[0]<2?1:-1);
+  }
+  async function visit(place) {
+    if(!model || writing || travel || !places[place])return;
+    const role=model.role, from=model.positions[role];
+    ++intent;closePanel();notice='';floorMark=null;
+    if(from===place){showRoom(place);return;}
+    motion=null;clearTimeout(arrivalTimer);
+    const trip={role};
+    travel=trip;
+    render();
+    try {
+      if(!rooms[from].exits.some(([next])=>next===place) && !await travelLeg(trip,from,'living',false))return;
+      if(travel===trip)await travelLeg(trip,model.positions[role],place,true);
+    } finally {
+      if(travel===trip){
+        travel=null;
+        const confirmed=model.positions[role];
+        const resting=anchor(role);
+        const visible=sample(role,performance.now()).point;
+        if(resting.some((value,i)=>Math.abs(value-visible[i])>.001)){
+          trails[role]=makeTrail(nav.route(visible,resting,pieces(confirmed)),performance.now());
+        }
+        if(!overview && currentRoom!==confirmed)showRoom(confirmed);
+        render();draw();
+      }
     }
   }
   function hitAction(kind,key) {
@@ -780,7 +1134,7 @@
       x+=id==='sit' || id==='sleep' ? (model.role==='1'?-.24:.32):.35;
       y+=.56;
     }
-    if(id==='exit'){walk([x,y],'idle',()=>void visit(hit.to),hit);return;}
+    if(id==='exit'){void visit(hit.to);return;}
     if(id==='sit'||id==='sleep'){walk([x,y],id,null,hit);return;}
     walk([x,y],'idle',()=>useFurniture(id,hit),hit);
   }
@@ -822,18 +1176,24 @@
     const name=places[currentRoom].name;
     heading.textContent=overview?'小家':name;
     prop('overview').hidden=overview;
+    prop('overview').disabled=!!travel;
     prop('wardrobe').hidden=!overview || !!panel;
-    prop('wardrobe').disabled=!model;
+    prop('wardrobe').disabled=!model || !!travel;
     prop('decorate').hidden=overview || !!panel || !model;
+    prop('decorate').disabled=!!travel;
     prop('more').hidden=overview || !!panel || !model;
+    prop('more').disabled=!!travel;
+    controls.disabled=writing || !!travel;
     house.classList.toggle('is-room',!overview);
     house.classList.toggle('is-overview',overview);
+    house.classList.toggle('is-travelling',!!travel);
     house.classList.toggle('has-panel',!!panel);
     house.classList.toggle('is-decorating',panel==='decorate');
     const message=notice || (model?'':'正在开门…');
     if(status.textContent!==message)status.textContent=message;
     const resident=prop('find');
     resident.hidden=!model?.paired || !!panel;
+    resident.disabled=!!travel;
     if(!model){tools.replaceChildren();delete tools.dataset.signature;return;}
     const other=peer();
     if(!resident.hidden){
@@ -1238,7 +1598,7 @@
     if(data.command==='retry'){retryLoad();return;}
     if(!model)return;
     if(data.command==='close'){++intent;closePanel();notice='';render();draw();return;}
-    if(writing)return;
+    if(writing || travel)return;
     if(data.room){await visit(data.room);return;}
     if(data.placed && draft){selectPiece(data.placed);render();draw();return;}
     if(data.layoutChoice && draft?.conflicts[data.piece]){
@@ -1431,7 +1791,7 @@
     draw();
   }
   canvas.addEventListener('pointerdown',e=>{
-    if(!active || !model || writing || transition || !camera || (e.pointerType==='mouse' && e.button!==0))return;
+    if(!active || !model || writing || travel || transition || !camera || (e.pointerType==='mouse' && e.button!==0))return;
     canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(pointers.size===2){
       cancelDrag();gesture={pinch:Math.max(1,pinchDistance()),zoom,moved:true};return;
@@ -1496,7 +1856,7 @@
   canvas.addEventListener('pointercancel',cancelPointer);
   canvas.addEventListener('lostpointercapture',cancelPointer);
   canvas.addEventListener('wheel',e=>{
-    if(!model || !camera || transition)return;e.preventDefault();zoomAt(zoom*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY);
+    if(!model || !camera || travel || transition)return;e.preventDefault();zoomAt(zoom*Math.exp(-e.deltaY*.0015),e.clientX,e.clientY);
   },{passive:false});
   function switchActivity(next,platform='') {
     const bundledIOS=next===true && platform==='ios' && standalone && window.location.protocol==='file:';
@@ -1504,8 +1864,8 @@
     if(next===credential && platform===nativePlatform)return;
     ++generation;++intent;++galleryTicket;++photoRequest;
     clearTimeout(timer);if(poll)poll.abort();poll=null;writing=false;
-    clearTimeout(arrivalTimer);motionFlight?.controller.abort();motionFlight=null;motion=null;floorMark=null;actionEffect=null;
-    active=!!next;credential=next;nativePlatform=platform;target.querySelector('.house-controls').disabled=false;
+    clearTimeout(arrivalTimer);motionFlight?.controller.abort();motionFlight=null;motion=null;floorMark=null;actionEffect=null;travel=null;
+    active=!!next;credential=next;nativePlatform=platform;controls.disabled=false;
     model=null;markingRead=0;photoKey='';photoBitmap=null;noteText='';noteKey='';olderNotes=[];trails={};notice='';
     kitchenDraft=null;kitchenPointer=null;kitchenServeTap=null;kitchenDraggedAt=-Infinity;
     camera=null;overviewView=null;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
@@ -1540,6 +1900,16 @@
     if(active && !poll)void read();openingState();
   }
   assets.forEach(track);
+  for(const [place,image] of Object.entries(roomImages)){
+    image.addEventListener('load',async()=>{
+      try{if(image.decode)await image.decode();}catch{return;}
+      if(!image.naturalWidth)return;
+      interiorReady.add(place);
+      if(active && !overview && currentRoom===place && !transition)animateCamera();
+      else draw();
+    },{once:true});
+    image.src='home-room-'+place+'.webp';
+  }
   if(window.ResizeObserver)new ResizeObserver(()=>draw()).observe(canvas);else window.addEventListener('resize',()=>draw());
   render();draw();
 })();

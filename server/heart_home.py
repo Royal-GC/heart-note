@@ -20,6 +20,7 @@ DEFAULT_FURNITURE = {
 POSES = ("idle", "sit", "sleep", "wave")
 NOTE_LIMIT = 24
 ID_PATTERN = re.compile(r"[a-f0-9-]{36}")
+DECOR_JOURNAL_TEXTS = {"重新布置了房间", "布置了房间"}
 
 def valid_id(value):
     return isinstance(value, str) and ID_PATTERN.fullmatch(value) is not None
@@ -103,6 +104,7 @@ class LittleHomes:
         allowed = {key: ([0, 2, 4] if key == boy else [1, 3, 5]) for key in ("1", "2")}
         chosen = model.get("avatars", {})
         avatars = {key: chosen.get(key) if chosen.get(key) in options else options[0] for key, options in allowed.items()}
+        journal = [event for event in model.get("journal", []) if event.get("text") not in DECOR_JOURNAL_TEXTS]
         return model, {
             "revision": row["revision"] if row is not None else 0, "role": role,
             "today": today, "wateredToday": model["care"].get(role) == today,
@@ -114,7 +116,7 @@ class LittleHomes:
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
             "layoutVersions": model.get("layoutVersions", {}), "supper": model.get("supper"),
             "frame": model.get("frame") if self._photos(db, room, model.get("frame")) else None,
-            "journal": model.get("journal", []), "bouquet": model.get("bouquet"),
+            "journal": journal, "bouquet": model.get("bouquet"),
             "readThrough": model.get("readThrough", {}), **self._notes(db, room, 2**63-1),
         }
 
@@ -380,7 +382,7 @@ class LittleHomes:
             updated = json.dumps(model, sort_keys=True)
             if mutated or before != updated:
                 events = {"water": "给院子浇了水", "frame": "换了客厅相框" if model.get("frame") else "收起了相片",
-                          "note": "在茶几上留了一张纸条", "layout": "重新布置了房间", "arrange": "重新布置了房间",
+                          "note": "在茶几上留了一张纸条",
                           "cook": "备好了食材" if body.get("step") == "prepare" else "把热菜端上了桌",
                           "enjoy": "尝了你们一起做的菜",
                           "bouquet": "给对方在床头留了一束花" if body.get("step") == "leave" else "收下了床头的花束"}

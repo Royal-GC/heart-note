@@ -1,7 +1,9 @@
+import json
 import tempfile
 from uuid import uuid4
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from pathlib import Path
 
 from app import Store
@@ -117,6 +119,37 @@ class LittleHomeTests(unittest.TestCase):
         with self.assertRaises(HomeError):
             home.change(self.first, {**action,"version":2,"pieces":{"extra16":["bed",100,100,False]}})
         self.assertEqual(home.get(self.first)["layoutVersions"]["living"], 2)
+
+    def test_journal_hides_decor_edits_without_altering_stored_history(self):
+        home = self.store.home
+        visible = home.change(self.first, {"action": "water"})["journal"]
+        room = self.first["room_id"]
+        with closing(self.store.connect()) as db, db:
+            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
+            model = json.loads(row["model"])
+            original = visible + [
+                {"by": "1", "text": text, "place": "living", "at": visible[0]["at"]}
+                for text in ("重新布置了房间", "布置了房间")
+            ]
+            model["journal"] = original
+            db.execute("UPDATE little_homes SET model=? WHERE room_id=?", (json.dumps(model), room))
+
+        layout = home.get(self.first)["furniture"]["living"]
+        updated = home.change(self.first, {"action": "layout", "place": "living", "version": 0,
+                                           "layout": layout, "flips": {"seat": True}})
+        self.assertEqual(updated["journal"], visible)
+        pieces = {"seat": ["loveseat", 180, 120, True]}
+        updated = home.change(self.second, {"action": "arrange", "place": "living", "version": 1,
+                                            "pieces": pieces})
+        self.assertEqual(updated["journal"], visible)
+        restarted = Store(self.path).home
+        self.assertEqual(restarted.get(self.first)["decor"]["living"], pieces)
+        self.assertEqual(restarted.get(self.first)["journal"], visible)
+        self.assertEqual(restarted.get(self.second)["journal"], visible)
+        self.assertEqual(restarted.get(self.guest)["journal"], [])
+        with closing(self.store.connect()) as db:
+            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
+            self.assertEqual(json.loads(row["model"])["journal"], original)
 
     def test_named_seats_and_shared_gestures(self):
         home = self.store.home
