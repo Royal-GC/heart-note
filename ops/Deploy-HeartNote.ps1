@@ -47,6 +47,8 @@ $files = @(
     'server/web/home-people.webp',
     'server/web/home-path.js',
     'server/web/home-garden.webp',
+    'server/web/home-garden-v2.webp',
+    'server/web/home-cook.webp',
     'server/web/home-seated.webp',
     'server/web/home-cottage.webp',
     'server/web/home-rooms.webp',

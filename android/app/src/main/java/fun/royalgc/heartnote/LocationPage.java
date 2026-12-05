@@ -5,13 +5,17 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.graphics.Typeface;
+import android.graphics.drawable.InsetDrawable;
 import android.location.Address;
 import android.location.Geocoder;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 import java.time.Instant;
@@ -24,7 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
-final class LocationPage extends ScrollView {
+final class LocationPage extends LinearLayout {
     static final int REQUEST_PERMISSION = 57;
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
     private static final ExecutorService ADDRESSES = Executors.newSingleThreadExecutor();
@@ -35,10 +39,9 @@ final class LocationPage extends ScrollView {
     private final LocationSharing sharing;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TextView position;
-    private final TextView coordinates;
     private final TextView when;
     private final PartnerMap preview;
-    private final TextView openMap;
+    private final LinearLayout mapFooter;
     private final TextView detail;
     private final TextView toggle;
     private final TextView background;
@@ -50,8 +53,10 @@ final class LocationPage extends ScrollView {
     private boolean destroyed;
     private long request;
     private double peerLat, peerLon;
+    private int peerAccuracy;
     private String addressPoint = "";
     private String address = "";
+    private String updateLabel = "";
     private final Runnable tick = this::tick;
 
     LocationPage(Activity activity) {
@@ -59,39 +64,57 @@ final class LocationPage extends ScrollView {
         this.activity = activity;
         style = new HeartStyle(activity);
         sharing = LocationSharing.get(activity);
+        setOrientation(VERTICAL);
         setBackgroundColor(HeartStyle.PAPER);
-        LinearLayout page = style.column();
-        int margin = style.dp(16);
-        page.setPadding(margin, style.dp(9), margin, margin);
-        addView(page);
+        setPadding(style.dp(12), style.dp(3), style.dp(12), style.dp(3));
+        preview = new PartnerMap(activity, style);
         LinearLayout heading = new LinearLayout(activity);
-        heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.setPadding(style.dp(4), 0, 0, 0);
         TextView title = style.pageTitle(MainActivity.PEER_NAME + "的位置");
-        title.setCompoundDrawables(style.icon(R.drawable.hn_location, 18, HeartStyle.WINE), null, null, null);
-        title.setCompoundDrawablePadding(style.dp(6));
+        title.setTextSize(19);
+        title.setCompoundDrawables(style.icon(R.drawable.hn_location, 17, HeartStyle.WINE), null, null, null);
+        title.setCompoundDrawablePadding(style.dp(7));
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView refresh = style.compactButton("刷新", false, () -> {
+        ImageButton refresh = mapButton(R.drawable.location_refresh, "刷新位置", () -> {
             sharing.refresh();
+            preview.retry();
             if (!session.isEmpty() && !fetching) fetch();
         });
-        refresh.setMinWidth(style.dp(48));
-        heading.addView(refresh);
-        style.add(page, heading, 0);
-        LinearLayout card = card();
-        position = style.label("", 17, HeartStyle.INK);
-        style.add(card, position, 0);
-        coordinates = style.label("", 13, HeartStyle.MUTED);
-        coordinates.setTextIsSelectable(true);
-        style.add(card, coordinates, 4);
-        when = style.label("", 13, HeartStyle.MUTED);
-        style.add(card, when, 4);
-        preview = new PartnerMap(activity, style);
-        style.add(card, preview, 12);
-        openMap = style.button("用手机地图打开", false, this::map);
-        style.add(card, openMap, 8);
-        style.add(page, card, 8);
+        heading.addView(refresh, new LinearLayout.LayoutParams(style.dp(48), style.dp(48)));
+        addView(heading, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout.LayoutParams mapSpace = new LinearLayout.LayoutParams(-1, 0, 1);
+        mapSpace.topMargin = style.dp(3);
+        addView(preview, mapSpace);
+
+        mapFooter = new LinearLayout(activity);
+        mapFooter.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout info = style.column();
+        info.setGravity(Gravity.CENTER_VERTICAL);
+        info.setPadding(style.dp(4), style.dp(4), style.dp(4), style.dp(4));
+        info.setMinimumHeight(style.dp(48));
+        info.setFocusable(true);
+        info.setBackground(style.selection(0, 11, 0));
+        info.setOnClickListener(view -> showDetails());
+        position = style.label("", 13, HeartStyle.INK);
+        position.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        position.setMaxLines(1);
+        position.setEllipsize(TextUtils.TruncateAt.END);
+        when = style.label("", 11, HeartStyle.MUTED);
+        when.setMaxLines(1);
+        when.setEllipsize(TextUtils.TruncateAt.END);
+        style.add(info, position, 0);
+        style.add(info, when, 1);
+        mapFooter.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
+        ImageButton open = mapButton(R.drawable.location_open_map, "在地图中查看", this::map);
+        mapFooter.addView(open, new LinearLayout.LayoutParams(style.dp(48), style.dp(48)));
+        LinearLayout.LayoutParams footerSpace = new LinearLayout.LayoutParams(-1, -2);
+        footerSpace.topMargin = style.dp(3);
+        addView(mapFooter, footerSpace);
+
         clearPeer("对方还没有位置记录");
-        settings = card();
+        settings = settingsCard();
         style.add(settings, style.sectionTitle("位置"), 0);
         detail = style.label("", 13, HeartStyle.MUTED);
         style.add(settings, detail, 6);
@@ -102,7 +125,16 @@ final class LocationPage extends ScrollView {
         refreshSettings();
     }
 
-    private LinearLayout card() {
+    private ImageButton mapButton(int resource, String description, Runnable action) {
+        ImageButton button = style.iconButton(resource, description, action);
+        int iconPadding = style.dp(15);
+        button.setPadding(iconPadding, iconPadding, iconPadding, iconPadding);
+        button.setBackground(new InsetDrawable(style.selection(HeartStyle.BLUSH, 17, 0), style.dp(7)));
+        button.setTooltipText(description);
+        return button;
+    }
+
+    private LinearLayout settingsCard() {
         LinearLayout card = style.column();
         int inset = style.dp(16);
         card.setPadding(inset, inset, inset, inset);
@@ -196,28 +228,31 @@ final class LocationPage extends ScrollView {
                 fetching = false;
                 if (!session.equals(credential) || !foreground || !viewing) return;
                 if (entry == null) {
-                    if (message.isEmpty() || openMap.getVisibility() != VISIBLE) {
+                    if (message.isEmpty() || mapFooter.getVisibility() != VISIBLE) {
                         clearPeer(message.isEmpty() ? "对方还没有位置记录" : message);
                     } else {
-                        preview.showPoint(peerLat, peerLon);
-                        if (!when.getText().toString().endsWith(message)) when.append(" · " + message);
+                        preview.showPoint(peerLat, peerLon, peerAccuracy);
+                        when.setText("刷新失败 · " + updateLabel);
                     }
                     return;
                 }
                 try {
-                    peerLat = entry.getDouble("lat");
-                    peerLon = entry.getDouble("lon");
-                    if (!Double.isFinite(peerLat) || Math.abs(peerLat) > 90
-                            || !Double.isFinite(peerLon) || Math.abs(peerLon) > 180) {
+                    double latitude = entry.getDouble("lat");
+                    double longitude = entry.getDouble("lon");
+                    if (!Double.isFinite(latitude) || Math.abs(latitude) > 90
+                            || !Double.isFinite(longitude) || Math.abs(longitude) > 180) {
                         throw new IllegalArgumentException("Invalid location");
                     }
-                    String point = String.format(Locale.ROOT, "%.5f°, %.5f°", peerLat, peerLon);
-                    coordinates.setText(point);
-                    showAddress(point);
                     int accuracy = (int) Math.ceil(entry.getDouble("accuracy"));
-                    when.setText("更新于 " + TIME.format(Instant.parse(entry.getString("at"))) + " · 精度约 " + accuracy + " 米");
-                    preview.showPoint(peerLat, peerLon);
-                    openMap.setVisibility(VISIBLE);
+                    updateLabel = TIME.format(Instant.parse(entry.getString("at"))) + " · 精度约 " + accuracy + " 米";
+                    peerLat = latitude;
+                    peerLon = longitude;
+                    peerAccuracy = accuracy;
+                    String point = String.format(Locale.ROOT, "%.5f°, %.5f°", peerLat, peerLon);
+                    showAddress(point);
+                    when.setText("更新于 " + updateLabel);
+                    preview.showPoint(peerLat, peerLon, peerAccuracy);
+                    mapFooter.setVisibility(VISIBLE);
                 } catch (Exception invalid) { clearPeer("位置暂时无法显示"); }
             });
         });
@@ -226,23 +261,21 @@ final class LocationPage extends ScrollView {
     private void clearPeer(String message) {
         addressPoint = "";
         address = "";
-        position.setText(message);
-        coordinates.setVisibility(GONE);
+        updateLabel = "";
+        position.setText("");
         when.setText("");
-        preview.clearPoint();
-        openMap.setVisibility(GONE);
+        preview.showEmpty(message);
+        mapFooter.setVisibility(GONE);
     }
 
     private void showAddress(String point) {
         if (point.equals(addressPoint)) {
             position.setText(address.isEmpty() ? point : address);
-            coordinates.setVisibility(address.isEmpty() ? GONE : VISIBLE);
             return;
         }
         addressPoint = point;
         address = "";
         position.setText(point);
-        coordinates.setVisibility(GONE);
         if (!Geocoder.isPresent()) return;
         String credential = session;
         double latitude = peerLat, longitude = peerLon;
@@ -264,15 +297,23 @@ final class LocationPage extends ScrollView {
                 main.post(() -> {
                     if (destroyed || result.isEmpty() || !credential.equals(session) || !point.equals(addressPoint)) return;
                     address = result;
-                    if (foreground && viewing) {
-                        position.setText(result);
-                        coordinates.setVisibility(VISIBLE);
-                    }
+                    if (foreground && viewing) position.setText(result);
                 });
             } catch (Exception unavailable) {
                 // Some devices ship without a geocoder or cannot resolve an offline location.
             }
         });
+    }
+
+    private void showDetails() {
+        String details = address.isEmpty() ? addressPoint : address + "\n" + addressPoint;
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle(MainActivity.PEER_NAME + "的位置")
+                .setMessage(details + "\n" + when.getText())
+                .setPositiveButton("关闭", null)
+                .show();
+        TextView message = dialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextIsSelectable(true);
     }
 
     private void map() {
@@ -292,8 +333,10 @@ final class LocationPage extends ScrollView {
         String point = String.format(Locale.US, "%.7f,%.7f", peerLat, peerLon);
         Uri target = Uri.parse("geo:" + point + "?q=" + Uri.encode(point + "(" + MainActivity.PEER_NAME + ")"));
         try { activity.startActivity(new Intent(Intent.ACTION_VIEW, target)); }
-        catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(activity, "手机上没有地图应用，可以在此页加载高德地图", Toast.LENGTH_SHORT).show();
+        catch (ActivityNotFoundException | SecurityException unavailable) {
+            if (!preview.openExternal()) {
+                Toast.makeText(activity, "手机上没有可用的地图应用", Toast.LENGTH_SHORT).show();
+            }
         }
     }
 

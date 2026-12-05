@@ -70,7 +70,7 @@ install -m 0644 "$stage/server/heart_push.py" "$target/heart_push.py"
 install -m 0644 "$stage/server/heart_home.py" "$target/heart_home.py"
 install -m 0644 "$stage/server/heart_vault.py" "$target/heart_vault.py"
 install -m 0644 "$stage/server/heart_apns.py" "$target/heart_apns.py"
-for asset in index.html app.js style.css push.js push.css sw.js notifications.html notifications.webmanifest heart-note.webmanifest push-icon.png push-icon-large.png home.css home.js home.html home-furniture.webp home-people.webp home-path.js home-garden.webp home-seated.webp home-cottage.webp home-rooms.webp home-shell.webp home-props.webp; do
+for asset in index.html app.js style.css push.js push.css sw.js notifications.html notifications.webmanifest heart-note.webmanifest push-icon.png push-icon-large.png home.css home.js home.html home-furniture.webp home-people.webp home-path.js home-garden.webp home-seated.webp home-cottage.webp home-rooms.webp home-shell.webp home-props.webp home-garden-v2.webp home-cook.webp; do
     install -m 0644 "$stage/server/web/$asset" "$target/web/$asset"
 done
 /usr/bin/python3 -I -B -c 'import sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/app.py"
