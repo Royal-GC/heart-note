@@ -13,6 +13,42 @@ struct HeartGlyph: View {
     }
 }
 
+/// Keeps the keyboard transition anchored to the actual scrolling view as its inset changes.
+@MainActor
+final class HeartChatScroll: ObservableObject {
+    weak var anchor: UIView?
+
+    func settleAtBottom() -> Bool {
+        var ancestor = anchor?.superview
+        while let view = ancestor {
+            if let scroll = view as? UIScrollView, scroll.window != nil {
+                scroll.layoutIfNeeded()
+                let insets = scroll.adjustedContentInset
+                let y = max(-insets.top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)
+                if abs(scroll.contentOffset.y - y) > 0.5 {
+                    scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
+                }
+                return true
+            }
+            ancestor = view.superview
+        }
+        return false
+    }
+}
+
+struct HeartChatScrollAnchor: UIViewRepresentable {
+    let scroll: HeartChatScroll
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.isUserInteractionEnabled = false
+        scroll.anchor = view
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { scroll.anchor = view }
+}
+
 /// UIKit owns marked text, selection, line wrapping and the system keyboard.
 struct HeartDraftEditor: UIViewRepresentable {
     @Binding var text: String

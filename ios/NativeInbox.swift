@@ -497,6 +497,7 @@ struct HeartNativeRoot: View {
     @StateObject private var model = NativeInboxModel()
     @StateObject private var audio = NativeAudio()
     @StateObject private var location = HeartLocation()
+    @StateObject private var chatScroll = HeartChatScroll()
     @AppStorage("hearted-font-size") private var fontSize = 18.0
     @AppStorage("hearted-spacing") private var spacing = 5.0
     @AppStorage("hearted-wall-transparency") private var transparency = 0.0
@@ -697,16 +698,19 @@ struct HeartNativeRoot: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1).allowsHitTesting(false) }
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: spacing) {
-                        if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
-                        if model.messages.isEmpty {
-                            Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
-                        }
-                        ForEach(model.messages, id: \.seq) { item in
-                            bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
-                        }
-                        Color.clear.frame(height: 2).id("bottom")
-                    }.padding([.horizontal, .vertical], 12)
+                    VStack(spacing: 0) {
+                        LazyVStack(spacing: spacing) {
+                            if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
+                            if model.messages.isEmpty {
+                                Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
+                            }
+                            ForEach(model.messages, id: \.seq) { item in
+                                bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
+                            }
+                        }.padding([.horizontal, .vertical], 12)
+                        // Keep the target in the layout even when the last bubble has been unloaded.
+                        Color.clear.frame(height: 1).id("bottom")
+                    }.background { HeartChatScrollAnchor(scroll: chatScroll).allowsHitTesting(false) }
                 }.onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
                     .onChange(of: model.messages.last?.seq) { _ in
                         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
@@ -720,8 +724,10 @@ struct HeartNativeRoot: View {
                     }
                     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
                         guard composing else { return }
-                        // Resolve the bottom anchor again after SwiftUI has laid out the keyboard safe area.
-                        DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                        DispatchQueue.main.async {
+                            guard composing else { return }
+                            if !chatScroll.settleAtBottom() { proxy.scrollTo("bottom", anchor: .bottom) }
+                        }
                     }
             }
             .contentShape(Rectangle())
