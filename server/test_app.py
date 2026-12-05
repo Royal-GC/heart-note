@@ -305,7 +305,8 @@ class ApiTests(unittest.TestCase):
     def test_state_tracks_monotonic_read_and_persistent_anniversary(self):
         first, second, _ = self.create_pair()
         self.assertEqual(self.request("GET", "/state"), (401, {"error": "unauthorized"}))
-        baseline = {"version": 0, "retractionVersion": 0, "peerRead": 0, "ownRead": 0, "peerTyping": False, "anniversary": None}
+        baseline = {"version": 0, "retractionVersion": 0, "peerRead": 0, "ownRead": 0, "unread": 0,
+                    "peerTyping": False, "anniversary": None}
         self.assertEqual(self.request("GET", "/state", token=first), (200, baseline))
         self.request("POST", "/messages", token=first, body={"id": str(uuid.uuid4()), "kind": "miss"})
         for invalid in ({"read": 2}, {"read": True}, {"read": None}, {"typing": 1},
@@ -320,6 +321,17 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(reopened.read_state(reopened.authenticate(first))[0], observed["state"])
         cleared = self.request("POST", "/state", token=first, body={"anniversary": None})[1]
         self.assertEqual(cleared, {**observed["state"], "version": 2, "anniversary": None})
+
+    def test_unread_counts_incoming_messages_excluding_retractions_and_read_messages(self):
+        first, second, _ = self.create_pair()
+        for sender in (first, second, first, first):
+            self.request("POST", "/messages", token=sender, body={"id": str(uuid.uuid4()), "kind": "miss"})
+        self.assertEqual(self.request("GET", "/messages?before=2", token=second)[1]["state"]["unread"], 3)
+        self.assertEqual(self.request("GET", "/state", token=first)[1]["unread"], 1)
+        self.request("POST", "/messages/retract", token=first, body={"seq": 3})
+        self.assertEqual(self.request("GET", "/state", token=second)[1]["unread"], 2)
+        self.assertEqual(self.request("POST", "/state", token=second, body={"read": 1})[1]["unread"], 1)
+        self.assertEqual(self.request("POST", "/state", token=second, body={"read": 4})[1]["unread"], 0)
 
     def test_state_poll_wakes_for_typing_and_effective_expiry(self):
         first, second, _ = self.create_pair()
@@ -373,7 +385,8 @@ class ApiTests(unittest.TestCase):
             "id": sample_id, "seq": 1, "kind": "miss", "text": "", "at": "2026-12-03T10:00:00.000Z", "mine": False,
         }])
         self.assertEqual(snapshot["state"], {
-            "version": 0, "retractionVersion": 0, "peerRead": 0, "ownRead": 0, "peerTyping": False, "anniversary": None,
+            "version": 0, "retractionVersion": 0, "peerRead": 0, "ownRead": 0, "unread": 1,
+            "peerTyping": False, "anniversary": None,
         })
         reply = upgraded.post_message(recipient, {"id": str(uuid.uuid4()), "kind": "hug", "replyTo": 1})
         self.assertEqual(reply["message"]["reply"], {"seq": 1, "kind": "miss", "text": "", "mine": False})

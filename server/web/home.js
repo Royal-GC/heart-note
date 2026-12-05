@@ -48,7 +48,7 @@
         <h2>正在打开小家</h2><p>准备房间和家具…</p><progress max="5" value="0" aria-label="小家加载进度"></progress>
         <button type="button" data-command="retry" hidden>重新加载</button></div></section>
       <header class="house-head">
-        <div><h2>我们的小家</h2><p class="house-room-location"></p></div>
+        <div class="house-room-name" hidden><h2></h2></div>
         <div class="house-view-actions"><button data-command="overview" hidden>全景</button><button data-command="wardrobe">衣橱</button></div>
       </header>
       <div class="house-stage"><canvas aria-label="小家全景，点房间进入。房内可点地板走动，点家具使用。"></canvas></div>
@@ -62,7 +62,7 @@
   const canvas=target.querySelector('canvas'), ctx=canvas.getContext('2d');
   const house=target.querySelector('.little-house'), roomBar=target.querySelector('.house-rooms');
   const drawer=target.querySelector('.house-drawer'), status=target.querySelector('.house-status');
-  const location=target.querySelector('.house-room-location'), tools=target.querySelector('.house-tools');
+  const heading=target.querySelector('.house-room-name'), tools=target.querySelector('.house-tools');
   const prop=name=>target.querySelector(`[data-command="${name}"]`);
   let active=false, credential='', nativePlatform='', generation=0, model=null;
   let currentRoom='living', overview=true, panel='', slot='seat', notice='';
@@ -236,14 +236,11 @@
     const bottom=Math.min(h*.48,target.querySelector('.house-controls').offsetHeight+10);
     const top=target.querySelector('.house-head').offsetHeight;
     const sceneHeight=Math.max(h*.35,h-top-bottom);
-    // On a phone, take the artwork to the viewport edges while keeping the room centers in view.
-    // Wider screens keep the whole house centered on the garden.
-    const overviewScale=w/h<=2/3?Math.max(w/500,Math.min(h/750,w/430)):Math.min(w/500,sceneHeight/750);
-    const scale=(overview?overviewScale:Math.max(w/500,h/750,w/span))*zoom;
+    // Keep the board covering the viewport through panning and pinch zoom.
+    const scale=Math.max(w/span,h/750)*zoom;
     const bx=w/2-cx*scale,by=top+sceneHeight/2-cy*scale;
-    const leftEdge=w-500*scale, upper=overview?top:0, lower=(overview?h-bottom:h)-750*scale;
-    const x=leftEdge>=0?leftEdge/2:clamp(bx+panX,leftEdge,0);
-    const y=lower>=upper?(lower+upper)/2:clamp(by+panY,lower,upper);
+    const x=clamp(bx+panX,Math.min(0,w-500*scale),0);
+    const y=clamp(by+panY,Math.min(0,h-750*scale),0);
     panX=x-bx;panY=y-by;
     return {scale,x,y,overviewMix:overview?1:0};
   }
@@ -639,20 +636,20 @@
   function render() {
     openingState();
     const name=places[currentRoom].name;
-    target.querySelector('.house-head h2').textContent=overview?'我们的小家':name;
+    heading.hidden=overview;
+    heading.firstElementChild.textContent=name;
     prop('overview').hidden=overview;
     prop('wardrobe').disabled=!model;
     house.classList.toggle('is-room',!overview);
     house.classList.toggle('is-overview',overview);
     house.classList.toggle('has-panel',!!panel);
-    if(!model){location.textContent='';status.textContent=notice || '正在开门…';return;}
-    const other=peer(), online=(model.online||[]).includes(other);
-    location.textContent=model.paired ? memberName(other)+(online?'在':'上次在')+places[model.positions[other]].name : '等待对方入住';
+    if(!model){status.textContent=notice || '正在开门…';return;}
+    const other=peer();
     const unread=model.notes.filter(n=>n.author!==model.role && n.seq>(model.readThrough?.[model.role]||0)).length;
     const recent=model.invite && Date.now()-Date.parse(model.invite.at)<900000;
     status.textContent=notice || (panel?({decorate:'按住家具拖动，松手放下',wardrobe:'选择你的造型',notes:'茶几上的纸条',frame:'从双人相册选一张照片',cook:'两个人的厨房'}[panel]):
       unread?'茶几上有新的纸条':recent?(model.invite.by===model.role?'已邀请对方去':'对方请你去')+places[model.invite.place].name+'坐坐':
-      overview?'点一个房间，进去看看':currentRoom==='balcony'?plantLabel():'点地板走动 · 点家具使用');
+      !overview && currentRoom==='balcony'?plantLabel():'');
     roomBar.hidden=!!panel;
     for(const btn of roomBar.children)btn.setAttribute('aria-pressed',String(!overview && currentRoom===btn.dataset.room));
     tools.replaceChildren();

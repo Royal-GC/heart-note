@@ -10,6 +10,7 @@
 | 2.5.x | 安卓在 Windows 用原发布密钥构建 APK。iPhone 用 GitHub Actions 的 macOS runner 编译未签名 IPA。 |
 | 2.6.x–2.7.x | 延续 APK、IPA 分别构建的方式。iPhone 构建开始随包放入小家场景与共享图标，发布前曾并行跑模拟器回归。主仓 macOS Actions 后来出现账单或额度拦截，旧私有构建仓 `Chaochao-yes/heart-note-ios-build` 产出过 IPA 与模拟器报告。 |
 | 2.8.0 | 安卓 `versionCode=14`，iPhone `CFBundleVersion=16`。iPhone 加入 WidgetKit 扩展，必须与主 App 同包并对齐版本。当前 iPhone 发布改用已授权的私有构建仓 `Chaochao-test/heart-note111`，一次手动构建完整 IPA。 |
+| 2.8.1 | 安卓 `versionCode=15`，iPhone `CFBundleVersion=17`。聊天未读数使用服务端已有的已读进度。位置后台更新由设备用户单独开启。 |
 
 ## iPhone 完整 IPA
 
@@ -19,6 +20,8 @@
 
 真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。需要使用桌面组件时，让两侧的签名都包含 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。签名工具需保留 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和三种桌面组件跳转；IPA 构建成功仅表示已生成可签名的包。
 
+iPhone 的原生锁屏通知还依赖主 App 签名携带推送权限，并在生产服务器配置与该签名团队匹配的 APNs 密钥。设置里的主屏幕提醒可单独配对使用，聊天标签的未读数在 App 内独立更新。
+
 工作流出错时先看该任务的注释或日志。账户付款或预算拦截需要由构建仓所有者处理，再决定是否重跑。功能验证用已有安装包、本机模拟器或获准使用的真机，保持与发布构建分开。
 
 ## 安卓 APK
@@ -27,6 +30,7 @@
 - 用 PowerShell 7 运行脚本，默认使用 JDK 17、本机 Android 35 平台及 Build Tools 35.0.1。根据需要传入 `-SdkRoot`、`-JavaHome` 和 `-OutputApk`。默认产物是工作树下的 `output/心上铃.apk`，当前支持 Android 8.0（API 26）及以上。
 - 构建脚本使用当前 Windows 用户本地保存的发布密钥与 DPAPI 口令。维护已有安装时先确认原发布密钥可正常读取。换电脑或账户时先恢复同一密钥及受保护口令，保留现有签名证书以支持覆盖安装。
 - 用同一套 SDK 的 `apksigner verify --verbose --print-certs <APK>` 验签并和上一版比较证书。检查包名 `fun.royalgc.heartnote`、Android 版本号、APK 哈希和覆盖升级后的配对记录。若本次只发 iPhone IPA，沿用现有安卓包。
+- 安卓提供在一起的日子、今日吃饭打卡和小家门牌三个桌面小组件。支持固定小组件的桌面可以从 App 设置直接添加。HarmonyOS 7 经卓易通运行 APK 时，鸿蒙系统桌面的原生服务卡片需要独立的鸿蒙应用或元服务扩展。
 
 ```powershell
 pwsh -NoProfile -File android/build.ps1 -OutputApk ./output/HeartNote-Android-2.8.0.apk

@@ -31,7 +31,7 @@ jobs:
           mkdir -p "$bundle/HomeScene"
           cp server/web/home.html server/web/home*.js server/web/home.css server/web/home-*.webp "$bundle/HomeScene/"
           plutil -lint "$bundle/Info.plist"
-          for key in CFBundleShortVersionString CFBundleVersion; do
+          for key in CFBundleShortVersionString CFBundleVersion MinimumOSVersion; do
             /usr/libexec/PlistBuddy -c "Set :$key $(/usr/libexec/PlistBuddy -c "Print :$key" "$bundle/Info.plist")" "$widgets/Info.plist"
           done
           plutil -lint "$widgets/Info.plist" ios/HeartNote.entitlements ios/Widgets/HeartNoteWidgets.entitlements
@@ -47,7 +47,15 @@ jobs:
             ios/HeartWidgetSnapshot.swift ios/Widgets/*.swift -o "$widgets/HeartNoteWidgets"
           xcrun lipo "$bundle/HeartNote" -verify_arch arm64
           xcrun lipo "$widgets/HeartNoteWidgets" -verify_arch arm64
+          app_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Info.plist")"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$widgets/Info.plist")" = "$app_id.widgets"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$widgets/Info.plist")" = com.apple.widgetkit-extension
+          test -x "$widgets/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$widgets/Info.plist")"
+          app_group="$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' ios/HeartNote.entitlements)"
+          test -n "$app_group"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' ios/Widgets/HeartNoteWidgets.entitlements)" = "$app_group"
           xcrun vtool -show-build "$bundle/HeartNote"
+          xcrun vtool -show-build "$widgets/HeartNoteWidgets"
           (cd "$RUNNER_TEMP/ipa" && /usr/bin/zip -q -r "$GITHUB_WORKSPACE/ios-artifact/HeartNote-unsigned.ipa" Payload)
           /usr/bin/unzip -tq ios-artifact/HeartNote-unsigned.ipa
       - uses: actions/upload-artifact@v7.0.2

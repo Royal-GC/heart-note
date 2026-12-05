@@ -14,7 +14,6 @@ import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.Typeface;
-import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -22,15 +21,15 @@ import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.WindowInsets;
-import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
+import android.widget.Chronometer;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
@@ -45,7 +44,6 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 import org.json.JSONObject;
@@ -57,7 +55,8 @@ final class ChatView extends LinearLayout {
         void loadOlder();
         void messageMenu(JSONObject message);
         void choosePhoto();
-        void toggleRecording();
+        void startVoiceHold();
+        void finishVoiceHold(boolean keep);
         void discardVoice();
         void sendDraftVoice();
         void previewVoice();
@@ -94,20 +93,22 @@ final class ChatView extends LinearLayout {
     private final TextView[] quickButtons;
     private final Runnable finishMissFeedback = () -> showMissState("想你了", R.drawable.hn_heart);
     private final LinearLayout compose;
+    private final LinearLayout voiceCompose;
+    private final TextView holdToTalk;
+    private final Chronometer voiceClock;
     private final LinearLayout studio;
-    private final android.widget.Chronometer clock;
     private final TextView listen;
-    private final TextView voiceAction;
+    private final TextView sendVoiceButton;
+    private boolean voiceMode;
+    private boolean recording;
     private boolean reviewingVoice;
+    private boolean holdCancelled;
+    private boolean holdQualified;
+    private float voiceDownY;
+    private final Runnable startVoicePress = this::beginVoicePress;
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
-    private boolean keyboardVisible;
-    private boolean keyboardScrollStarted;
-    private int chatScrollState;
-    private boolean alignAfterKeyboardScroll;
-    private final Runnable scrollForKeyboard = () -> scrollToBottomForKeyboard(200);
-    private final Runnable alignForKeyboard = this::alignKeyboardBottom;
     private int listUpdate;
     private long peerRead;
     private int chatFont = 18;
@@ -154,7 +155,7 @@ final class ChatView extends LinearLayout {
         wallpaper.setAlpha(0.37f);
         wallpaper.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         conversation.addView(wallpaper, new FrameLayout.LayoutParams(-1, -1));
-        list = new ListView(context);
+        list = new ConversationList(context);
         list.setAdapter(adapter);
         list.setStackFromBottom(true);
         list.setDivider(null);
@@ -175,7 +176,6 @@ final class ChatView extends LinearLayout {
             }
         });
         list.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && keyboardVisible) cancelKeyboardAlignment();
             blankTap.onTouchEvent(event);
             return false;
         });
@@ -242,19 +242,37 @@ final class ChatView extends LinearLayout {
         studio.setGravity(Gravity.CENTER_VERTICAL);
         studio.setPadding(dp(8), dp(4), dp(6), dp(4));
         studio.setBackground(style.surface(BLUSH, 15, 0));
-        clock = new android.widget.Chronometer(context);
-        clock.setTextColor(WINE_INK);
-        clock.setFormat("录音  %s / 1:00");
-        studio.addView(clock, new LayoutParams(0, -2, 1));
         listen = style.button("试听", false, actions::previewVoice);
         studio.addView(listen, new LayoutParams(0, -2, 1));
         studio.addView(style.button("丢弃", false, actions::discardVoice));
-        voiceAction = style.button("完成", true, () -> {
-            if (reviewingVoice) actions.sendDraftVoice(); else actions.toggleRecording();
-        });
-        studio.addView(voiceAction);
+        sendVoiceButton = style.button("发送语音", true, actions::sendDraftVoice);
+        studio.addView(sendVoiceButton);
         studio.setVisibility(GONE);
         controls.addView(studio);
+
+        voiceCompose = new LinearLayout(context);
+        voiceCompose.setGravity(Gravity.CENTER_VERTICAL);
+        ImageButton keyboard = style.iconButton(R.drawable.hn_keyboard_down, "切换到键盘", this::showTextComposer);
+        voiceCompose.addView(keyboard, new LayoutParams(dp(44), dp(44)));
+        holdToTalk = style.button("按住说话", false, () -> showFeedback("按住录音，上滑取消"));
+        holdToTalk.setMinHeight(dp(44));
+        holdToTalk.setOnLongClickListener(view -> {
+            holdCancelled = false;
+            if (recording) actions.finishVoiceHold(true); else beginVoicePress();
+            return true;
+        });
+        holdToTalk.setOnTouchListener(this::handleVoicePress);
+        LayoutParams holdLayout = new LayoutParams(0, -2, 1);
+        holdLayout.leftMargin = dp(6);
+        voiceCompose.addView(holdToTalk, holdLayout);
+        voiceClock = new Chronometer(context);
+        voiceClock.setTextColor(WINE_INK);
+        voiceClock.setGravity(Gravity.CENTER);
+        voiceClock.setVisibility(GONE);
+        voiceCompose.addView(voiceClock, new LayoutParams(dp(53), dp(44)));
+        voiceCompose.setVisibility(GONE);
+        style.add(controls, voiceCompose, 5);
+
         compose = new LinearLayout(context);
         compose.setGravity(Gravity.CENTER_VERTICAL);
         ImageButton photo = style.iconButton(R.drawable.hn_photos, "发送照片", () -> {
@@ -264,7 +282,8 @@ final class ChatView extends LinearLayout {
         compose.addView(photo, new LayoutParams(dp(44), dp(44)));
         ImageButton record = style.iconButton(R.drawable.hn_mic, "录制语音", () -> {
             dismissKeyboard();
-            actions.toggleRecording();
+            voiceMode = true;
+            updateComposerMode();
         });
         compose.addView(record, new LayoutParams(dp(44), dp(44)));
         editor = new EditText(context);
@@ -313,8 +332,6 @@ final class ChatView extends LinearLayout {
         refreshSendButton();
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) {
-                chatScrollState = state;
-                if (state == SCROLL_STATE_IDLE && alignAfterKeyboardScroll) list.postOnAnimation(alignForKeyboard);
                 queueRead();
             }
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
@@ -322,7 +339,6 @@ final class ChatView extends LinearLayout {
                 queueRead();
             }
         });
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) observeKeyboardAnimation();
         requestFocus();
     }
 
@@ -382,6 +398,8 @@ final class ChatView extends LinearLayout {
             action.setEnabled(!sending);
             action.setAlpha(sending ? 0.6f : 1);
         }
+        holdToTalk.setEnabled(!sending);
+        sendVoiceButton.setEnabled(!sending);
         refreshSendButton();
     }
 
@@ -403,102 +421,6 @@ final class ChatView extends LinearLayout {
         } else finishMissFeedback.run();
     }
 
-    void keyboardVisible(boolean visible) {
-        if (keyboardVisible == visible) return;
-        keyboardVisible = visible;
-        if (visible) postOnAnimation(scrollForKeyboard);
-        else {
-            cancelKeyboardAlignment();
-            keyboardScrollStarted = false;
-        }
-    }
-
-    private void cancelKeyboardAlignment() {
-        keyboardScrollStarted = true;
-        alignAfterKeyboardScroll = false;
-        removeCallbacks(scrollForKeyboard);
-        list.removeCallbacks(alignForKeyboard);
-    }
-
-    private void observeKeyboardAnimation() {
-        setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
-            private WindowInsetsAnimation opening;
-
-            @Override public void onPrepare(WindowInsetsAnimation animation) {
-                if (!keyboardVisible && editorFocused() && (animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                    opening = animation;
-                }
-            }
-
-            @Override public WindowInsetsAnimation.Bounds onStart(WindowInsetsAnimation animation, WindowInsetsAnimation.Bounds bounds) {
-                if (animation == opening) {
-                    long duration = animation.getDurationMillis();
-                    scrollToBottomForKeyboard(duration > 0 ? (int) duration : 200);
-                }
-                return bounds;
-            }
-
-            @Override public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> animations) {
-                return insets;
-            }
-
-            @Override public void onEnd(WindowInsetsAnimation animation) {
-                if (animation == opening) {
-                    opening = null;
-                    if (alignAfterKeyboardScroll && chatScrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
-                        list.postOnAnimation(alignForKeyboard);
-                    }
-                }
-            }
-        });
-    }
-
-    private void scrollToBottomForKeyboard(int duration) {
-        if (keyboardScrollStarted || !editorFocused() || !isShown()) return;
-        keyboardScrollStarted = true;
-        removeCallbacks(scrollForKeyboard);
-        int latest = adapter.getCount() - 1;
-        if (latest < 0) return;
-        alignAfterKeyboardScroll = true;
-        View attached = latestVisibleRow();
-        if (attached != null) {
-            int overflow = bottomOverflow(attached);
-            if (overflow > 0) list.smoothScrollBy(overflow, duration);
-            return;
-        }
-        View lastRow = adapter.getView(latest, null, list);
-        int width = list.getWidth() - list.getPaddingLeft() - list.getPaddingRight();
-        lastRow.measure(MeasureSpec.makeMeasureSpec(Math.max(0, width), MeasureSpec.EXACTLY),
-                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
-        int offset = list.getHeight() - list.getPaddingTop() - list.getPaddingBottom() - lastRow.getMeasuredHeight();
-        list.smoothScrollToPositionFromTop(latest, offset, duration);
-    }
-
-    private void alignKeyboardBottom() {
-        if (!alignAfterKeyboardScroll || !keyboardVisible) return;
-        View lastRow = latestVisibleRow();
-        if (lastRow == null) return;
-        alignAfterKeyboardScroll = false;
-        // Reconcile any final inset or row-height change without starting another animation.
-        int overflow = bottomOverflow(lastRow);
-        int previous = Integer.MAX_VALUE;
-        while (overflow > 0 && overflow < previous) {
-            list.scrollListBy(overflow);
-            previous = overflow;
-            lastRow = latestVisibleRow();
-            if (lastRow == null) return;
-            overflow = bottomOverflow(lastRow);
-        }
-    }
-
-    private View latestVisibleRow() {
-        return list.getLastVisiblePosition() == adapter.getCount() - 1 ? list.getChildAt(list.getChildCount() - 1) : null;
-    }
-
-    private int bottomOverflow(View row) {
-        return row.getBottom() - list.getHeight() + list.getPaddingBottom();
-    }
-
     void dismissKeyboard() {
         getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(), 0);
         requestFocus();
@@ -513,29 +435,76 @@ final class ChatView extends LinearLayout {
     String draft() { return editor.getText().toString(); }
     boolean editorFocused() { return editor.hasFocus(); }
 
-    void setRecording(boolean active) {
-        reviewingVoice = false;
-        studio.setVisibility(active ? VISIBLE : GONE);
-        compose.setVisibility(active ? GONE : VISIBLE);
-        listen.setVisibility(GONE);
-        clock.setVisibility(VISIBLE);
-        clock.stop();
-        if (active) {
-            clock.setBase(android.os.SystemClock.elapsedRealtime());
-            clock.start();
+    private void showTextComposer() {
+        if (recording) actions.finishVoiceHold(false);
+        voiceMode = false;
+        updateComposerMode();
+        editor.requestFocus();
+        editor.post(() -> {
+            if (editor.hasFocus()) getContext().getSystemService(InputMethodManager.class).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+        });
+    }
+
+    private void updateComposerMode() {
+        studio.setVisibility(reviewingVoice ? VISIBLE : GONE);
+        voiceCompose.setVisibility(!reviewingVoice && voiceMode ? VISIBLE : GONE);
+        compose.setVisibility(!reviewingVoice && !voiceMode ? VISIBLE : GONE);
+    }
+
+    private void beginVoicePress() {
+        if (holdCancelled || reviewingVoice || !voiceMode || recording || sending) return;
+        holdQualified = true;
+        actions.startVoiceHold();
+    }
+
+    private boolean handleVoicePress(View view, MotionEvent event) {
+        if (!view.isEnabled()) return false;
+        switch (event.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                voiceDownY = event.getRawY();
+                holdCancelled = false;
+                holdQualified = false;
+                view.setPressed(true);
+                postDelayed(startVoicePress, 240);
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                holdCancelled = voiceDownY - event.getRawY() > dp(54);
+                if (recording) holdToTalk.setText(holdCancelled ? "松开取消" : "松开试听 · 上滑取消");
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(startVoicePress);
+                view.setPressed(false);
+                boolean released = event.getActionMasked() == MotionEvent.ACTION_UP;
+                if (recording) actions.finishVoiceHold(released && !holdCancelled);
+                else if (released && !holdCancelled && !holdQualified) view.performClick();
+                return true;
+            default:
+                return true;
         }
-        voiceAction.setText("完成");
+    }
+
+    void setRecording(boolean active) {
+        recording = active;
+        reviewingVoice = false;
+        holdToTalk.setText(active ? "松开试听 · 上滑取消" : "按住说话");
+        voiceClock.setVisibility(active ? VISIBLE : GONE);
+        if (active) {
+            voiceMode = true;
+            voiceClock.setBase(android.os.SystemClock.elapsedRealtime());
+            voiceClock.start();
+            holdToTalk.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        } else {
+            voiceClock.stop();
+        }
+        updateComposerMode();
     }
 
     void reviewVoice(long duration) {
         setRecording(false);
         reviewingVoice = true;
-        studio.setVisibility(VISIBLE);
-        compose.setVisibility(GONE);
-        clock.setVisibility(GONE);
-        listen.setVisibility(VISIBLE);
         listen.setText("▶  试听 · " + Math.max(1, duration / 1000) + " 秒");
-        voiceAction.setText("发送语音");
+        updateComposerMode();
     }
 
     void setPlayingVoice(long sequence) {
@@ -560,7 +529,7 @@ final class ChatView extends LinearLayout {
         if (adapter.getCount() == 0) return true;
         if (list.getLastVisiblePosition() != adapter.getCount() - 1) return false;
         int children = list.getChildCount();
-        return children == 0 || list.getChildAt(children - 1).getBottom() <= list.getHeight() + dp(78);
+        return children == 0 || list.getChildAt(children - 1).getBottom() <= list.getHeight() - list.getPaddingBottom() + dp(32);
     }
 
     private void goLatest() {
@@ -634,6 +603,34 @@ final class ChatView extends LinearLayout {
     }
 
     private int dp(int amount) { return style.dp(amount); }
+
+    private final class ConversationList extends ListView {
+        ConversationList(Context context) { super(context); }
+
+        @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+            View newest = getChildAt(getChildCount() - 1);
+            boolean pinned = oldHeight > 0 && newest != null && getLastVisiblePosition() == adapter.getCount() - 1
+                    && newest.getBottom() <= oldHeight - getPaddingBottom() + dp(32);
+            super.onSizeChanged(width, height, oldWidth, oldHeight);
+            // Layout against the new viewport immediately so the keyboard owns the transition.
+            if (pinned && height != oldHeight) {
+                setSelectionFromTop(getLastVisiblePosition(), height - getPaddingTop() - getPaddingBottom() - newest.getHeight());
+            }
+        }
+    }
+
+    private static int messageIcon(String kind, String caption) {
+        if ("miss".equals(kind)) return R.drawable.hn_heart;
+        if ("goodnight".equals(kind)) return R.drawable.quick_moon;
+        if (!"note".equals(kind)) return 0;
+        switch (caption) {
+            case "想你了": return R.drawable.hn_heart;
+            case "在干嘛": return R.drawable.hn_chat;
+            case "工作中": return R.drawable.quick_work;
+            case "晚安啦": return R.drawable.quick_moon;
+            default: return 0;
+        }
+    }
 
     private static ZonedDateTime timestamp(JSONObject message) {
         try {
@@ -776,7 +773,11 @@ final class ChatView extends LinearLayout {
             if (removed) bubble.setBackground(style.surface(Color.TRANSPARENT, 17, 0));
             body.setTextSize(chatFont);
             body.setTextColor(removed ? wallpaperText : mine ? Color.WHITE : miss ? WINE_INK : INK);
-            body.setText((miss ? "♥  " : "") + HeartApi.caption(message));
+            String caption = HeartApi.caption(message);
+            body.setText(caption);
+            int icon = messageIcon(message.optString("kind"), caption);
+            body.setCompoundDrawablePadding(icon == 0 ? 0 : dp(5));
+            body.setCompoundDrawablesRelative(icon == 0 ? null : style.icon(icon, 18, mine ? Color.WHITE : WINE), null, null, null);
             body.setTypeface(miss ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             if ("voice".equals(message.optString("kind"))) bindVoice(message);
             JSONObject photo = message.optJSONObject("photo");

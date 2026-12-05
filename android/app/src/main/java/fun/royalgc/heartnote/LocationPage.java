@@ -5,45 +5,34 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.location.Address;
 import android.location.Geocoder;
-import android.location.Location;
-import android.location.LocationListener;
-import android.location.LocationManager;
 import android.net.Uri;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 import java.util.List;
 import java.util.LinkedHashSet;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
 
-final class LocationPage extends ScrollView implements LocationListener {
+final class LocationPage extends ScrollView {
     static final int REQUEST_PERMISSION = 57;
-    // Keep writes and revocations ordered even when Android recreates the Activity.
     private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
     private static final ExecutorService ADDRESSES = Executors.newSingleThreadExecutor();
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("M月d日 HH:mm", Locale.CHINA)
             .withZone(ZoneId.systemDefault());
     private final Activity activity;
     private final HeartStyle style;
-    private final LocationManager manager;
-    private final SharedPreferences prefs;
+    private final LocationSharing sharing;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final TextView position;
     private final TextView coordinates;
@@ -52,16 +41,14 @@ final class LocationPage extends ScrollView implements LocationListener {
     private final TextView openMap;
     private final TextView detail;
     private final TextView toggle;
+    private final TextView background;
     private final LinearLayout settings;
     private String session = "";
-    private String key = "";
     private boolean foreground;
     private boolean viewing;
-    private boolean listening;
-    private boolean clearing;
     private boolean fetching;
     private boolean destroyed;
-    private long lastFix;
+    private long request;
     private double peerLat, peerLon;
     private String addressPoint = "";
     private String address = "";
@@ -71,8 +58,7 @@ final class LocationPage extends ScrollView implements LocationListener {
         super(activity);
         this.activity = activity;
         style = new HeartStyle(activity);
-        prefs = HeartApi.settings(activity);
-        manager = activity.getSystemService(LocationManager.class);
+        sharing = LocationSharing.get(activity);
         setBackgroundColor(HeartStyle.PAPER);
         LinearLayout page = style.column();
         int margin = style.dp(16);
@@ -84,7 +70,10 @@ final class LocationPage extends ScrollView implements LocationListener {
         title.setCompoundDrawables(style.icon(R.drawable.hn_location, 18, HeartStyle.WINE), null, null, null);
         title.setCompoundDrawablePadding(style.dp(6));
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView refresh = style.compactButton("刷新", false, () -> { if (!session.isEmpty() && !fetching) fetch(); });
+        TextView refresh = style.compactButton("刷新", false, () -> {
+            sharing.refresh();
+            if (!session.isEmpty() && !fetching) fetch();
+        });
         refresh.setMinWidth(style.dp(48));
         heading.addView(refresh);
         style.add(page, heading, 0);
@@ -108,6 +97,8 @@ final class LocationPage extends ScrollView implements LocationListener {
         style.add(settings, detail, 6);
         toggle = style.button("", false, this::changePermission);
         style.add(settings, toggle, 9);
+        background = style.button("", false, this::changeBackground);
+        style.add(settings, background, 7);
         refreshSettings();
     }
 
@@ -120,142 +111,78 @@ final class LocationPage extends ScrollView implements LocationListener {
     }
 
     LinearLayout settings() { return settings; }
-    private boolean allowed() { return !key.isEmpty() && prefs.getBoolean(key, false); }
-    private boolean pendingClear() { return !key.isEmpty() && prefs.getBoolean(key + "-clear", false); }
-    private boolean granted() {
-        return activity.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                || activity.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
-    }
-
     void updateSession(String token, boolean active, boolean pageShown) {
         if (destroyed || session.equals(token) && foreground == active && viewing == pageShown) return;
-        if (!session.equals(token)) {
-            stopListening();
+        boolean changed = !session.equals(token);
+        boolean fresh = changed || !foreground || !viewing && pageShown;
+        if (changed) {
             session = token;
-            key = token.isEmpty() ? "" : "location-" + UUID.nameUUIDFromBytes(token.getBytes(StandardCharsets.UTF_8));
+            request++;
+            fetching = false;
             clearPeer(token.isEmpty() ? "配对后可查看对方的位置" : "正在读取位置…");
         }
         foreground = active;
         viewing = pageShown;
         if (!viewing) preview.clearPoint();
         preview.setActive(active && pageShown);
-        if (!active) stopListening();
-        else if (allowed() && !granted()) disable();
+        sharing.configure(token, active, fresh);
         tick();
     }
 
     private void changePermission() {
         if (session.isEmpty()) return;
-        if (allowed()) {
-            disable();
+        if (sharing.allowed()) {
+            sharing.setSharing(false);
             tick();
             return;
         }
         new AlertDialog.Builder(activity).setTitle("允许对方查看我的位置？")
                 .setMessage("开启后，使用心上铃期间会更新你的位置，供" + MainActivity.PEER_NAME + "查看。关闭会清除已上传的位置。")
                 .setNegativeButton("取消", null).setPositiveButton("允许", (dialog, button) -> {
-                    if (granted()) enable();
+                    if (sharing.granted()) enable();
                     else activity.requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
                             Manifest.permission.ACCESS_COARSE_LOCATION}, REQUEST_PERMISSION);
                 }).show();
     }
 
+    private void changeBackground() {
+        if (!sharing.allowed()) return;
+        if (sharing.backgroundAllowed()) {
+            sharing.setBackground(false);
+            tick();
+            return;
+        }
+        new AlertDialog.Builder(activity).setTitle("切到后台后继续更新位置？")
+                .setMessage("开启后，切到后台或锁屏时仍可更新位置，供" + MainActivity.PEER_NAME
+                        + "查看。你可以在这里或从系统通知停止后台更新。")
+                .setNegativeButton("取消", null).setPositiveButton("开启", (dialog, button) -> {
+                    sharing.setBackground(true);
+                    tick();
+                }).show();
+    }
+
     void permissionResult() {
-        if (granted() && !session.isEmpty()) enable();
+        if (sharing.granted() && !session.isEmpty()) enable();
         else Toast.makeText(activity, "本机定位未开启，仍可查看对方的位置", Toast.LENGTH_SHORT).show();
     }
 
     private void enable() {
-        prefs.edit().putBoolean(key, true).remove(key + "-clear").apply();
+        sharing.setSharing(true);
         tick();
-    }
-
-    private void disable() {
-        prefs.edit().putBoolean(key, false).putBoolean(key + "-clear", true).apply();
-        stopListening();
-        clearRemote();
-        refreshSettings();
     }
 
     private void tick() {
         main.removeCallbacks(tick);
-        if (destroyed || session.isEmpty() || !foreground) {
-            refreshSettings();
-            return;
-        }
-        if (pendingClear()) clearRemote();
-        if (allowed() && granted()) startListening();
+        if (!destroyed && !session.isEmpty() && foreground) sharing.recheck();
+        refreshSettings();
+        if (destroyed || session.isEmpty() || !foreground) return;
         if (viewing && !fetching) fetch();
-        refreshSettings();
-        if (viewing || allowed() || pendingClear()) main.postDelayed(tick, 20000);
-    }
-
-    private void startListening() {
-        if (listening || manager == null) return;
-        for (String provider : new String[]{LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER}) {
-            try {
-                if (manager.isProviderEnabled(provider)) {
-                    manager.requestLocationUpdates(provider, 15000, 0, this, Looper.getMainLooper());
-                    listening = true;
-                }
-            } catch (IllegalArgumentException | SecurityException ignored) {
-                // Approximate-only permission can still use the network provider.
-            }
-        }
-    }
-
-    private void stopListening() {
-        if (listening) manager.removeUpdates(this);
-        listening = false;
-        lastFix = 0;
-    }
-
-    @Override public void onLocationChanged(Location fix) {
-        long now = SystemClock.elapsedRealtime();
-        if (!foreground || !allowed() || !granted() || !fix.hasAccuracy() || fix.getAccuracy() < 0
-                || now - fix.getElapsedRealtimeNanos() / 1_000_000 > 120000
-                || lastFix != 0 && now - lastFix < 12000) return;
-        lastFix = now;
-        String credential = session, consent = key;
-        NETWORK.execute(() -> {
-            if (!prefs.getBoolean(consent, false)) return;
-            try {
-                JSONObject body = new JSONObject().put("lat", fix.getLatitude()).put("lon", fix.getLongitude())
-                        .put("accuracy", (double) fix.getAccuracy());
-                HeartApi.request("/location", credential, body);
-            } catch (Exception ignored) {
-                // A fresh foreground fix will retry this update.
-            }
-        });
-    }
-
-    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
-    @Override public void onProviderEnabled(String provider) {}
-    @Override public void onProviderDisabled(String provider) {
-        stopListening();
-        if (foreground && allowed() && granted()) startListening();
-        refreshSettings();
-    }
-
-    private void clearRemote() {
-        if (clearing || !pendingClear()) return;
-        clearing = true;
-        String credential = session, consent = key;
-        NETWORK.execute(() -> {
-            try {
-                if (prefs.getBoolean(consent + "-clear", false)) {
-                    HeartApi.request("/location", credential, new JSONObject().put("sharing", false));
-                    prefs.edit().remove(consent + "-clear").apply();
-                }
-            } catch (Exception ignored) {
-                // Keep the revocation across process death and retry when online.
-            }
-            main.post(() -> { clearing = false; if (!destroyed) refreshSettings(); });
-        });
+        if (viewing || sharing.allowed() || sharing.pendingClear()) main.postDelayed(tick, 20_000);
     }
 
     private void fetch() {
         String credential = session;
+        long reading = ++request;
         fetching = true;
         NETWORK.execute(() -> {
             JSONObject peer = null;
@@ -265,9 +192,18 @@ final class LocationPage extends ScrollView implements LocationListener {
             JSONObject entry = peer;
             String message = error;
             main.post(() -> {
+                if (destroyed || reading != request) return;
                 fetching = false;
-                if (destroyed || !session.equals(credential) || !foreground || !viewing) return;
-                if (entry == null) { clearPeer(message.isEmpty() ? "对方还没有位置记录" : message); return; }
+                if (!session.equals(credential) || !foreground || !viewing) return;
+                if (entry == null) {
+                    if (message.isEmpty() || openMap.getVisibility() != VISIBLE) {
+                        clearPeer(message.isEmpty() ? "对方还没有位置记录" : message);
+                    } else {
+                        preview.showPoint(peerLat, peerLon);
+                        if (!when.getText().toString().endsWith(message)) when.append(" · " + message);
+                    }
+                    return;
+                }
                 try {
                     peerLat = entry.getDouble("lat");
                     peerLon = entry.getDouble("lon");
@@ -340,6 +276,19 @@ final class LocationPage extends ScrollView implements LocationListener {
     }
 
     private void map() {
+        Uri amap = Uri.parse("androidamap://viewMap").buildUpon()
+                .appendQueryParameter("sourceApplication", "heart-note")
+                .appendQueryParameter("poiname", MainActivity.PEER_NAME + "的位置")
+                .appendQueryParameter("lat", String.format(Locale.US, "%.7f", peerLat))
+                .appendQueryParameter("lon", String.format(Locale.US, "%.7f", peerLon))
+                .appendQueryParameter("dev", "1")
+                .build();
+        try {
+            activity.startActivity(new Intent(Intent.ACTION_VIEW, amap).setPackage("com.autonavi.minimap"));
+            return;
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            // Other map apps can handle the platform's geo URI.
+        }
         String point = String.format(Locale.US, "%.7f,%.7f", peerLat, peerLon);
         Uri target = Uri.parse("geo:" + point + "?q=" + Uri.encode(point + "(" + MainActivity.PEER_NAME + ")"));
         try { activity.startActivity(new Intent(Intent.ACTION_VIEW, target)); }
@@ -349,17 +298,24 @@ final class LocationPage extends ScrollView implements LocationListener {
     }
 
     private void refreshSettings() {
+        boolean allowed = sharing.allowed();
         toggle.setEnabled(!session.isEmpty());
-        toggle.setText(allowed() ? "关闭并清除我的位置" : "允许对方查看我的位置");
-        detail.setText(session.isEmpty() ? "配对后可开启本机定位。" : pendingClear() ? "已停止定位，联网后将清除上次位置。"
-                : allowed() ? (listening || !foreground ? "本机已允许，仅在使用心上铃时更新。" : "本机定位服务未开启。")
-                : "仅在你允许后，使用心上铃时才会更新本机位置。");
+        toggle.setText(allowed ? "关闭并清除我的位置" : "允许对方查看我的位置");
+        background.setVisibility(allowed ? VISIBLE : GONE);
+        background.setText(sharing.backgroundAllowed() ? "停止后台位置更新" : "允许后台位置更新");
+        String detailText = "仅在你允许后，心上铃才会更新本机位置。";
+        if (session.isEmpty()) detailText = "配对后可开启本机定位。";
+        else if (sharing.pendingClear()) detailText = "已停止定位，联网后将清除上次位置。";
+        else if (allowed && sharing.inBackgroundMode()) detailText = "切到后台后也会更新本机位置。";
+        else if (allowed && sharing.listening()) detailText = "使用心上铃时会更新本机位置。";
+        else if (allowed) detailText = "正在等待系统定位服务。";
+        detail.setText(detailText);
     }
 
     void destroy() {
         destroyed = true;
         preview.clearPoint();
-        stopListening();
+        if (foreground) sharing.configure(session, false, false);
         main.removeCallbacks(tick);
     }
 }

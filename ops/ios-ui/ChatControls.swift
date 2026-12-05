@@ -73,9 +73,6 @@ final class ChatControls: XCTestCase {
             if result != .completed { attachKeyboardSurface(app, name: "latest") }
             XCTAssertEqual(result, .completed, "The most recent timestamp must be visible above the input")
         }
-        conversation.swipeDown()
-        conversation.swipeDown()
-        XCTAssertFalse(dated.isHittable)
         input.tap()
         assertKeyboardAtLatest()
         let done = app.buttons["chat.dismissKeyboard"]
@@ -88,10 +85,26 @@ final class ChatControls: XCTestCase {
         waitForDismissal(keyboard, in: app, after: "first-blank-tap")
         XCTAssertFalse(done.exists)
         XCTAssertEqual(input.value as? String, "12345\n67890")
+        XCTAssertFalse(dated.isHittable, "Dismissing the keyboard should preserve the history position")
         input.tap()
-        assertKeyboardAtLatest()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertFalse(dated.isHittable, "Reopening the keyboard should preserve the history position")
         conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65)).tap()
         waitForDismissal(keyboard, in: app, after: "second-blank-tap")
+        XCTAssertFalse(dated.isHittable)
+    }
+
+    func testTappingVoiceSwitchDoesNotStartRecording() {
+        let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
+        app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
+        app.launch()
+        let voice = app.buttons["录制语音"]
+        XCTAssertTrue(voice.waitForExistence(timeout: 20))
+        voice.tap()
+        XCTAssertTrue(app.buttons["按住说话"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["结束录音"].exists)
+        app.buttons["切换到键盘"].tap()
+        XCTAssertTrue(app.textViews["chat.draft"].waitForExistence(timeout: 5))
     }
 
     func testQuickActionsSendAndPreserveDraft() throws {

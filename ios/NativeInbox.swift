@@ -95,7 +95,7 @@ enum HeartNativeSession {
     }
 }
 
-private struct NativeError: LocalizedError {
+struct NativeError: LocalizedError {
     let status: Int
     let code: String
     var errorDescription: String? {
@@ -193,6 +193,8 @@ private struct NativeState: Decodable {
     let version: Int
     let retractionVersion: Int?
     let peerRead: Int?
+    let ownRead: Int?
+    let unread: Int?
     let peerTyping: Bool?
     let anniversary: String?
 }
@@ -228,6 +230,14 @@ private func caption(_ kind: String, _ text: String) -> String {
     }
 }
 
+private struct ChatRowFrames: PreferenceKey {
+    static let defaultValue: [Int: CGRect] = [:]
+
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, current in current })
+    }
+}
+
 @MainActor private final class NativeInboxModel: ObservableObject {
     @Published var token = ""
     @Published var invite: String?
@@ -254,6 +264,7 @@ private func caption(_ kind: String, _ text: String) -> String {
     private var lastWidgetRead = Date.distantPast
     private var quickRetries: [String: String] = [:]
     var api: NativeAPI { NativeAPI(token: token) }
+    var unread: Int { max(0, roomState?.unread ?? 0) }
 
     func importSession() {
         let stored = UserDefaults.standard.string(forKey: HeartNativeSession.tokenKey) ?? ""
@@ -261,6 +272,8 @@ private func caption(_ kind: String, _ text: String) -> String {
         guard stored != token else { return }
         polling?.cancel()
         polling = nil
+        reading?.cancel()
+        reading = nil
         let previous = token
         if !previous.isEmpty {
             clearWidgetSnapshot()
@@ -277,16 +290,17 @@ private func caption(_ kind: String, _ text: String) -> String {
 
     func foreground(_ enabled: Bool) {
         active = enabled
-        if enabled { begin(); refreshWidgets(force: true) }
+        if enabled { begin(); scheduleRead(); refreshWidgets(force: true) }
         else {
             polling?.cancel(); polling = nil; typingChanged("")
+            reading?.cancel(); reading = nil
             widgetRefresh?.cancel()
             widgetRefresh = nil
         }
     }
 
     func refreshWidgets(force: Bool = false) {
-        guard active, paired, !token.isEmpty else { return }
+        guard active, paired, !token.isEmpty, HeartWidgetSnapshotStore.canShare else { return }
         if !force && (widgetRefresh != nil || Date().timeIntervalSince(lastWidgetRead) < 60) { return }
         widgetRefresh?.cancel()
         widgetGeneration += 1
@@ -322,17 +336,26 @@ private func caption(_ kind: String, _ text: String) -> String {
     }
 
     func visible(_ item: NativeMessage) {
-        guard !item.mine, item.seq > nextRead else { return }
+        guard active, !item.mine, item.kind != "retracted", item.seq > nextRead else { return }
         nextRead = item.seq
-        reading?.cancel()
+        scheduleRead()
+    }
+
+    private func scheduleRead() {
+        guard active, paired, reading == nil, nextRead > visibleRead else { return }
         let connection = api
         reading = Task {
             try? await Task.sleep(nanoseconds: 200_000_000)
-            guard !Task.isCancelled, connection.token == token, nextRead > visibleRead else { return }
+            guard !Task.isCancelled, connection.token == token else { return }
+            guard nextRead > visibleRead else { reading = nil; return }
             let seq = nextRead
-            if let result: NativeState = try? await connection.json("/state", ["read": seq]) {
-                if token == connection.token { visibleRead = max(visibleRead, seq); merge(result) }
-            }
+            let result: NativeState? = try? await connection.json("/state", ["read": seq])
+            guard !Task.isCancelled, token == connection.token else { return }
+            reading = nil
+            guard let result = result else { return }
+            visibleRead = max(visibleRead, seq)
+            merge(result)
+            scheduleRead()
         }
     }
 
@@ -441,7 +464,8 @@ private func caption(_ kind: String, _ text: String) -> String {
                 guard !Task.isCancelled, token == connection.token else { return }
                 cursor = max(cursor, result.messages.last?.seq ?? 0)
                 if let older = result.hasOlder { hasOlder = older }
-                merge(result.messages); merge(result.state)
+                merge(result.state); merge(result.messages)
+                scheduleRead()
                 refreshWidgets()
                 while retractionVersion < (result.state.retractionVersion ?? 0) {
                     let history: NativeRetractions = try await connection.json("/retractions?after=\(retractionVersion)")
@@ -461,7 +485,8 @@ private func caption(_ kind: String, _ text: String) -> String {
                 UserDefaults.standard.removeObject(forKey: HeartNativeSession.tokenKey)
                 clearWidgetSnapshot()
                 nativePhotoThumbs.removeAllObjects()
-                token = ""; invite = nil; paired = false; messages = []; polling = nil
+                reading?.cancel(); reading = nil
+                token = ""; invite = nil; paired = false; messages = []; polling = nil; roomState = nil
                 status = error.localizedDescription
                 Task { await NativePhotoCache.shared.removeSession(connection.token) }
                 return
@@ -487,7 +512,9 @@ private func caption(_ kind: String, _ text: String) -> String {
     }
 
     private func merge(_ state: NativeState) {
-        if state.version >= (roomState?.version ?? 0) { roomState = state }
+        guard state.version >= (roomState?.version ?? 0) else { return }
+        visibleRead = max(visibleRead, state.ownRead ?? 0)
+        roomState = state
     }
 }
 
@@ -513,6 +540,9 @@ struct HeartNativeRoot: View {
     @AppStorage("heart-note-push-status-message") private var pushMessage = ""
     @State private var lockScreenStatus = ""
     @State private var voiceDraft: (bytes: Data, duration: Int)?
+    @State private var voiceMode = false
+    @State private var voiceCancelled = false
+    @State private var voiceFeedback = ""
     @State private var quoted: NativeMessage?
     @State private var removal: NativeMessage?
     @State private var selected: PickRequest?
@@ -554,13 +584,19 @@ struct HeartNativeRoot: View {
         .task { model.importSession(); readWallpaper() }
         .onChange(of: phase) { value in
             model.foreground(value == .active)
+            if value == .active { requestChatNotifications() }
             location.configure(token: model.paired ? model.token : "", active: value == .active)
             if value == .background { composing = false; audio.cancel() }
         }
         .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
+        .onChange(of: tab) { _ in requestChatNotifications() }
+        .onChange(of: model.paired) { _ in requestChatNotifications() }
         .onChange(of: model.paired) { location.configure(token: $0 ? model.token : "", active: phase == .active) }
         .onOpenURL { url in if url.scheme == "heartnote" && url.host == "inbox" { tab = .chat } }
-        .onAppear { openWidget(lifecycle.widgetLink) }
+        .onAppear {
+            location.configure(token: model.paired ? model.token : "", active: phase == .active)
+            openWidget(lifecycle.widgetLink)
+        }
         .onChange(of: lifecycle.widgetLink) { openWidget($0) }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.sessionChanged)) { _ in model.importSession() }
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("heart-note-open-chat"))) { _ in
@@ -586,6 +622,11 @@ struct HeartNativeRoot: View {
         .confirmationDialog("撤回这条消息？", isPresented: Binding(get: { removal != nil }, set: { if !$0 { removal = nil } }), titleVisibility: .visible) {
             if let item = removal { Button("撤回", role: .destructive) { Task { await model.retract(item) } } }
         }
+    }
+
+    private func requestChatNotifications() {
+        guard phase == .active, model.paired, tab == .chat else { return }
+        NotificationCenter.default.post(name: AppDelegate.requestPush, object: nil, userInfo: ["manual": false])
     }
 
     private func openWidget(_ link: HeartWidgetLink?) {
@@ -625,10 +666,21 @@ struct HeartNativeRoot: View {
                     .frame(maxWidth: .infinity, minHeight: 50)
                     .foregroundColor(tab == destination ? berry : muted)
                     .background(tab == destination ? blush : Color.clear, in: RoundedRectangle(cornerRadius: 15))
+                    .overlay(alignment: .top) {
+                        if destination == .chat, model.unread > 0 {
+                            Text(model.unread > 99 ? "99+" : String(model.unread))
+                                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                                .foregroundColor(.white).padding(.horizontal, 4).frame(minWidth: 17, minHeight: 17)
+                                .background(berry, in: Capsule()).offset(x: 23, y: 1)
+                                .accessibilityHidden(true).allowsHitTesting(false)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("tab." + destination.symbol)
+                .accessibilityLabel(destination == .chat && model.unread > 0
+                                    ? "聊天，\(model.unread) 条未读消息" : destination.rawValue)
                 .accessibilityAddTraits(tab == destination ? .isSelected : [])
             }
         }
@@ -712,14 +764,20 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private var chatMessages: some View {
+    private func chatMessages(loadOlder: @escaping () -> Void) -> some View {
         LazyVStack(spacing: spacing) {
-            if model.hasOlder { Button("查看更早的消息") { Task { await model.older() } }.font(.caption).buttonStyle(.bordered) }
+            if model.hasOlder { Button("查看更早的消息", action: loadOlder).font(.caption).buttonStyle(.bordered) }
             if model.messages.isEmpty {
                 Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
             }
             ForEach(model.messages, id: \.seq) { item in
-                bubble(item).id(item.seq).onAppear { if tab == .chat { model.visible(item) } }
+                bubble(item).id(item.seq).background {
+                    if !item.mine && item.kind != "retracted" && !model.revoked.contains(item.seq) {
+                        GeometryReader { row in
+                            Color.clear.preference(key: ChatRowFrames.self, value: [item.seq: row.frame(in: .named("chatViewport"))])
+                        }
+                    }
+                }
             }
         }.padding(12)
     }
@@ -729,37 +787,52 @@ struct HeartNativeRoot: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    @ViewBuilder private var chatConversation: some View {
-        if #available(iOS 18.0, *) {
-            ScrollView { chatMessages }
-                .modifier(HeartChatBottomPosition(focused: composing, latest: model.messages.last?.seq))
-        } else {
+    private var chatConversation: some View {
+        GeometryReader { viewport in
             ScrollViewReader { proxy in
                 ScrollView {
                     VStack(spacing: 0) {
-                        chatMessages
+                        chatMessages {
+                            guard let oldest = model.messages.first?.seq else { return }
+                            chatScroll.keepReadingHistory()
+                            Task {
+                                await model.older()
+                                if let first = model.messages.first?.seq, first < oldest {
+                                    proxy.scrollTo(oldest, anchor: .top)
+                                }
+                            }
+                        }
                         Color.clear.frame(height: 1).id("bottom")
-                    }.background { HeartChatScrollAnchor(scroll: chatScroll).allowsHitTesting(false) }
+                    }
+                    .frame(minHeight: viewport.size.height, alignment: .bottom)
+                    .background { HeartChatScrollAnchor(scroll: chatScroll).allowsHitTesting(false) }
                 }
-                .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
+                .coordinateSpace(name: "chatViewport")
+                .onPreferenceChange(ChatRowFrames.self) { rows in
+                    markVisibleChatRows(rows, viewport: viewport.size)
+                }
+                .onAppear {
+                    chatScroll.jumpToLatest()
+                    proxy.scrollTo("bottom", anchor: .bottom)
+                }
                 .onChange(of: model.messages.last?.seq) { _ in
-                    DispatchQueue.main.async {
-                        withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                }
-                .onChange(of: composing) { focused in
-                    if focused {
-                        withAnimation(.easeInOut(duration: 0.26)) { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
-                }
-                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-                    DispatchQueue.main.async {
-                        guard composing else { return }
-                        if !chatScroll.settleAtBottom() { proxy.scrollTo("bottom", anchor: .bottom) }
-                    }
+                    guard chatScroll.followsLatest || model.messages.last?.mine == true else { return }
+                    chatScroll.jumpToLatest()
+                    proxy.scrollTo("bottom", anchor: .bottom)
                 }
             }
         }
+    }
+
+    private func markVisibleChatRows(_ rows: [Int: CGRect], viewport: CGSize) {
+        guard tab == .chat, phase == .active else { return }
+        let visible = CGRect(origin: .zero, size: viewport)
+        var latest = 0
+        for (seq, frame) in rows {
+            let overlap = visible.intersection(frame)
+            if frame.height > 0 && !overlap.isNull && overlap.height >= min(64, frame.height / 2) { latest = max(latest, seq) }
+        }
+        if latest > 0, let item = model.messages.last(where: { $0.seq == latest }) { model.visible(item) }
     }
 
     private func quickChatButton<Icon: View>(_ text: String, identifier: String, @ViewBuilder icon: () -> Icon) -> some View {
@@ -814,7 +887,7 @@ struct HeartNativeRoot: View {
                         .buttonStyle(.bordered)
                 } else {
                     HStack(spacing: 6) {
-                        if !revoked && item.kind == "miss" { HeartGlyph(name: "heart", size: 18) }
+                        if !revoked { quickMessageIcon(item) }
                         Text(revoked ? "消息已撤回" : caption(item.kind, item.text)).font(.system(size: fontSize))
                             .textSelection(.enabled)
                     }
@@ -832,11 +905,26 @@ struct HeartNativeRoot: View {
             .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(outgoing ? berry : outlineColor).allowsHitTesting(false) }
             .contextMenu {
                 if !revoked {
-                    Button { quoted = item; composing = true } label: { Label("引用", systemImage: "arrowshape.turn.up.left") }
+                    Button {
+                        quoted = item
+                        if voiceDraft == nil && !audio.recording { voiceMode = false; composing = true }
+                    } label: { Label("引用", systemImage: "arrowshape.turn.up.left") }
                     if item.mine { Button(role: .destructive) { removal = item } label: { Label("撤回", systemImage: "arrow.uturn.backward") } }
                 }
             }
             if !item.mine { Spacer(minLength: 44) }
+        }
+    }
+
+    @ViewBuilder private func quickMessageIcon(_ item: NativeMessage) -> some View {
+        if item.kind == "miss" || (item.kind == "note" && item.text == "想你了") {
+            HeartGlyph(name: "heart", size: 18)
+        } else if item.kind == "goodnight" || (item.kind == "note" && item.text == "晚安啦") {
+            Image(systemName: "moon").font(.system(size: 17)).accessibilityHidden(true)
+        } else if item.kind == "note" && item.text == "在干嘛" {
+            HeartGlyph(name: "chat", size: 18)
+        } else if item.kind == "note" && item.text == "工作中" {
+            Image(systemName: "briefcase").font(.system(size: 17)).accessibilityHidden(true)
         }
     }
 
@@ -849,18 +937,7 @@ struct HeartNativeRoot: View {
                     Button { self.quoted = nil } label: { HeartGlyph(name: "close", size: 19) }.accessibilityLabel("取消引用")
                 }
             }
-            if audio.recording {
-                HStack(spacing: 10) {
-                    Image(systemName: "waveform.circle.fill").font(.title2).foregroundColor(berry)
-                    TimelineView(.periodic(from: audio.started, by: 1)) { tick in
-                        let elapsed = max(0, min(60, Int(tick.date.timeIntervalSince(audio.started))))
-                        Text(String(format: "%02d / 60 秒", elapsed)).font(.subheadline.monospacedDigit())
-                    }
-                    Spacer()
-                    Button("取消") { audio.cancel() }
-                    Button("完成") { audio.finish() }.buttonStyle(.borderedProminent)
-                }.padding(8).background(blush, in: RoundedRectangle(cornerRadius: 14))
-            } else if let clip = voiceDraft {
+            if let clip = voiceDraft {
                 HStack {
                     Button { try? audio.play(clip.bytes) } label: {
                         Label("试听 · \(max(1, clip.duration / 1000)) 秒", systemImage: "play.fill")
@@ -876,6 +953,8 @@ struct HeartNativeRoot: View {
                         }
                     }.buttonStyle(.borderedProminent)
                 }.padding(8).background(blush, in: RoundedRectangle(cornerRadius: 14)).disabled(model.sending)
+            } else if voiceMode {
+                voiceComposer
             } else {
             HStack(spacing: 5) {
                 Menu {
@@ -883,7 +962,9 @@ struct HeartNativeRoot: View {
                     Button { openPicker(.chat, camera: true) } label: { Label("拍照", systemImage: "camera") }
                 } label: { composerIcon("photos") }.accessibilityLabel("发送照片")
                 Button {
-                    recordVoice()
+                    dismissChatKeyboard()
+                    voiceFeedback = ""
+                    voiceMode = true
                 } label: { composerIcon("mic") }
                     .accessibilityLabel("录制语音").disabled(model.sending)
                 ZStack(alignment: .leading) {
@@ -906,6 +987,44 @@ struct HeartNativeRoot: View {
         .overlay(alignment: .top) { Rectangle().fill(outlineColor).frame(height: 1) }
     }
 
+    private var voiceComposer: some View {
+        HStack(spacing: 6) {
+            Button {
+                audio.cancel()
+                voiceMode = false
+                composing = true
+            } label: {
+                Image(systemName: "keyboard").font(.system(size: 21)).frame(width: 44, height: 44)
+                    .foregroundColor(berry).background(blush, in: RoundedRectangle(cornerRadius: 14))
+            }.buttonStyle(.plain).accessibilityLabel("切换到键盘")
+            HStack(spacing: 8) {
+                Text(voiceHoldLabel).font(.subheadline.weight(.semibold))
+                if audio.recording {
+                    TimelineView(.periodic(from: audio.started, by: 1)) { tick in
+                        Text("\(max(0, min(60, Int(tick.date.timeIntervalSince(audio.started))))) 秒").font(.caption.monospacedDigit())
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .foregroundColor(berry).background(blush, in: RoundedRectangle(cornerRadius: 14))
+            .overlay {
+                HeartVoiceHold(began: startVoiceHold, changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityLabel(audio.recording ? "结束录音" : "按住说话")
+            .accessibilityAction { if audio.recording { finishVoiceHold(true) } else { startVoiceHold() } }
+            .accessibilityAction(named: Text("取消录音")) { finishVoiceHold(false) }
+            .disabled(model.sending)
+        }
+    }
+
+    private var voiceHoldLabel: String {
+        if audio.recording { return voiceCancelled ? "松开取消" : "松开试听 · 上滑取消" }
+        return voiceFeedback.isEmpty ? "按住说话" : voiceFeedback
+    }
+
     private func composerIcon(_ symbol: String) -> some View {
         HeartGlyph(name: symbol, size: 21).frame(width: 44, height: 44)
             .foregroundColor(berry).background(blush, in: RoundedRectangle(cornerRadius: 14)).contentShape(Rectangle())
@@ -923,17 +1042,30 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func recordVoice() {
-        composing = false
-        Task {
-            do {
-                try await audio.start { bytes, duration in
-                    if let bytes = bytes, let duration = duration {
-                        voiceDraft = (bytes, duration)
-                    } else { model.status = "录音太短或无法读取，请再录一次。" }
-                }
-            } catch { model.status = error.localizedDescription }
+    private func startVoiceHold() {
+        guard voiceMode, !model.sending, !audio.recording else { return }
+        voiceCancelled = false
+        voiceFeedback = ""
+        guard NativeAudio.hasPermission else {
+            Task {
+                let allowed = await NativeAudio.authorize()
+                guard voiceMode && tab == .chat else { return }
+                voiceFeedback = allowed ? "按住说话" : "请在系统设置中允许麦克风"
+            }
+            return
         }
+        do {
+            try audio.start { bytes, duration in
+                if let bytes = bytes, let duration = duration { voiceDraft = (bytes, duration) }
+                else { voiceFeedback = "录音太短，请按住说话" }
+            }
+            if audio.recording { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        } catch { model.status = error.localizedDescription }
+    }
+
+    private func finishVoiceHold(_ keep: Bool) {
+        voiceCancelled = false
+        audio.finish(cancelled: !keep)
     }
 
     private var photos: some View {
@@ -962,7 +1094,8 @@ struct HeartNativeRoot: View {
                 anniversaryCard
                 HeartLocationSettings(model: location)
                 chatAppearance
-                permissions
+                widgetGuide
+                reminders
             }.padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 8)
         }
     }
@@ -1042,7 +1175,7 @@ struct HeartNativeRoot: View {
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(berry.opacity(0.15)) }
     }
 
-    private var permissions: some View {
+    private var reminders: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 7) { HeartGlyph(name: "bell"); Text("锁屏消息提醒").font(.headline) }
             if !lockScreenStatus.isEmpty { Text(lockScreenStatus).font(.footnote).foregroundColor(muted) }
@@ -1052,17 +1185,6 @@ struct HeartNativeRoot: View {
             } label: { Text("开启 iPhone 消息提醒") }.buttonStyle(.bordered)
             if !pushMessage.isEmpty { Text(pushMessage).font(.subheadline) }
             HeartNotificationFallback()
-            Divider()
-            Label("系统权限", systemImage: "slider.horizontal.3").font(.headline)
-            Button { Task {
-                let allowed = await NativeAudio.authorize()
-                model.status = allowed ? "麦克风权限已开启。" : "请在系统设置中允许麦克风。"
-            } } label: { Label("麦克风权限", systemImage: "mic") }
-            Button { Task {
-                let allowed = await cameraPermission()
-                model.status = allowed ? "相机权限已开启。" : "请在系统设置中允许相机。"
-            } } label: { Label("相机权限", systemImage: "camera") }
-            Button("打开系统设置") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
         }.task(id: phase) {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             switch settings.authorizationStatus {
@@ -1073,6 +1195,26 @@ struct HeartNativeRoot: View {
             default: lockScreenStatus = "此 iPhone 尚未授权消息通知。"
             }
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(card, in: RoundedRectangle(cornerRadius: 18))
+            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
+    }
+
+    private var widgetGuide: some View {
+        let extensionBundle = Bundle.main.builtInPlugInsURL?.appendingPathComponent("HeartNoteWidgets.appex")
+        let executable = extensionBundle.flatMap { Bundle(url: $0)?.executableURL }
+        return DisclosureGroup {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("回到主屏幕，长按空白处，在添加小组件中搜索「心上铃」。可选纪念日、吃饭打卡和小家门牌。")
+                if executable == nil {
+                    Text("此安装包缺少小组件扩展。请用完整版 IPA 覆盖安装，签名时保留小组件扩展。")
+                } else if !HeartWidgetSnapshotStore.canShare {
+                    Text("当前签名无法共享数据。请为心上铃和小组件使用同一签名团队，并加入同一 App Group。")
+                }
+            }.font(.footnote).foregroundColor(muted).padding(.top, 8)
+        } label: {
+            Label("iPhone 小组件", systemImage: "square.grid.2x2").font(.headline)
+        }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(card, in: RoundedRectangle(cornerRadius: 18))
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
     }
@@ -1309,9 +1451,12 @@ private struct NativeRemotePhoto: View {
     private var player: AVAudioPlayer?
     private var completion: ((Data?, Int?) -> Void)?
     private(set) var started = Date()
-    private var attempt = UUID()
     func stopPlayback() { player?.stop() }
-    private var preparing = false
+
+    static var hasPermission: Bool {
+        if #available(iOS 17, *) { return AVAudioApplication.shared.recordPermission == .granted }
+        return AVAudioSession.sharedInstance().recordPermission == .granted
+    }
 
     static func authorize() async -> Bool {
         await withCheckedContinuation { continuation in
@@ -1320,14 +1465,8 @@ private struct NativeRemotePhoto: View {
         }
     }
 
-    func start(_ result: @escaping (Data?, Int?) -> Void) async throws {
-        guard !recording, !preparing else { return }
-        let ticket = UUID()
-        attempt = ticket
-        preparing = true
-        defer { preparing = false }
-        guard await Self.authorize() else { throw NSError(domain: "HeartNote", code: 1, userInfo: [NSLocalizedDescriptionKey: "请在系统设置中允许麦克风。"]) }
-        guard attempt == ticket else { return }
+    func start(_ result: @escaping (Data?, Int?) -> Void) throws {
+        guard !recording, Self.hasPermission else { return }
         player?.stop()
         let session = AVAudioSession.sharedInstance()
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension("m4a")
@@ -1350,7 +1489,7 @@ private struct NativeRemotePhoto: View {
         }
     }
 
-    func cancel() { attempt = UUID(); stopPlayback(); finish(cancelled: true) }
+    func cancel() { stopPlayback(); finish(cancelled: true) }
 
     func finish(cancelled: Bool = false) {
         guard let device = recorder else { return }
@@ -1370,7 +1509,10 @@ private struct NativeRemotePhoto: View {
     }
 
     nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
-        DispatchQueue.main.async { [weak self] in self?.finish(cancelled: !flag) }
+        DispatchQueue.main.async { [weak self, weak recorder] in
+            guard let recorder = recorder, self?.recorder === recorder else { return }
+            self?.finish(cancelled: !flag)
+        }
     }
 
     func play(_ bytes: Data) throws {
@@ -1533,12 +1675,6 @@ private struct NativeMealScreen: View {
                 .accessibilityLabel(label + "照片")
             if canEdit {
                 photo
-                    .overlay(alignment: .bottomTrailing) {
-                        Text("长按编辑").font(.caption2.weight(.semibold)).foregroundColor(.white)
-                            .padding(.horizontal, 6).padding(.vertical, 3)
-                            .background(Color.black.opacity(0.55), in: Capsule()).padding(5)
-                            .allowsHitTesting(false).accessibilityHidden(true)
-                    }
                     .contextMenu {
                         Button("重新拍照") { choose(slot, entry.id, entry.date, true) }
                         Button("从相册选照片") { choose(slot, entry.id, entry.date, false) }

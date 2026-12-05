@@ -5,17 +5,18 @@ import WebKit
 
 @main
 final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-    private static let requestPush = Notification.Name("heart-note-request-native-push")
+    static let requestPush = Notification.Name("heart-note-request-native-push")
     private static let pushStatus = Notification.Name("heart-note-native-push-status")
     private var observer: NSObjectProtocol?
     private var sessionObserver: NSObjectProtocol?
-    private var explicitlyRequested = false
+    private var checkingPermission = false
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let notifications = UNUserNotificationCenter.current()
         notifications.delegate = self
-        observer = NotificationCenter.default.addObserver(forName: Self.requestPush, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.authorizePush() }
+        observer = NotificationCenter.default.addObserver(forName: Self.requestPush, object: nil, queue: .main) { [weak self] event in
+            let manual = event.userInfo?["manual"] as? Bool ?? true
+            Task { @MainActor in self?.authorizePush(manual: manual) }
         }
         sessionObserver = NotificationCenter.default.addObserver(forName: HeartNativeSession.sessionChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.registerIfAuthorized() }
@@ -32,26 +33,32 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
         }
     }
 
-    private func authorizePush() {
-        explicitlyRequested = true
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound]) { granted, error in
-            DispatchQueue.main.async {
-                if granted && error == nil {
-                    self.report("通知权限已允许，正在连接苹果推送。")
+    @MainActor private func authorizePush(manual: Bool) {
+        guard !checkingPermission else { return }
+        checkingPermission = true
+        Task {
+            defer { checkingPermission = false }
+            let center = UNUserNotificationCenter.current()
+            let settings = await center.notificationSettings()
+            switch settings.authorizationStatus {
+            case .notDetermined:
+                if (try? await center.requestAuthorization(options: [.alert, .badge, .sound])) == true {
+                    report("正在连接苹果推送。")
                     UIApplication.shared.registerForRemoteNotifications()
-                } else {
-                    self.report("通知未获授权，可以在 iPhone 系统设置中开启。")
+                } else if manual {
+                    report("通知未获授权，可以在 iPhone 系统设置中开启。")
                 }
+            case .authorized, .provisional, .ephemeral:
+                UIApplication.shared.registerForRemoteNotifications()
+            default:
+                if manual { report("请在 iPhone 系统设置中允许心上铃发送通知。") }
             }
         }
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         let token = UserDefaults.standard.string(forKey: "heart-note-native-token") ?? ""
-        guard !token.isEmpty else {
-            if explicitlyRequested { report("完成配对后再开启消息通知。") }
-            return
-        }
+        guard !token.isEmpty else { return }
         let device = deviceToken.map { String(format: "%02x", $0) }.joined()
         let environment = apnsEnvironment()
         Task { @MainActor in
@@ -65,15 +72,18 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
                     "topic": Bundle.main.bundleIdentifier ?? "fun.royalgc.heartnote"
                 ])
                 let (_, response) = try await URLSession.shared.data(for: request)
-                if (response as? HTTPURLResponse)?.statusCode == 200 {
+                guard token == UserDefaults.standard.string(forKey: HeartNativeSession.tokenKey) else { return }
+                switch (response as? HTTPURLResponse)?.statusCode {
+                case 200:
                     let settings = await UNUserNotificationCenter.current().notificationSettings()
-                    report(settings.lockScreenSetting == .enabled && settings.authorizationStatus == .authorized
-                           ? "已连接苹果推送，已允许锁定屏幕提醒。"
-                           : "已连接苹果推送。请在系统设置的通知中允许锁定屏幕提醒。")
-                } else if (response as? HTTPURLResponse)?.statusCode == 503 {
-                    report("系统通知权限已开启，服务器的苹果推送密钥尚未配置。")
-                } else { report("通知注册失败，请检查签名和配对状态。") }
-            } catch { report("连接不到通知服务，请稍后再试。") }
+                    report(settings.lockScreenSetting == .enabled ? "已连接苹果推送，已允许锁屏提醒。"
+                           : "已连接苹果推送。可在系统通知设置中开启锁屏提醒。")
+                case 503:
+                    report("服务器尚未配置苹果推送密钥。可在下方连接主屏幕提醒。")
+                default:
+                    report("苹果推送注册失败，请稍后再试。")
+                }
+            } catch { report("暂时无法连接苹果推送。") }
         }
     }
 
@@ -87,7 +97,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        report("当前签名未能连接苹果推送。可使用下方的主屏幕提醒。")
+        report("苹果推送注册失败。请检查签名是否支持推送，或连接下方的主屏幕提醒。")
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,

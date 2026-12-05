@@ -13,78 +13,129 @@ struct HeartGlyph: View {
     }
 }
 
-/// Keeps the keyboard transition anchored to the actual scrolling view as its inset changes.
 @MainActor
 final class HeartChatScroll: ObservableObject {
-    weak var anchor: UIView?
+    private weak var scroll: UIScrollView?
+    private var observations: [NSKeyValueObservation] = []
+    private var alignmentQueued = false
+    private(set) var followsLatest = true
 
-    func settleAtBottom() -> Bool {
-        var ancestor = anchor?.superview
-        while let view = ancestor {
-            if let scroll = view as? UIScrollView, scroll.window != nil {
-                scroll.layoutIfNeeded()
-                let insets = scroll.adjustedContentInset
-                let y = max(-insets.top, scroll.contentSize.height + insets.bottom - scroll.bounds.height)
-                if abs(scroll.contentOffset.y - y) > 0.5 {
-                    scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: y), animated: false)
-                }
-                return true
+    func attach(from marker: UIView) {
+        var parent = marker.superview
+        while parent != nil && !(parent is UIScrollView) { parent = parent?.superview }
+        guard let view = parent as? UIScrollView, scroll !== view else { return }
+        scroll = view
+        followsLatest = true
+        observations = [
+            view.observe(\.bounds, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue?.size != change.newValue?.size else { return }
+                MainActor.assumeIsolated { self?.queueAlignment() }
+            },
+            view.observe(\.contentSize) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.queueAlignment() }
+            },
+            view.observe(\.contentInset) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.queueAlignment() }
+            },
+            view.observe(\.contentOffset) { [weak self] view, _ in
+                MainActor.assumeIsolated { self?.trackInteraction(in: view) }
             }
-            ancestor = view.superview
+        ]
+        queueAlignment()
+    }
+
+    func jumpToLatest() {
+        followsLatest = true
+        queueAlignment()
+    }
+
+    func keepReadingHistory() { followsLatest = false }
+
+    private func bottom(in view: UIScrollView) -> CGFloat {
+        let insets = view.adjustedContentInset
+        return max(-insets.top, view.contentSize.height + insets.bottom - view.bounds.height)
+    }
+
+    private func trackInteraction(in view: UIScrollView) {
+        if view.isDragging || view.isDecelerating {
+            followsLatest = bottom(in: view) - view.contentOffset.y <= 32
         }
-        return false
+    }
+
+    private func queueAlignment() {
+        guard followsLatest, !alignmentQueued else { return }
+        alignmentQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return }
+            self.alignmentQueued = false
+            guard self.followsLatest, let view = self.scroll, view.window != nil,
+                  !view.isDragging, !view.isDecelerating else { return }
+            let y = self.bottom(in: view)
+            if abs(view.contentOffset.y - y) > 0.5 {
+                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: y), animated: false)
+            }
+        }
     }
 }
 
 struct HeartChatScrollAnchor: UIViewRepresentable {
     let scroll: HeartChatScroll
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+    func makeUIView(context: Context) -> Marker {
+        let view = Marker()
         view.isUserInteractionEnabled = false
-        scroll.anchor = view
+        view.scroll = scroll
         return view
     }
 
-    func updateUIView(_ view: UIView, context: Context) { scroll.anchor = view }
+    func updateUIView(_ view: Marker, context: Context) { scroll.attach(from: view) }
+
+    final class Marker: UIView {
+        weak var scroll: HeartChatScroll?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { scroll?.attach(from: self) }
+        }
+    }
 }
 
-/// A bottom-edge scroll position stays attached during the keyboard's viewport resize.
-@available(iOS 18.0, *)
-struct HeartChatBottomPosition: ViewModifier {
-    let focused: Bool
-    let latest: Int?
-    @State private var position = ScrollPosition(edge: .bottom)
-    @State private var atBottom = false
-    @State private var openingKeyboard = false
+struct HeartVoiceHold: UIViewRepresentable {
+    var began: () -> Void
+    var changed: (Bool) -> Void
+    var ended: (Bool) -> Void
 
-    func body(content: Content) -> some View {
-        content
-            .scrollPosition($position)
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.visibleRect.maxY >= geometry.contentSize.height - 2
-            } action: { _, nearBottom in
-                atBottom = nearBottom
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
+        press.minimumPressDuration = 0.24
+        press.allowableMovement = 25
+        view.addGestureRecognizer(press)
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) { context.coordinator.owner = self }
+
+    final class Coordinator: NSObject {
+        var owner: HeartVoiceHold
+        private var startY: CGFloat = 0
+
+        init(_ owner: HeartVoiceHold) { self.owner = owner }
+
+        @objc func handle(_ press: UILongPressGestureRecognizer) {
+            let y = press.location(in: nil).y
+            switch press.state {
+            case .began:
+                startY = y
+                owner.began()
+            case .changed: owner.changed(startY - y > 54)
+            case .ended: owner.ended(startY - y <= 54)
+            case .cancelled: owner.ended(false)
+            default: break
             }
-            .onChange(of: latest) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) { position.scrollTo(edge: .bottom) }
-            }
-            .onChange(of: focused) { _, active in
-                openingKeyboard = active
-                if active {
-                    withAnimation(.easeInOut(duration: 0.26)) { position.scrollTo(edge: .bottom) }
-                }
-            }
-            .onScrollPhaseChange { _, next in
-                if next == .interacting { openingKeyboard = false }
-            }
-            .task(id: focused) {
-                guard focused else { return }
-                try? await Task.sleep(nanoseconds: 420_000_000)
-                guard !Task.isCancelled, openingKeyboard else { return }
-                openingKeyboard = false
-                if !atBottom { position.scrollTo(edge: .bottom) }
-            }
+        }
     }
 }
 

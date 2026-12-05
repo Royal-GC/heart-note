@@ -1,5 +1,6 @@
 package fun.royalgc.heartnote;
 
+import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.app.job.JobInfo;
 import android.app.job.JobParameters;
@@ -67,6 +68,35 @@ public abstract class HeartWidgets extends AppWidgetProvider {
         @Override Card card() { return Card.HOME_CARD; }
     }
 
+    static void offerPin(Context context) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        if (manager == null || !manager.isRequestPinAppWidgetSupported()) {
+            showLauncherGuide(context);
+            return;
+        }
+        Card[] cards = Card.values();
+        String[] names = new String[cards.length];
+        for (int index = 0; index < cards.length; index++) names[index] = cards[index].title;
+        new AlertDialog.Builder(context).setTitle("添加桌面小组件")
+                .setItems(names, (dialog, selection) -> {
+                    ComponentName provider = new ComponentName(context, cards[selection].provider);
+                    try {
+                        if (manager.requestPinAppWidget(provider, null, null)) return;
+                    } catch (IllegalStateException unavailable) {
+                        // The launcher may no longer accept a request from this activity.
+                    }
+                    showLauncherGuide(context);
+                })
+                .setNeutralButton("手动添加", (dialog, which) -> showLauncherGuide(context))
+                .setNegativeButton("取消", null).show();
+    }
+
+    private static void showLauncherGuide(Context context) {
+        new AlertDialog.Builder(context).setTitle("桌面小组件")
+                .setMessage("长按桌面空白处，从小组件列表找到心上铃。")
+                .setPositiveButton("好", null).show();
+    }
+
     @Override public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
         render(context, manager, ids, card(), snapshot(context));
         requestRefresh(context);
@@ -78,6 +108,7 @@ public abstract class HeartWidgets extends AppWidgetProvider {
 
     private static boolean hasWidgets(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        if (manager == null) return false;
         for (Card card : Card.values()) {
             if (card.ids(context, manager).length > 0) return true;
         }
@@ -112,6 +143,7 @@ public abstract class HeartWidgets extends AppWidgetProvider {
 
     private static void renderAll(Context context) {
         AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        if (manager == null) return;
         JSONObject data = snapshot(context);
         for (Card card : Card.values()) render(context, manager, card.ids(context, manager), card, data);
     }

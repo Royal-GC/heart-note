@@ -65,21 +65,29 @@ struct HeartWidgetSnapshot: Codable, Equatable {
 enum HeartWidgetSnapshotStore {
     static let suite = "group.fun.royalgc.heartnote"
     private static let key = "heart-widget-snapshot-v1"
+    static var canShare: Bool {
+        FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) != nil
+    }
+
+    private static var sharedDefaults: UserDefaults? {
+        guard canShare else { return nil }
+        return UserDefaults(suiteName: suite)
+    }
 
     static func read() -> HeartWidgetSnapshot? {
-        guard let bytes = UserDefaults(suiteName: suite)?.data(forKey: key) else { return nil }
+        guard let bytes = sharedDefaults?.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(HeartWidgetSnapshot.self, from: bytes)
     }
 
     @discardableResult static func write(_ value: HeartWidgetSnapshot) -> Bool {
-        guard read() != value, let defaults = UserDefaults(suiteName: suite),
+        guard let defaults = sharedDefaults, read() != value,
               let bytes = try? JSONEncoder().encode(value) else { return false }
         defaults.set(bytes, forKey: key)
         return true
     }
 
     @discardableResult static func clear() -> Bool {
-        guard let defaults = UserDefaults(suiteName: suite), defaults.object(forKey: key) != nil else { return false }
+        guard let defaults = sharedDefaults, defaults.object(forKey: key) != nil else { return false }
         defaults.removeObject(forKey: key)
         return true
     }

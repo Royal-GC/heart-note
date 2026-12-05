@@ -873,6 +873,9 @@ class Store:
             """
             SELECT room.state_version, room.retraction_version, room.anniversary, self.read_seq AS own_read, COALESCE(peer.read_seq, 0) AS peer_read,
                    COALESCE(peer.typing_until, 0) AS peer_typing_until,
+                   (SELECT COUNT(*) FROM messages
+                    WHERE room_id = room.id AND sender_id = peer.id
+                          AND seq > self.read_seq AND kind <> 'retracted') AS unread,
                    (SELECT MIN(typing_until) FROM members
                     WHERE room_id = room.id AND typing_until > 0) AS next_expiry
             FROM rooms AS room
@@ -891,6 +894,7 @@ class Store:
             "version": row["state_version"],
             "retractionVersion": row["retraction_version"],
             "peerRead": row["peer_read"], "ownRead": row["own_read"],
+            "unread": row["unread"],
             "peerTyping": row["peer_typing_until"] > now,
             "anniversary": row["anniversary"],
         }

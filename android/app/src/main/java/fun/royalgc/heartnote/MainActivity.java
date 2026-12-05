@@ -174,6 +174,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private TextView anniversaryValue;
     private TextView anniversaryEdit;
     private final TextView[] tabs = new TextView[5];
+    private TextView chatBadge;
+    private int chatUnread;
     private int selectedTab;
     private Bitmap customWallpaper;
     private File privatePhotoToSave;
@@ -412,9 +414,23 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             item.setMinHeight(dp(50));
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
             if (index > 0) cell.leftMargin = dp(5);
-            navigation.addView(item, cell);
+            if (tab == TAB_CHAT) {
+                FrameLayout slot = new FrameLayout(this);
+                slot.addView(item, new FrameLayout.LayoutParams(-1, -2));
+                chatBadge = style.label("", 10, Color.WHITE);
+                chatBadge.setGravity(Gravity.CENTER);
+                chatBadge.setMinWidth(dp(17));
+                chatBadge.setPadding(dp(4), 0, dp(4), 0);
+                chatBadge.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+                chatBadge.setBackground(style.selection(WINE, 10, 0));
+                chatBadge.setTranslationX(dp(23));
+                chatBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                slot.addView(chatBadge, new FrameLayout.LayoutParams(-2, dp(17), Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+                navigation.addView(slot, cell);
+            } else navigation.addView(item, cell);
             tabs[index] = item;
         }
+        updateChatBadge(chatUnread);
         shell.addView(navigation);
         albums = new AlbumsPage(this, this, albumSection);
         pagesHost.addView(albums, new FrameLayout.LayoutParams(-1, -1));
@@ -442,7 +458,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 navigation.setVisibility(visibility);
                 separator.setVisibility(visibility);
             }
-            if (chat != null) chat.keyboardVisible(typing && selectedTab == TAB_CHAT);
         });
     }
 
@@ -654,10 +669,21 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         long updatedRead = state.optLong("peerRead");
         boolean readChanged = peerRead != updatedRead;
         peerRead = updatedRead;
+        readSaved = Math.max(readSaved, state.optLong("ownRead"));
+        updateChatBadge(Math.max(0, state.optInt("unread")));
+        if (chatUnread == 0) BellService.clearLetter(this);
         peerTyping = state.optBoolean("peerTyping");
         String date = state.isNull("anniversary") ? "" : state.optString("anniversary");
         anniversary = date.isEmpty() ? null : LocalDate.parse(date);
         return readChanged;
+    }
+
+    private void updateChatBadge(int unread) {
+        chatUnread = unread;
+        if (chatBadge == null) return;
+        chatBadge.setText(unread > 99 ? "99+" : String.valueOf(unread));
+        chatBadge.setVisibility(unread > 0 ? View.VISIBLE : View.GONE);
+        tabs[TAB_CHAT].setContentDescription(unread > 0 ? "聊天，" + unread + " 条未读消息" : "聊天");
     }
 
     private void offerBackgroundReminders() {
@@ -712,6 +738,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         anniversary = null;
         nextRead = 0;
         readSaved = 0;
+        updateChatBadge(0);
         history.clear();
         thumbnails.evictAll();
         loadingPhotos.clear();
@@ -945,6 +972,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         add(reminders, button("Android 通知设置", false, this::openNotificationSettings), 7);
         add(options, reminders, 12);
         add(options, locationPage.settings(), 12);
+        add(options, button("添加桌面小组件", false, () -> HeartWidgets.offerPin(this)), 12);
         return scroll;
     }
 
@@ -1879,17 +1907,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
     }
 
-    @Override public void toggleRecording() {
-        if (recorder != null) {
-            finishRecording(true);
-            return;
-        }
-        if (!resumed || chat == null || sending || voiceDraftFile != null) return;
+    @Override public void startVoiceHold() {
+        if (!resumed || chat == null || sending || recorder != null || voiceDraftFile != null) return;
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQUEST_MIC);
             return;
         }
         startRecording();
+    }
+
+    @Override public void finishVoiceHold(boolean keep) {
+        finishRecording(keep);
     }
 
     private void startRecording() {
@@ -2458,7 +2486,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     @Override public void read(long seq) {
-        BellService.clearLetter(this);
+        if (!resumed || selectedTab != TAB_CHAT) return;
         nextRead = Math.max(nextRead, seq);
         scheduleRead();
     }
@@ -2628,7 +2656,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (request == LocationPage.REQUEST_PERMISSION) locationPage.permissionResult();
         if (request == 22 && canNotify()) enableBell();
         if (request == REQUEST_MIC && chat != null) {
-            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) main.post(this::startRecording);
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) chat.showFeedback("已开启麦克风，按住说话");
             else chat.showFeedback("开启麦克风权限后就能发送语音");
         }
     }
