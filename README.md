@@ -11,6 +11,7 @@
 | 2.6.x–2.7.x | 延续 APK、IPA 分别构建的方式。iPhone 构建开始随包放入小家场景与共享图标，发布前曾并行跑模拟器回归。主仓 macOS Actions 后来出现账单或额度拦截，旧私有构建仓 `Chaochao-yes/heart-note-ios-build` 产出过 IPA 与模拟器报告。 |
 | 2.8.0 | 安卓 `versionCode=14`，iPhone `CFBundleVersion=16`。iPhone 加入 WidgetKit 扩展，必须与主 App 同包并对齐版本。当前 iPhone 发布改用已授权的私有构建仓 `Chaochao-test/heart-note111`，一次手动构建完整 IPA。 |
 | 2.8.1 | 安卓 `versionCode=15`，iPhone `CFBundleVersion=17`。聊天未读数使用服务端已有的已读进度。位置后台更新由设备用户单独开启。 |
+| 2.8.2 | 安卓 `versionCode=16`，iPhone `CFBundleVersion=18`。键盘展开时保留底部导航，四种快捷消息统一用浅紫气泡；前台其他页面的新消息走系统通知，角标跟随已读进度。 |
 
 ## iPhone 完整 IPA
 
@@ -20,7 +21,7 @@
 
 真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。需要使用桌面组件时，让两侧的签名都包含 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。签名工具需保留 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和三种桌面组件跳转；IPA 构建成功仅表示已生成可签名的包。
 
-iPhone 的原生锁屏通知还依赖主 App 签名携带推送权限，并在生产服务器配置与该签名团队匹配的 APNs 密钥。设置里的主屏幕提醒可单独配对使用，聊天标签的未读数在 App 内独立更新。
+iPhone 前台提醒、声音和图标角标使用系统通知权限，可从 App 的消息提醒设置开启。安卓桌面是否显示数字角标取决于桌面启动器的支持。
 
 工作流出错时先看该任务的注释或日志。账户付款或预算拦截需要由构建仓所有者处理，再决定是否重跑。功能验证用已有安装包、本机模拟器或获准使用的真机，保持与发布构建分开。
 

@@ -585,6 +585,7 @@ class Store:
             )
             if attachment is not None:
                 self.save_attachment(db, room_id, seq, client_id, kind, attachment)
+            self.bump_state_version(db, room_id)
             published = db.execute(
                 MESSAGE_QUERY + " WHERE message.room_id = ? AND message.seq = ?", (room_id, seq)
             ).fetchone()

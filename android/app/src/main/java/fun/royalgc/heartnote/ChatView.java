@@ -3,6 +3,7 @@ package fun.royalgc.heartnote;
 import static fun.royalgc.heartnote.HeartStyle.BLUSH;
 import static fun.royalgc.heartnote.HeartStyle.CARD;
 import static fun.royalgc.heartnote.HeartStyle.INK;
+import static fun.royalgc.heartnote.HeartStyle.LAVENDER;
 import static fun.royalgc.heartnote.HeartStyle.LINE;
 import static fun.royalgc.heartnote.HeartStyle.MUTED;
 import static fun.royalgc.heartnote.HeartStyle.PAPER;
@@ -74,6 +75,8 @@ final class ChatView extends LinearLayout {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.SIMPLIFIED_CHINESE);
     private static final DateTimeFormatter SHORT_DATE = DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE);
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE);
+    private static final int SHORTCUT_INK = 0xFF693C70;
+    private static final int SHORTCUT_BORDER = 0xFFD9BDD9;
 
     private final HeartStyle style;
     private final Actions actions;
@@ -439,10 +442,13 @@ final class ChatView extends LinearLayout {
         if (recording) actions.finishVoiceHold(false);
         voiceMode = false;
         updateComposerMode();
-        editor.requestFocus();
-        editor.post(() -> {
-            if (editor.hasFocus()) getContext().getSystemService(InputMethodManager.class).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
-        });
+        if (editor.requestFocus()) {
+            editor.post(() -> {
+                if (editor.isShown() && editor.hasFocus()) {
+                    getContext().getSystemService(InputMethodManager.class).showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+                }
+            });
+        }
     }
 
     private void updateComposerMode() {
@@ -762,24 +768,27 @@ final class ChatView extends LinearLayout {
             if (showDay) day.setText(dayLabel(currentTime.toLocalDate()));
 
             boolean mine = message.optBoolean("mine");
-            boolean miss = "miss".equals(message.optString("kind"));
-            boolean removed = "retracted".equals(message.optString("kind"));
+            String kind = message.optString("kind");
+            String caption = HeartApi.caption(message);
+            int icon = messageIcon(kind, caption);
+            boolean shortcut = icon != 0;
+            boolean removed = "retracted".equals(kind);
+            boolean outgoing = mine && !shortcut;
             aligned.setGravity(mine ? Gravity.END : Gravity.START);
             int maxText = Math.min(dp(480), Math.max(dp(104), (list.getWidth() - dp(32)) * 79 / 100 - dp(24)));
             body.setMaxWidth(maxText);
             quoted.setMaxWidth(maxText);
             bubble.setMinimumWidth(dp(mine ? 110 : 78));
-            bubble.setBackground(style.surface(mine ? WINE : miss ? BLUSH : CARD, 17, mine ? 0 : LINE));
-            if (removed) bubble.setBackground(style.surface(Color.TRANSPARENT, 17, 0));
+            int fill = removed ? Color.TRANSPARENT : shortcut ? LAVENDER : outgoing ? WINE : CARD;
+            int stroke = removed || outgoing ? 0 : shortcut ? SHORTCUT_BORDER : LINE;
+            bubble.setBackground(style.surface(fill, 17, stroke));
             body.setTextSize(chatFont);
-            body.setTextColor(removed ? wallpaperText : mine ? Color.WHITE : miss ? WINE_INK : INK);
-            String caption = HeartApi.caption(message);
+            body.setTextColor(removed ? wallpaperText : shortcut ? SHORTCUT_INK : outgoing ? Color.WHITE : INK);
             body.setText(caption);
-            int icon = messageIcon(message.optString("kind"), caption);
-            body.setCompoundDrawablePadding(icon == 0 ? 0 : dp(5));
-            body.setCompoundDrawablesRelative(icon == 0 ? null : style.icon(icon, 18, mine ? Color.WHITE : WINE), null, null, null);
-            body.setTypeface(miss ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
-            if ("voice".equals(message.optString("kind"))) bindVoice(message);
+            body.setCompoundDrawablePadding(shortcut ? dp(5) : 0);
+            body.setCompoundDrawablesRelative(shortcut ? style.icon(icon, 18, SHORTCUT_INK) : null, null, null, null);
+            body.setTypeface(shortcut ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            if ("voice".equals(kind)) bindVoice(message);
             JSONObject photo = message.optJSONObject("photo");
             String id = photo == null || removed ? "" : photo.optString("id");
             boolean changedPhoto = !id.equals(imageId);
@@ -805,15 +814,15 @@ final class ChatView extends LinearLayout {
             JSONObject reply = message.optJSONObject("reply");
             quoted.setVisibility(reply == null ? GONE : VISIBLE);
             if (reply != null) {
-                quoted.setBackground(style.surface(mine ? 0x29FFFFFF : 0xFFF6E4E4, 8, 0));
-                quoted.setTextColor(mine ? Color.WHITE : WINE_INK);
+                quoted.setBackground(style.surface(outgoing ? 0x29FFFFFF : 0xFFF6E4E4, 8, 0));
+                quoted.setTextColor(outgoing ? Color.WHITE : WINE_INK);
                 quoted.setText((reply.optBoolean("mine") ? "我" : "对方") + "  ·  " + HeartApi.caption(reply));
             }
 
             String time = currentTime == null ? "" : currentTime.format(TIME);
             String receipt = mine && !removed ? (message.optLong("seq") <= peerRead ? "已读" : "已发送") : "";
             meta.setText(time + (time.isEmpty() || receipt.isEmpty() ? "" : "  ·  ") + receipt);
-            meta.setTextColor(removed ? wallpaperText : mine ? 0xFFF7DCE7 : MUTED);
+            meta.setTextColor(removed ? wallpaperText : outgoing ? 0xFFF7DCE7 : MUTED);
             meta.setVisibility(time.isEmpty() && receipt.isEmpty() ? GONE : VISIBLE);
         }
     }

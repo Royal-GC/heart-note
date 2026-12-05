@@ -94,7 +94,7 @@ final class ChatControls: XCTestCase {
         XCTAssertFalse(dated.isHittable)
     }
 
-    func testTappingVoiceSwitchDoesNotStartRecording() {
+    func testSwitchingVoiceAndKeyboardKeepsNavigationVisible() {
         let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
         app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
         app.launch()
@@ -105,6 +105,12 @@ final class ChatControls: XCTestCase {
         XCTAssertFalse(app.buttons["结束录音"].exists)
         app.buttons["切换到键盘"].tap()
         XCTAssertTrue(app.textViews["chat.draft"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        for tab in ["chat", "photos", "home", "location", "settings"] {
+            XCTAssertTrue(app.buttons["tab." + tab].isHittable, "Tab \(tab) stays available above the keyboard")
+        }
+        app.buttons["tab.photos"].tap()
+        XCTAssertTrue(app.buttons["tab.photos"].isSelected)
     }
 
     func testQuickActionsSendAndPreserveDraft() throws {

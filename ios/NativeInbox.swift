@@ -18,6 +18,8 @@ private let berry = rgb(142, 52, 86)
 private let card = rgb(255, 252, 248)
 private let blush = rgb(248, 224, 230)
 private let lavender = rgb(239, 227, 242)
+private let shortcutInk = rgb(105, 60, 112)
+private let shortcutBorder = rgb(217, 189, 217)
 private let muted = rgb(118, 89, 105)
 private let outlineColor = rgb(238, 219, 217)
 
@@ -61,8 +63,7 @@ private enum NativeMember {
 enum HeartNativeSession {
     static let tokenKey = "heart-note-native-token"
     static let sessionChanged = Notification.Name("heart-note-native-session-changed")
-    static let pushRequest = Notification.Name("heart-note-request-native-push")
-    static let pushStatus = Notification.Name("heart-note-native-push-status")
+    static let openChat = Notification.Name("heart-note-open-chat")
     static let albumChanged = Notification.Name("heart-note-native-album-changed")
 
     static func valid(_ token: String) -> Bool {
@@ -268,8 +269,13 @@ private struct ChatRowFrames: PreferenceKey {
 
     func importSession() {
         let stored = UserDefaults.standard.string(forKey: HeartNativeSession.tokenKey) ?? ""
-        guard HeartNativeSession.valid(stored) else { clearWidgetSnapshot(); return }
+        guard HeartNativeSession.valid(stored) else {
+            HeartMessageAlerts.shared.useSession("")
+            clearWidgetSnapshot()
+            return
+        }
         guard stored != token else { return }
+        HeartMessageAlerts.shared.useSession(stored)
         polling?.cancel()
         polling = nil
         reading?.cancel()
@@ -459,12 +465,17 @@ private struct ChatRowFrames: PreferenceKey {
                     if !paired { clearWidgetSnapshot(); try await Task.sleep(nanoseconds: 4_000_000_000); continue }
                     refreshWidgets(force: true)
                 }
-                let path = roomState == nil ? "/messages" : "/messages?after=\(cursor)&wait=18&state=\(roomState?.version ?? 0)"
+                let needsHistory = roomState == nil
+                let path = needsHistory ? "/messages" : "/messages?after=\(cursor)&wait=18&state=\(roomState?.version ?? 0)"
                 let result: NativeThread = try await connection.json(path)
                 guard !Task.isCancelled, token == connection.token else { return }
                 cursor = max(cursor, result.messages.last?.seq ?? 0)
                 if let older = result.hasOlder { hasOlder = older }
                 merge(result.state); merge(result.messages)
+                if !needsHistory && unread > 0 {
+                    let fresh = result.messages.filter { !$0.mine && $0.kind != "retracted" && $0.seq > visibleRead }
+                    if let latest = fresh.last { HeartMessageAlerts.shared.enqueue(latest.seq, count: fresh.count) }
+                }
                 scheduleRead()
                 refreshWidgets()
                 while retractionVersion < (result.state.retractionVersion ?? 0) {
@@ -483,6 +494,7 @@ private struct ChatRowFrames: PreferenceKey {
             } catch let error as NativeError where error.status == 401 {
                 guard !Task.isCancelled, token == connection.token else { return }
                 UserDefaults.standard.removeObject(forKey: HeartNativeSession.tokenKey)
+                HeartMessageAlerts.shared.useSession("")
                 clearWidgetSnapshot()
                 nativePhotoThumbs.removeAllObjects()
                 reading?.cancel(); reading = nil
@@ -515,6 +527,7 @@ private struct ChatRowFrames: PreferenceKey {
         guard state.version >= (roomState?.version ?? 0) else { return }
         visibleRead = max(visibleRead, state.ownRead ?? 0)
         roomState = state
+        if let unread = state.unread { HeartMessageAlerts.shared.sync(unread: max(0, unread), readThrough: visibleRead) }
     }
 }
 
@@ -537,8 +550,7 @@ struct HeartNativeRoot: View {
     @State private var inviteCode = ""
     @State private var lastMiss: Date?
     @State private var sendingMiss = false
-    @AppStorage("heart-note-push-status-message") private var pushMessage = ""
-    @State private var lockScreenStatus = ""
+    @State private var messageNotificationSettings: UNNotificationSettings?
     @State private var voiceDraft: (bytes: Data, duration: Int)?
     @State private var voiceMode = false
     @State private var voiceCancelled = false
@@ -572,7 +584,7 @@ struct HeartNativeRoot: View {
         VStack(spacing: 0) {
             if model.paired {
                 screen.frame(maxWidth: .infinity, maxHeight: .infinity)
-                if !composing { navigation }
+                navigation
             } else { onboarding.frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
         .background {
@@ -584,22 +596,25 @@ struct HeartNativeRoot: View {
         .task { model.importSession(); readWallpaper() }
         .onChange(of: phase) { value in
             model.foreground(value == .active)
-            if value == .active { requestChatNotifications() }
+            updateMessageAlerts(requestPermission: true)
             location.configure(token: model.paired ? model.token : "", active: value == .active)
             if value == .background { composing = false; audio.cancel() }
         }
         .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
-        .onChange(of: tab) { _ in requestChatNotifications() }
-        .onChange(of: model.paired) { _ in requestChatNotifications() }
-        .onChange(of: model.paired) { location.configure(token: $0 ? model.token : "", active: phase == .active) }
+        .onChange(of: tab) { _ in updateMessageAlerts() }
+        .onChange(of: model.paired) { paired in
+            updateMessageAlerts(requestPermission: true)
+            location.configure(token: paired ? model.token : "", active: phase == .active)
+        }
         .onOpenURL { url in if url.scheme == "heartnote" && url.host == "inbox" { tab = .chat } }
         .onAppear {
             location.configure(token: model.paired ? model.token : "", active: phase == .active)
             openWidget(lifecycle.widgetLink)
+            updateMessageAlerts(requestPermission: true)
         }
         .onChange(of: lifecycle.widgetLink) { openWidget($0) }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.sessionChanged)) { _ in model.importSession() }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("heart-note-open-chat"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.openChat)) { _ in
             preview = nil; selected = nil; removal = nil; model.status = nil; tab = .chat
         }
         .sheet(item: $selected) { pick in
@@ -624,9 +639,12 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func requestChatNotifications() {
-        guard phase == .active, model.paired, tab == .chat else { return }
-        NotificationCenter.default.post(name: AppDelegate.requestPush, object: nil, userInfo: ["manual": false])
+    private func updateMessageAlerts(requestPermission: Bool = false) {
+        let pairedInForeground = phase == .active && model.paired
+        HeartMessageAlerts.shared.setBannerAllowed(pairedInForeground && tab != .chat)
+        if pairedInForeground && requestPermission {
+            Task { await HeartMessageAlerts.shared.authorize(manual: false) }
+        }
     }
 
     private func openWidget(_ link: HeartWidgetLink?) {
@@ -866,7 +884,8 @@ struct HeartNativeRoot: View {
 
     private func bubble(_ item: NativeMessage) -> some View {
         let revoked = item.kind == "retracted" || model.revoked.contains(item.seq)
-        let outgoing = item.mine && item.kind != "miss" && !revoked
+        let shortcut = revoked ? nil : ChatShortcut(kind: item.kind, text: item.text)
+        let outgoing = item.mine && shortcut == nil && !revoked
         return HStack {
             if item.mine { Spacer(minLength: 44) }
             VStack(alignment: item.mine ? .trailing : .leading, spacing: 4) {
@@ -887,8 +906,9 @@ struct HeartNativeRoot: View {
                         .buttonStyle(.bordered)
                 } else {
                     HStack(spacing: 6) {
-                        if !revoked { quickMessageIcon(item) }
-                        Text(revoked ? "消息已撤回" : caption(item.kind, item.text)).font(.system(size: fontSize))
+                        if let shortcut = shortcut { quickMessageIcon(shortcut) }
+                        Text(revoked ? "消息已撤回" : caption(item.kind, item.text))
+                            .font(.system(size: fontSize, weight: shortcut == nil ? .regular : .semibold))
                             .textSelection(.enabled)
                     }
                 }
@@ -899,10 +919,13 @@ struct HeartNativeRoot: View {
                     }
                 }.font(.caption2.monospacedDigit()).foregroundColor(outgoing ? .white.opacity(0.88) : muted)
             }
-            .foregroundColor(outgoing ? .white : revoked ? muted : ink)
+            .foregroundColor(shortcut != nil ? shortcutInk : outgoing ? .white : revoked ? muted : ink)
             .padding(.horizontal, 11).padding(.vertical, 7)
-            .background(outgoing ? berry : item.kind == "miss" ? blush : card, in: RoundedRectangle(cornerRadius: 16))
-            .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(outgoing ? berry : outlineColor).allowsHitTesting(false) }
+            .background(shortcut != nil ? lavender : outgoing ? berry : card, in: RoundedRectangle(cornerRadius: 16))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16).strokeBorder(shortcut != nil ? shortcutBorder : outgoing ? berry : outlineColor)
+                    .allowsHitTesting(false)
+            }
             .contextMenu {
                 if !revoked {
                     Button {
@@ -916,15 +939,26 @@ struct HeartNativeRoot: View {
         }
     }
 
-    @ViewBuilder private func quickMessageIcon(_ item: NativeMessage) -> some View {
-        if item.kind == "miss" || (item.kind == "note" && item.text == "想你了") {
-            HeartGlyph(name: "heart", size: 18)
-        } else if item.kind == "goodnight" || (item.kind == "note" && item.text == "晚安啦") {
-            Image(systemName: "moon").font(.system(size: 17)).accessibilityHidden(true)
-        } else if item.kind == "note" && item.text == "在干嘛" {
-            HeartGlyph(name: "chat", size: 18)
-        } else if item.kind == "note" && item.text == "工作中" {
-            Image(systemName: "briefcase").font(.system(size: 17)).accessibilityHidden(true)
+    private enum ChatShortcut {
+        case miss, ask, work, goodnight
+
+        init?(kind: String, text: String) {
+            switch (kind, text) {
+            case ("miss", _), ("note", "想你了"): self = .miss
+            case ("note", "在干嘛"): self = .ask
+            case ("note", "工作中"): self = .work
+            case ("goodnight", _), ("note", "晚安啦"): self = .goodnight
+            default: return nil
+            }
+        }
+    }
+
+    @ViewBuilder private func quickMessageIcon(_ shortcut: ChatShortcut) -> some View {
+        switch shortcut {
+        case .miss: HeartGlyph(name: "heart", size: 18)
+        case .ask: HeartGlyph(name: "chat", size: 18)
+        case .work: Image(systemName: "briefcase").font(.system(size: 17)).accessibilityHidden(true)
+        case .goodnight: Image(systemName: "moon").font(.system(size: 17)).accessibilityHidden(true)
         }
     }
 
@@ -1177,26 +1211,37 @@ struct HeartNativeRoot: View {
 
     private var reminders: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 7) { HeartGlyph(name: "bell"); Text("锁屏消息提醒").font(.headline) }
-            if !lockScreenStatus.isEmpty { Text(lockScreenStatus).font(.footnote).foregroundColor(muted) }
-            Button {
-                pushMessage = "正在检查通知权限…"
-                NotificationCenter.default.post(name: HeartNativeSession.pushRequest, object: nil)
-            } label: { Text("开启 iPhone 消息提醒") }.buttonStyle(.bordered)
-            if !pushMessage.isEmpty { Text(pushMessage).font(.subheadline) }
-            HeartNotificationFallback()
-        }.task(id: phase) {
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            switch settings.authorizationStatus {
-            case .authorized:
-                lockScreenStatus = settings.lockScreenSetting == .enabled ? "系统已允许在锁定屏幕显示通知。" : "系统已允许通知，锁定屏幕显示尚未开启。"
-            case .denied: lockScreenStatus = "系统已关闭通知，可在 iPhone 的通知设置中开启。"
-            case .provisional: lockScreenStatus = "系统当前为安静递送，可在通知设置中开启锁定屏幕显示。"
-            default: lockScreenStatus = "此 iPhone 尚未授权消息通知。"
+            HStack(spacing: 7) { HeartGlyph(name: "bell"); Text("消息提醒").font(.headline) }
+            if let settings = messageNotificationSettings {
+                Text(messageNotificationStatus(settings)).font(.footnote).foregroundColor(muted)
             }
+            Button {
+                Task {
+                    await HeartMessageAlerts.shared.authorize(manual: true)
+                    messageNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
+                }
+            } label: {
+                Text(messageNotificationSettings?.authorizationStatus == .notDetermined ? "开启 iPhone 消息提醒" : "管理 iPhone 通知")
+            }.buttonStyle(.bordered)
+        }.task(id: phase) {
+            messageNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
             .background(card, in: RoundedRectangle(cornerRadius: 18))
             .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
+    }
+
+    private func messageNotificationStatus(_ settings: UNNotificationSettings) -> String {
+        switch settings.authorizationStatus {
+        case .authorized, .ephemeral:
+            if settings.alertSetting == .enabled && settings.alertStyle != .none &&
+               settings.soundSetting == .enabled && settings.badgeSetting == .enabled {
+                return "横幅、声音和桌面角标已开启。"
+            }
+            return "可在系统通知设置中开启横幅、声音和桌面角标。"
+        case .denied: return "系统已关闭通知，可在 iPhone 的通知设置中开启。"
+        case .provisional: return "系统当前为安静递送，可在通知设置中开启横幅和声音。"
+        default: return "此 iPhone 尚未授权消息通知。"
+        }
     }
 
     private var widgetGuide: some View {

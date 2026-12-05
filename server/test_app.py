@@ -313,24 +313,32 @@ class ApiTests(unittest.TestCase):
                         {"anniversary": "2023-02-29"}, {"anniversary": "2024-2-9"}, {"anniversary": "9999-01-01"}):
             self.assertEqual(self.request("POST", "/state", token=second, body=invalid), (400, {"error": "invalid_state"}))
         changed = self.request("POST", "/state", token=second, body={"read": 1, "anniversary": "2024-02-29"})[1]
-        self.assertEqual(changed, {**baseline, "version": 1, "ownRead": 1, "anniversary": "2024-02-29"})
+        self.assertEqual(changed, {**baseline, "version": 2, "ownRead": 1, "anniversary": "2024-02-29"})
         self.assertEqual(self.request("POST", "/state", token=second, body={"read": 0}), (200, changed))
         observed = self.request("GET", "/messages?after=1&state=0&wait=3", token=first)[1]
         self.assertEqual(observed, {"messages": [], "state": {**changed, "peerRead": 1, "ownRead": 0}})
         reopened = Store(self.db_path)
         self.assertEqual(reopened.read_state(reopened.authenticate(first))[0], observed["state"])
         cleared = self.request("POST", "/state", token=first, body={"anniversary": None})[1]
-        self.assertEqual(cleared, {**observed["state"], "version": 2, "anniversary": None})
+        self.assertEqual(cleared, {**observed["state"], "version": 3, "anniversary": None})
 
     def test_unread_counts_incoming_messages_excluding_retractions_and_read_messages(self):
         first, second, _ = self.create_pair()
-        for sender in (first, second, first, first):
-            self.request("POST", "/messages", token=sender, body={"id": str(uuid.uuid4()), "kind": "miss"})
-        self.assertEqual(self.request("GET", "/messages?before=2", token=second)[1]["state"]["unread"], 3)
+        quick_messages = [{"kind": "miss"}] + [
+            {"kind": "note", "text": text} for text in ("在干嘛", "工作中", "晚安啦")
+        ]
+        for index, quick in enumerate(quick_messages, 1):
+            body = {**quick, "id": str(uuid.uuid4())}
+            sent = self.request("POST", "/messages", token=first, body=body)
+            self.assertEqual(self.request("POST", "/messages", token=first, body=body), sent)
+            state = self.request("GET", "/state", token=second)[1]
+            self.assertEqual((state["version"], state["unread"]), (index, index))
+        self.request("POST", "/messages", token=second, body={"id": str(uuid.uuid4()), "kind": "note", "text": "收到"})
+        self.assertEqual(self.request("GET", "/messages?before=2", token=second)[1]["state"]["unread"], 4)
         self.assertEqual(self.request("GET", "/state", token=first)[1]["unread"], 1)
         self.request("POST", "/messages/retract", token=first, body={"seq": 3})
-        self.assertEqual(self.request("GET", "/state", token=second)[1]["unread"], 2)
-        self.assertEqual(self.request("POST", "/state", token=second, body={"read": 1})[1]["unread"], 1)
+        self.assertEqual(self.request("GET", "/state", token=second)[1]["unread"], 3)
+        self.assertEqual(self.request("POST", "/state", token=second, body={"read": 1})[1]["unread"], 2)
         self.assertEqual(self.request("POST", "/state", token=second, body={"read": 4})[1]["unread"], 0)
 
     def test_state_poll_wakes_for_typing_and_effective_expiry(self):
@@ -457,7 +465,7 @@ class ApiTests(unittest.TestCase):
         )
         tombstone = {"id": sent["id"], "seq": seq, "kind": "retracted", "text": "", "at": sent["at"], "mine": True}
         with ThreadPoolExecutor() as pool:
-            pending = pool.submit(self.request, "GET", "/messages?after=2&state=0&wait=4", token=second)
+            pending = pool.submit(self.request, "GET", "/messages?after=2&state=2&wait=4", token=second)
             self.assertEqual(self.request("POST", "/messages/retract", body={"seq": seq}, token=first), (200, {"message": tombstone}))
             self.assertEqual(pending.result(timeout=2)[1]["state"]["retractionVersion"], 1)
         self.assertEqual(self.request("POST", "/messages/retract", body={"seq": seq}, token=first), (200, {"message": tombstone}))
@@ -467,7 +475,7 @@ class ApiTests(unittest.TestCase):
         updated = self.request("GET", "/messages", token=second)[1]
         self.assertEqual(updated["messages"][0], {**tombstone, "mine": False})
         self.assertEqual(updated["messages"][1]["reply"], {"seq": seq, "kind": "retracted", "text": "", "mine": False})
-        self.assertEqual(updated["state"]["version"], 1)
+        self.assertEqual(updated["state"]["version"], 3)
         self.assertEqual(self.request("GET", "/retractions", token=first), (200, {"retractions": [seq], "version": 1}))
         with closing(self.store.connect()) as db:
             self.assertEqual(len(db.execute("SELECT data FROM photos").fetchone()[0]), 0)

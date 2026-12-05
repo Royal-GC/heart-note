@@ -148,8 +148,8 @@ struct HeartDraftEditor: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITextView {
-        let input = UITextView()
+    func makeUIView(context: Context) -> Input {
+        let input = Input()
         input.backgroundColor = .clear
         input.textColor = UIColor(red: 65/255, green: 42/255, blue: 54/255, alpha: 1)
         input.textContainerInset = UIEdgeInsets(top: 11, left: 10, bottom: 10, right: 10)
@@ -163,21 +163,50 @@ struct HeartDraftEditor: UIViewRepresentable {
         return input
     }
 
-    func updateUIView(_ input: UITextView, context: Context) {
+    func updateUIView(_ input: Input, context: Context) {
         let coordinator = context.coordinator
         coordinator.owner = self
         if input.font?.pointSize != fontSize { input.font = .systemFont(ofSize: fontSize) }
         if input.text != text && input.markedTextRange == nil { input.text = text }
-        if focused && !input.isFirstResponder && input.window != nil { input.becomeFirstResponder() }
-        if !focused && input.isFirstResponder { input.resignFirstResponder() }
+        input.requestFocus(focused)
         coordinator.measure(input)
+    }
+
+    static func dismantleUIView(_ input: Input, coordinator: Coordinator) {
+        input.delegate = nil
+        input.requestFocus(false)
+    }
+
+    final class Input: UITextView {
+        private var wantsFocus = false
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if wantsFocus { focusWhenAttached() }
+        }
+
+        func requestFocus(_ focused: Bool) {
+            wantsFocus = focused
+            if focused { focusWhenAttached() }
+            else if isFirstResponder { resignFirstResponder() }
+        }
+
+        private func focusWhenAttached() {
+            guard window != nil, !isFirstResponder else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.wantsFocus, self.window != nil, !self.isFirstResponder else { return }
+                self.becomeFirstResponder()
+            }
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
         var owner: HeartDraftEditor
         init(_ owner: HeartDraftEditor) { self.owner = owner }
 
-        func textViewDidBeginEditing(_ input: UITextView) { owner.focused = true }
+        func textViewDidBeginEditing(_ input: UITextView) {
+            if !owner.focused { owner.focused = true }
+        }
         func textViewDidEndEditing(_ input: UITextView) {
             if owner.text != input.text { owner.text = input.text }
             if owner.focused { owner.focused = false }

@@ -444,21 +444,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         settingsPage = makeSettingsPage();
         pagesHost.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
         setContentView(shell);
-        android.graphics.Rect visibleWindow = new android.graphics.Rect();
-        shell.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
-            boolean typing;
-            if (Build.VERSION.SDK_INT >= 30 && shell.getRootWindowInsets() != null) {
-                typing = shell.getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime());
-            } else {
-                shell.getWindowVisibleDisplayFrame(visibleWindow);
-                typing = shell.getRootView().getHeight() - visibleWindow.bottom > dp(120);
-            }
-            int visibility = typing && selectedTab == TAB_CHAT ? View.GONE : View.VISIBLE;
-            if (navigation.getVisibility() != visibility) {
-                navigation.setVisibility(visibility);
-                separator.setVisibility(visibility);
-            }
-        });
     }
 
     private void setConversationPage(View page) {
@@ -613,7 +598,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                         boolean firstPage = initialHistory;
                         if (firstPage) moreHistory = page.optBoolean("hasOlder", items != null && items.length() == 100);
                         initialHistory = false;
-                        boolean stateChanged = applyState(page.optJSONObject("state"));
+                        boolean stateChanged = applyState(page.optJSONObject("state"), items);
                         if (changed || firstPage || stateChanged) renderMessages(firstPage, changed);
                         showState();
                         if (nextRead > readSaved) scheduleRead();
@@ -662,6 +647,11 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     private boolean applyState(JSONObject state) {
+        return applyState(state, null);
+    }
+
+    private boolean applyState(JSONObject state, JSONArray messages) {
+        BellService.syncInbox(this, token, state, messages);
         if (state == null || state.optLong("version") < roomVersion) return false;
         roomVersion = state.optLong("version");
         retractionVersion = Math.max(retractionVersion, state.optLong("retractionVersion"));
@@ -671,7 +661,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         peerRead = updatedRead;
         readSaved = Math.max(readSaved, state.optLong("ownRead"));
         updateChatBadge(Math.max(0, state.optInt("unread")));
-        if (chatUnread == 0) BellService.clearLetter(this);
         peerTyping = state.optBoolean("peerTyping");
         String date = state.isNull("anniversary") ? "" : state.optString("anniversary");
         anniversary = date.isEmpty() ? null : LocalDate.parse(date);
@@ -715,6 +704,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private void expireSession() {
         stopTypingNow();
         stopService(new Intent(this, BellService.class));
+        BellService.clearSession(this);
         prefs.edit().remove(HeartApi.TOKEN).remove(HeartApi.NOTIFIED).remove(DRAFT).remove(DRAFT_QUOTE).apply();
         HeartWidgets.clear(this);
         String expired = token;
@@ -964,7 +954,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
         LinearLayout reminders = settingsGroup("通知");
         add(reminders, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false,
-                () -> BellService.clearLetter(this)), 4);
+                () -> BellService.refreshPrivacy(this)), 4);
         TextView notification = label("", 13, MUTED);
         notification.setTag("notification");
         add(reminders, notification, 2);
@@ -2602,21 +2592,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     private boolean canNotify() {
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        NotificationChannel channel = manager.getNotificationChannel(BellService.LETTER_CHANNEL);
-        return (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
-                && manager.areNotificationsEnabled() && (channel == null || channel.getImportance() != NotificationManager.IMPORTANCE_NONE);
+        return BellService.canNotify(this);
     }
 
     private void openNotificationSettings() {
         NotificationManager manager = getSystemService(NotificationManager.class);
         NotificationChannel channel = manager.getNotificationChannel(BellService.LETTER_CHANNEL);
-        boolean letterBlocked = manager.areNotificationsEnabled() && channel != null
-                && channel.getImportance() == NotificationManager.IMPORTANCE_NONE;
-        Intent settings = new Intent(letterBlocked ? android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
+        boolean showChannel = manager.areNotificationsEnabled() && channel != null;
+        Intent settings = new Intent(showChannel ? android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS
                 : android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
-        if (letterBlocked) settings.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, BellService.LETTER_CHANNEL);
+        if (showChannel) settings.putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, BellService.LETTER_CHANNEL);
         try {
             startActivity(settings);
         } catch (android.content.ActivityNotFoundException unavailable) {
@@ -2628,7 +2614,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (prefs.getBoolean(HeartApi.BACKGROUND, false) && canNotify()) {
             new AlertDialog.Builder(this).setTitle("后台提醒已开启")
                     .setMessage("通知栏会显示收信状态，即使回到桌面也能收到提醒。")
-                    .setNegativeButton("继续开启", null).setPositiveButton("关闭提醒", (dialog, which) -> {
+                    .setNegativeButton("继续开启", null).setPositiveButton("关闭后台提醒", (dialog, which) -> {
                         prefs.edit().putBoolean(HeartApi.BACKGROUND, false).apply();
                         stopService(new Intent(this, BellService.class));
                         main.postDelayed(this::refreshSettings, 250);
@@ -2662,9 +2648,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     private void enableBell() {
-        SharedPreferences.Editor editor = prefs.edit().putBoolean(HeartApi.BACKGROUND, true);
-        if (!initialHistory) editor.putLong(HeartApi.NOTIFIED, cursor);
-        editor.apply();
+        prefs.edit().putBoolean(HeartApi.BACKGROUND, true).apply();
         startBell();
         main.postDelayed(this::refreshSettings, 280);
     }
