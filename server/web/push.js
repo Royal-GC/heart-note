@@ -183,7 +183,7 @@
   }
 
   if (!native && available() && !(appleTouch && !standalone)) {
-    void prepare().then(({ subscription }) => {
+    void prepare().then(async ({ subscription }) => {
       if (Notification.permission === 'granted' && subscription) {
         if (companion) {
           const key=storage();
