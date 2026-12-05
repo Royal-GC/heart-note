@@ -61,7 +61,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   box-shadow: inset 0 1px 3px #65452f4d;
   transform: translateY(2px);
 }
-[data-heart-home] button:is([data-command="save"], [data-command="send-note"], [data-command="leave-flowers"],
+[data-heart-home] button:is([data-command="save"], [data-command="wardrobe-save"], [data-command="send-note"], [data-command="leave-flowers"],
                           [data-command="keep"], [data-command="retry"], .cook-primary):not(:disabled) {
   --button-light: #59774d;
   --button-shade: #3a5837;
@@ -247,7 +247,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 
 .house-rooms {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 4px;
   padding: 4px 4px 6px;
   border: 1px solid #956a46;
@@ -279,6 +279,9 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-rooms [data-room="kitchen"] { --tab-light: #ffecca; --tab-shade: #f3ca9b; --tab-rim: #b58b61; --tab-shadow: #996a50; }
 .house-rooms [data-room="bedroom"] { --tab-light: #f5e6f5; --tab-shade: #dfc7e5; --tab-rim: #a190a8; --tab-shadow: #82728d; }
 .house-rooms [data-room="balcony"] { --tab-light: #f0f5d5; --tab-shade: #cfe0a9; --tab-rim: #899c69; --tab-shadow: #6d8253; }
+.house-rooms [data-room="terrace"] { --tab-light: #edf3e7; --tab-shade: #b6cfbe; --tab-rim: #7c9b8b; --tab-shadow: #557768; }
+.house-room-caption { white-space: nowrap; }
+.house-room-floor { color: #644e3b; font-size: 9px; line-height: 1.1; font-weight: 600; }
 .house-controls .house-rooms button[data-unread]::after { top: 4px; right: calc(50% - 16px); }
 .house-rooms button[aria-pressed="true"] {
   border-color: #725638;
@@ -286,7 +289,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   box-shadow: inset 0 0 0 2px #fff7d9, 0 2px 0 #725638;
   color: #4d3928;
 }
-.house-rooms .house-thumb { width: 31px; height: 31px; margin: -1px auto 0; }
+.house-rooms .house-thumb { width: 27px; height: 27px; margin: -1px auto 0; }
 .house-rooms button[aria-pressed="true"] .house-thumb { transform: rotate(-6deg); }
 .house-controls button > span:not(.house-thumb) { min-width: 0; }
 
@@ -327,7 +330,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-options { margin-top: 7px; }
 .house-options button { flex: 1 0 auto; }
 .house-slots, .house-picks { display: grid; gap: 6px; }
-.house-slots, .house-picks.wardrobe { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.house-slots { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .house-slots { margin-bottom: 6px; }
 .house-picks.furnishings { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .house-picks button {
@@ -335,12 +338,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   min-width: 0;
   padding: 4px;
   overflow-wrap: anywhere;
-}
-.house-picks.wardrobe button:not([aria-pressed="true"]) {
-  --button-light: #fcf2f7;
-  --button-shade: #ead3e6;
-  --button-rim: #b398af;
-  --button-edge: #967b9a;
 }
 .house-slots button:not([aria-pressed="true"]), .house-picks.furnishings button:not([aria-pressed="true"]) {
   --button-light: #fff5dc;
@@ -427,6 +424,153 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-note-actions { justify-content: flex-end; padding-block: 4px; }
 .house-quote { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .house-drawer textarea { width: 100%; padding: 9px; border: 1px solid #c9b99a; border-radius: 11px; resize: vertical; background: #fffdf7; color: var(--house-ink); font: 16px system-ui, sans-serif; }
+
+.is-wardrobe .house-head { display: none; }
+.is-wardrobe .house-controls {
+  inset: 0;
+  max-width: none;
+  gap: 0;
+}
+.is-wardrobe .house-status {
+  position: absolute;
+  z-index: 3;
+  inset: auto auto calc(14px + env(safe-area-inset-bottom));
+  max-width: calc(100% - 22px);
+  margin: 0 auto;
+}
+.is-wardrobe .house-drawer {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #f5e6d0;
+  animation: none;
+}
+.wardrobe-preview {
+  position: relative;
+  display: flex;
+  min-height: min(205px, 48vh);
+  flex: 1 0 0;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+  background: #ccb794 url('home-dressing-room.webp') center 48% / cover no-repeat;
+}
+.wardrobe-preview .house-panel-head {
+  position: absolute;
+  z-index: 2;
+  inset: max(9px, env(safe-area-inset-top)) var(--house-right) auto var(--house-left);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.wardrobe-preview .house-panel-head strong {
+  display: grid;
+  min-height: 44px;
+  padding: 6px 12px;
+  align-items: center;
+  border: 1px solid #987553;
+  border-radius: 15px;
+  background: linear-gradient(#fff8de, #f1d4a5);
+  box-shadow: inset 0 1px 0 #fff8e9, 0 2px 0 #956b48, 0 5px 13px #513a2344;
+}
+.wardrobe-preview canvas {
+  position: absolute;
+  inset: 9% 0 0;
+  width: 100%;
+  height: 89%;
+  object-fit: contain;
+  object-position: center bottom;
+  pointer-events: none;
+}
+.wardrobe-closet {
+  position: relative;
+  display: grid;
+  width: 100%;
+  max-width: 600px;
+  align-self: center;
+  align-content: start;
+  gap: 8px;
+  margin-top: -11px;
+  padding: 10px var(--house-right) max(11px, env(safe-area-inset-bottom)) var(--house-left);
+  border: 1px solid #b78c64;
+  border-bottom: 0;
+  border-radius: 22px 22px 0 0;
+  background: linear-gradient(#fff6df, #f7e6cc);
+  box-shadow: inset 0 1px 0 #fffcf2, 0 -7px 18px #513a2338;
+}
+.wardrobe-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.wardrobe-tabs button {
+  min-width: 0;
+  padding: 5px 3px;
+  border-radius: 12px;
+}
+.wardrobe-tabs button:not([aria-pressed="true"]) {
+  --button-light: #faf1df;
+  --button-shade: #eedcc0;
+  --button-rim: #c2a785;
+  --button-edge: #ae9371;
+}
+.wardrobe-choices {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
+}
+.wardrobe-choices[data-tab="base"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.wardrobe-choices button {
+  display: flex;
+  min-width: 0;
+  min-height: 80px;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 3px 6px;
+  border-radius: 12px;
+  font-size: 11px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.wardrobe-choices button:not([aria-pressed="true"]) {
+  --button-light: #fff7e7;
+  --button-shade: #eecfbc;
+  --button-rim: #bd9178;
+  --button-edge: #a27763;
+}
+.wardrobe-icon, .wardrobe-blank, .wardrobe-choices .house-thumb {
+  width: min(100%, 42px);
+  aspect-ratio: 1;
+  margin: 0 auto 3px;
+}
+.wardrobe-icon {
+  display: block;
+  background-image: url('home-wearables.webp');
+  background-repeat: no-repeat;
+  background-size: 400% 400%;
+}
+.wardrobe-blank {
+  display: grid;
+  place-items: center;
+  color: #78644b;
+  font-size: 25px;
+}
+.wardrobe-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 7px;
+}
+.wardrobe-actions button { min-width: 0; }
+.wardrobe-actions [data-command="wardrobe-save"] { font-weight: 750; }
 
 .house-opening {
   position: absolute;

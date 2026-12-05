@@ -240,6 +240,58 @@ class LittleHomeTests(unittest.TestCase):
             with self.assertRaises(HomeError):
                 home.change(self.second, body)
 
+    def test_new_terrace_preserves_existing_garden_layout_and_legacy_fixtures(self):
+        home = self.store.home
+        old_furniture = {"seat": ["daybed", 216, 146, False]}
+        home.change(self.first, {"action": "arrange", "place": "balcony", "version": 0, "pieces": old_furniture})
+        old_gate = {"action": "fixture", "fixture": "balcony-living", "finish": "cream"}
+        home.change(self.second, old_gate)
+        terrace_gate = {"action": "fixture", "fixture": "bedroom-terrace", "finish": "sage"}
+        home.change(self.second, terrace_gate, expanded=True)
+        with self.assertRaises(HomeError):
+            home.change(self.first, old_gate, expanded=True)
+        with self.assertRaises(HomeError):
+            home.change(self.first, terrace_gate)
+        self.assertEqual(home.get(self.first, expanded=True)["fixtures"], {"bedroom-terrace": "sage"})
+        self.assertEqual(home.get(self.second)["fixtures"], {"balcony-living": "cream"})
+
+        terrace_furniture = {"table": ["dining", 243, 157, False]}
+        home.change(self.second, {"action": "arrange", "place": "terrace", "version": 0,
+                                  "pieces": terrace_furniture}, expanded=True)
+        restarted = Store(self.path).home
+        self.assertEqual(restarted.get(self.first, expanded=True)["decor"],
+                         {"balcony": old_furniture, "terrace": terrace_furniture})
+        self.assertEqual(restarted.get(self.second)["decor"], {"balcony": old_furniture})
+        self.assertEqual(restarted.get(self.first, expanded=True)["frames"],
+                         {"living": None, "bedroom": None, "balcony": None})
+
+    def test_outfits_are_atomic_independent_and_keep_the_legacy_avatar(self):
+        home = self.store.home
+        first = {"action": "outfit", "avatar": 2, "outfit": {"hat": 1, "clothes": 2, "shoes": 3, "accessory": None}}
+        second = {"action": "outfit", "avatar": 5, "outfit": {"hat": None, "clothes": 0, "shoes": 2, "accessory": 3}}
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = [workers.submit(home.change, member, change, expanded=True)
+                       for member, change in ((self.first, first), (self.second, second))]
+            for result in results:
+                result.result()
+        expected = {"1": first["outfit"], "2": second["outfit"]}
+        saved = Store(self.path).home.get(self.second, expanded=True)
+        self.assertEqual(saved["avatars"], {"1": 2, "2": 5})
+        self.assertEqual(saved["outfits"], expected)
+        self.assertEqual(home.get(self.guest, expanded=True)["outfits"], {})
+        self.assertNotIn("outfits", home.get(self.second))
+        self.assertEqual(home.change(self.first, first, expanded=True)["revision"], saved["revision"])
+        for invalid in (dict(first, avatar=3),
+                        dict(first, outfit={**first["outfit"], "hat": True}),
+                        dict(first, outfit={**first["outfit"], "shoes": 4}),
+                        dict(first, outfit={"hat": 1})):
+            with self.assertRaises(HomeError):
+                home.change(self.first, invalid, expanded=True)
+        self.assertEqual(home.get(self.first, expanded=True)["revision"], saved["revision"])
+        legacy = home.change(self.first, {"action": "avatar", "avatar": 4})
+        self.assertEqual(legacy["avatars"], {"1": 4, "2": 5})
+        self.assertEqual(home.get(self.second, expanded=True)["outfits"], expected)
+
     def test_water_is_once_per_member_per_day_and_atomic(self):
         home = self.store.home
         with ThreadPoolExecutor(max_workers=4) as workers:

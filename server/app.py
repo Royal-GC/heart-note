@@ -1059,13 +1059,14 @@ class Handler(BaseHTTPRequestHandler):
             query = parse_qs(route.query, max_num_fields=2)
             return store.home.notes(self.member(), self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))
         if path == "/home":
+            query = parse_qs(route.query, keep_blank_values=True, max_num_fields=4)
+            expanded = query.get("scene") == ["2"]
             if self.command == "GET":
-                query = parse_qs(route.query, keep_blank_values=True, max_num_fields=4)
                 return store.home.get(self.member(), query.get("live") == ["1"],
                                       self.query_integer(query, "after", -1, SQLITE_MAX_INTEGER),
-                                      query.get("online", [""])[0])
+                                      query.get("online", [""])[0], expanded=expanded)
             if self.command == "POST":
-                return store.home.change(self.member(), self.read_json())
+                return store.home.change(self.member(), self.read_json(), expanded=expanded)
             raise ApiError(405, "method_not_allowed")
         if path.startswith("/push/"):
             return self.dispatch_push(path, store.push)

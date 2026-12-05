@@ -5,9 +5,11 @@ from threading import Condition
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-ROOMS = ("bedroom", "kitchen", "living", "balcony")
-FIXTURES = frozenset(("balcony-bedroom", "balcony-kitchen", "balcony-living", "bedroom-living", "kitchen-living"))
+ROOMS = ("bedroom", "kitchen", "living", "balcony", "terrace")
+FIXTURES = frozenset(("balcony-kitchen", "bedroom-living", "bedroom-terrace", "kitchen-living"))
+LEGACY_FIXTURES = (FIXTURES - {"bedroom-terrace"}) | {"balcony-bedroom", "balcony-living"}
 FIXTURE_FINISHES = ("oak", "cream", "sage")
+GARMENTS = ("hat", "clothes", "shoes", "accessory")
 FRAME_ROOMS = {"living": "客厅", "bedroom": "卧室", "balcony": "花园"}
 FURNITURE = {
     "seat": ("loveseat", "armchair", "bed", "daybed"),
@@ -19,6 +21,7 @@ DEFAULT_FURNITURE = {
     "kitchen": {"table": ["range", 1, 0], "accent": ["flowers", 0, 2]},
     "living": {"seat": ["loveseat", 0, 1], "table": ["coffee", 2, 1], "accent": ["bookcase", 0, 0]},
     "balcony": {"seat": ["armchair", 0, 1], "table": ["dining", 1, 0], "accent": ["plant", 0, 0]},
+    "terrace": {"seat": ["armchair", 1, 1]},
 }
 POSES = ("idle", "sit", "sleep", "wave")
 NOTE_LIMIT = 24
@@ -116,7 +119,7 @@ class LittleHomes:
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
-            "avatars": avatars, "boyRole": boy, "identityKnown": "boyRole" in model,
+            "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": "boyRole" in model,
             "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
             "decor": model.get("decor", {}),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
@@ -136,7 +139,28 @@ class LittleHomes:
         now = time.monotonic()
         return sorted(role for role in ("1", "2") if self.seen.get((room, role), 0) > now)
 
-    def get(self, member, live=False, after=None, online=None):
+    @staticmethod
+    def _scene_view(view, expanded):
+        fixtures = FIXTURES if expanded else LEGACY_FIXTURES
+        view["fixtures"] = {key: finish for key, finish in view["fixtures"].items() if key in fixtures}
+        if expanded:
+            return view
+
+        # Older clients index their four known rooms directly while drawing and walking.
+        terrace_residents = {role for role, place in view["positions"].items() if place == "terrace"}
+        view["positions"] = {role: "bedroom" if role in terrace_residents else place
+                             for role, place in view["positions"].items()}
+        view["actors"] = {role: actor for role, actor in view["actors"].items() if role not in terrace_residents}
+        for field in ("lights", "furniture", "decor", "flips", "layoutVersions"):
+            view[field] = {place: value for place, value in view[field].items() if place != "terrace"}
+        if (view["invite"] or {}).get("place") == "terrace":
+            view["invite"] = {**view["invite"], "place": "bedroom"}
+        view["waves"] = {role: {**wave, "place": "bedroom"} if wave.get("place") == "terrace" else wave
+                         for role, wave in view["waves"].items()}
+        view.pop("outfits")
+        return view
+
+    def get(self, member, live=False, after=None, online=None, expanded=False):
         room = member["room_id"]
         # Hold the condition across the snapshot check and wait to avoid missing a commit.
         with self.changed:
@@ -153,7 +177,7 @@ class LittleHomes:
                     self.changed.wait(9)
                     with closing(self.connect()) as db:
                         view = self._view(db, room, role)[1]
-            return {**view, "online": self._live(room)}
+            return {**self._scene_view(view, expanded), "online": self._live(room)}
 
     def _layout(self, body):
         layout, flips = body.get("layout"), body.get("flips")
@@ -214,16 +238,19 @@ class LittleHomes:
         model.setdefault("flips", {})[place] = flips
         model.setdefault("layoutVersions", {})[place] = body["version"] + 1
 
-    def change(self, member, body):
+    def change(self, member, body, expanded=False):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture"):
+        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture"):
             raise HomeError()
         if kind == "fixture":
             fixture, finish = body.get("fixture"), body.get("finish")
-            if not isinstance(fixture, str) or fixture not in FIXTURES or finish not in FIXTURE_FINISHES:
+            fixtures = FIXTURES if expanded else LEGACY_FIXTURES
+            if not isinstance(fixture, str) or fixture not in fixtures or finish not in FIXTURE_FINISHES:
                 raise HomeError()
         if kind in ("move", "light", "furnish", "invite", "wave", "walk", "layout", "arrange") and place not in ROOMS:
+            raise HomeError()
+        if not expanded and (place == "terrace" or kind == "outfit"):
             raise HomeError()
         if kind == "frame":
             place = body.get("place", "living")
@@ -243,8 +270,13 @@ class LittleHomes:
         if kind == "note" and (not valid_id(body.get("id")) or not isinstance(body.get("text"), str)
                                or not 1 <= len(body["text"].strip()) <= 240):
             raise HomeError()
-        if kind == "avatar" and (type(body.get("avatar")) is not int or not 0 <= body["avatar"] < 6):
+        if kind in ("avatar", "outfit") and (type(body.get("avatar")) is not int or not 0 <= body["avatar"] < 6):
             raise HomeError()
+        if kind == "outfit":
+            outfit = body.get("outfit")
+            if (not isinstance(outfit, dict) or set(outfit) != set(GARMENTS) or
+                    any(item is not None and (type(item) is not int or not 0 <= item < 4) for item in outfit.values())):
+                raise HomeError()
         if kind == "invite" and (not isinstance(body.get("id"), str) or not re.fullmatch("[a-f0-9-]{36}", body["id"])):
             raise HomeError()
         room = member["room_id"]
@@ -256,6 +288,9 @@ class LittleHomes:
             old_seats = self._seats(snapshot, place) if kind in ("layout", "furnish", "arrange") else {}
             mutated = False
             if kind in ("move", "walk"):
+                previous = model["positions"][role]
+                if expanded and previous != place and "-".join(sorted((previous, place))) not in FIXTURES:
+                    raise HomeError("house_passage_required")
                 model["positions"][role] = place
                 actors = model.setdefault("actors", {})
                 if kind == "walk":
@@ -362,15 +397,19 @@ class LittleHomes:
                 if body.get("platform") not in ("ios", "android"):
                     raise HomeError()
                 model["boyRole"] = role if body["platform"] == "ios" else ("2" if role == "1" else "1")
-            elif kind == "avatar":
-                if "boyRole" in model and (body["avatar"] % 2 == 0) != (role == model["boyRole"]):
+            elif kind in ("avatar", "outfit"):
+                if (kind == "outfit" or "boyRole" in model) and (body["avatar"] % 2 == 0) != (role == snapshot["boyRole"]):
                     raise HomeError()
                 model.setdefault("avatars", {})[role] = body["avatar"]
+                if kind == "outfit":
+                    model.setdefault("outfits", {})[role] = outfit
             elif kind == "water":
                 if not snapshot["wateredToday"]:
                     model["care"][role] = snapshot["today"]
                     model["careTotal"] += 1
             elif kind == "wave":
+                if not expanded and place == "bedroom" and model["positions"][role] == "terrace":
+                    place = "terrace"
                 if model["positions"][role] != place or not valid_id(body.get("id")):
                     raise HomeError()
                 waves = model.setdefault("waves", {})
@@ -429,4 +468,4 @@ class LittleHomes:
         with self.changed:
             if mutated or before != updated:
                 self.changed.notify_all()
-            return {**view, "online": self._live(room)}
+            return {**self._scene_view(view, expanded), "online": self._live(room)}

@@ -106,7 +106,8 @@ struct NativeGame: UIViewRepresentable {
                   HeartNativeSession.valid(owner.token) else { replyHandler(nil, "Invalid request"); return }
             let photo = parts.path.range(of: "^/vault/photos/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil
             let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo)
-            let write = method == "POST" && path == "/home" && !body.isEmpty
+            let write = method == "POST" && parts.path == "/home"
+                && (parts.query == nil || parts.query == "scene=2") && !body.isEmpty
             guard read || write, let url = URL(string: NativeAPI.base + path) else { replyHandler(nil, "Unknown operation"); return }
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
             request.httpMethod = method

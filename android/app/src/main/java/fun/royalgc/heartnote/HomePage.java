@@ -154,6 +154,13 @@ final class HomePage extends FrameLayout {
             case "home-wide-kitchen.webp":
             case "home-wide-bedroom.webp":
             case "home-wide-balcony.webp":
+            case "home-chain-overview.webp":
+            case "home-chain-living.webp":
+            case "home-chain-bedroom.webp":
+            case "home-chain-balcony.webp":
+            case "home-chain-terrace.webp":
+            case "home-dressing-room.webp":
+            case "home-wearables.webp":
             case "home-cottage.webp":
             case "home-rooms.webp":
             case "home-shell.webp":

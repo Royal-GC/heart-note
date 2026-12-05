@@ -94,6 +94,33 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.request("GET", "/widget", token=second)[1]["peerCooking"], False)
         self.assertEqual(self.request("GET", "/home", token=first)[1]["online"], [])
 
+    def test_home_scene_opt_in_exposes_terrace_without_changing_legacy_view(self):
+        first, second, _ = self.create_pair()
+        walk = {"action": "walk", "place": "terrace", "x": 9, "y": 5, "pose": "idle"}
+        self.assertEqual(self.request("POST", "/home", token=first, body=walk)[0], 400)
+        self.assertEqual(self.request("POST", "/home?scene=2", token=first, body=walk),
+                         (400, {"error": "house_passage_required"}))
+        self.assertEqual(self.request("POST", "/home?scene=2", token=first,
+                                      body={**walk, "place": "bedroom"})[0], 200)
+        self.assertEqual(self.request("POST", "/home?scene=2", token=first, body=walk)[0], 200)
+        invite = {"action": "invite", "place": "terrace", "id": str(uuid.uuid4())}
+        self.assertEqual(self.request("POST", "/home?scene=2", token=first, body=invite)[0], 200)
+        wave = {"action": "wave", "place": "bedroom", "id": str(uuid.uuid4())}
+        self.assertEqual(self.request("POST", "/home", token=first, body=wave)[0], 200)
+        old = self.request("GET", "/home", token=second)[1]
+        self.assertEqual(old["positions"]["1"], "bedroom")
+        self.assertNotIn("terrace", old["furniture"])
+        self.assertNotIn("1", old["actors"])
+        self.assertEqual(old["invite"]["place"], "bedroom")
+        self.assertEqual(old["waves"]["1"]["place"], "bedroom")
+        status, new = self.request("GET", "/home?live=1&after=0&online=&scene=2", token=second)
+        self.assertEqual(status, 200)
+        self.assertEqual(new["positions"]["1"], "terrace")
+        self.assertIn("terrace", new["furniture"])
+        self.assertEqual(new["actors"]["1"], {"x": 9, "y": 5, "pose": "idle"})
+        self.assertEqual(new["invite"]["place"], "terrace")
+        self.assertEqual(new["waves"]["1"]["place"], "terrace")
+
     def test_partner_location_does_not_require_reciprocity_or_keep_a_trail(self):
         first, second, _ = self.create_pair()
         outsider, _, _ = self.create_pair()
