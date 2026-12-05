@@ -322,14 +322,26 @@
     }catch{pieceMasks.clear();} // Some local-file engines disallow pixel reads.
   }
 
-  function rectangleLabel(text,x,y,color = '#5a3d53') {
+  function rectangleLabel(text,x,y,color = '#5a3d53', sign = false) {
     ctx.font='bold 15px sans-serif';
     const width=ctx.measureText(text).width + 17;
-    ctx.fillStyle='#fff6e9f3';
     ctx.beginPath();
-    if (ctx.roundRect) ctx.roundRect(x-width/2,y-14,width,22,8);
+    if (ctx.roundRect) ctx.roundRect(x-width/2,y-14,width,22,sign?10:8);
     else ctx.rect(x-width/2,y-14,width,22);
+    ctx.save();
+    if(sign){
+      const paper=ctx.createLinearGradient(0,y-14,0,y+8);
+      paper.addColorStop(0,'#fff9db');
+      paper.addColorStop(1,'#efcd98');
+      ctx.strokeStyle='#9a7049';
+      ctx.lineWidth=1.3;
+      ctx.stroke();
+      ctx.fillStyle=paper;
+      ctx.shadowColor='#795134ab';
+      ctx.shadowOffsetY=2*(devicePixelRatio||1);
+    }else ctx.fillStyle='#fff6e9f3';
     ctx.fill();
+    ctx.restore();
     ctx.fillStyle=color; ctx.textAlign='center'; ctx.fillText(text,x,y+2);
   }
   function drawHeart(x,y,size){
@@ -690,7 +702,7 @@
       const margin=halfWidth+6/scale,visibleX=clamp(x,-left/scale+margin,(w-left)/scale-margin);
       if(Math.abs(visibleX-x)>52/scale){ctx.restore();continue;}
       ctx.translate(visibleX,y);ctx.scale(captionScale,captionScale);
-      rectangleLabel(caption,0,0,'#315348');ctx.restore();
+      rectangleLabel(caption,0,0,'#315348',true);ctx.restore();
       zone('exit',visibleX-halfWidth,y-22/scale,halfWidth*2,40/scale,point);
       hits[hits.length-1].to=to;
     }
@@ -785,7 +797,7 @@
     if(mode==='overview' && model)for(const [room,value] of Object.entries(rooms)){
       const [px,py]=value.mark;
       ctx.save();ctx.translate(px,py-37);ctx.scale(.85,.85);
-      rectangleLabel(places[room].name,0,0,'#3e4e40');ctx.restore();
+      rectangleLabel(places[room].name,0,0,'#3e4e40',true);ctx.restore();
     }
     ctx.restore();
     drawingCamera=null;ctx=screen;
