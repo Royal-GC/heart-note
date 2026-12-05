@@ -114,6 +114,7 @@ private struct NativeError: LocalizedError {
         case "unauthorized": return "信箱会话已失效。"
         case "invalid_invite", "invite_expired", "room_full": return "请核对配对码或索取一个新的配对码。"
         case "meal_slot_taken", "meal_not_current": return "这餐的照片刚刚有变化，请刷新后再试。"
+        case "meal_day_closed": return "这一天的打卡已归档，可以查看和保存照片。"
         case "vault_quota_exceeded", "photo_quota_exceeded", "voice_quota_exceeded": return "这类文件的空间已满。"
         default: return status == 429 ? "操作太快，请稍等一下。" : "暂时没能完成，请稍后再试。"
         }
@@ -215,7 +216,7 @@ private struct NativeMeal: Decodable, Identifiable {
     let mine: Bool
     let photo: NativeFile
 }
-private struct NativeMeals: Decodable { let meals: [NativeMeal]; let today: String }
+private struct NativeMeals: Decodable { let meals: [NativeMeal]; let today: String; let firstDay: String? }
 private struct NativeMealWrite: Decodable { let meal: NativeMeal }
 private struct NativeVaultPhoto: Decodable, Identifiable {
     let id: String, at: String, mime: String, url: String
@@ -667,6 +668,10 @@ struct HeartNativeRoot: View {
                     .onChange(of: model.messages.last?.seq) { _ in
                         DispatchQueue.main.async { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("bottom", anchor: .bottom) } }
                     }
+                    .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                        guard composing else { return }
+                        DispatchQueue.main.async { proxy.scrollTo("bottom", anchor: .bottom) }
+                    }
             }
             .contentShape(Rectangle())
             .simultaneousGesture(TapGesture().onEnded { if composing { composing = false } })
@@ -792,15 +797,6 @@ struct HeartNativeRoot: View {
                     }.buttonStyle(.borderedProminent)
                 }.padding(8).background(blush, in: RoundedRectangle(cornerRadius: 14)).disabled(model.sending)
             } else {
-            if composing {
-                HStack {
-                    Spacer()
-                    Button { composing = false } label: {
-                        HStack(spacing: 4) { HeartGlyph(name: "keyboard_down", size: 20); Text("完成") }
-                            .font(.subheadline.weight(.semibold)).padding(.horizontal, 8).frame(minHeight: 44)
-                    }.accessibilityIdentifier("chat.dismissKeyboard")
-                }
-            }
             HStack(spacing: 5) {
                 Menu {
                     Button { openPicker(.chat, camera: false) } label: { Label("从相册选", systemImage: "photo") }
@@ -861,15 +857,21 @@ struct HeartNativeRoot: View {
     }
 
     private var photos: some View {
-        VStack(spacing: 8) {
-            screenTitle("照片", symbol: "photos").padding(.horizontal, 16).padding(.top, 6)
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                HeartGlyph(name: "photos", size: 16).foregroundColor(berry)
+                    .frame(width: 27, height: 27)
+                    .background(blush, in: RoundedRectangle(cornerRadius: 8)).accessibilityHidden(true)
+                Text("照片").font(.system(size: 19, weight: .bold)).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 14).padding(.top, 4)
             HStack(spacing: 6) {
                 photoSection("吃饭打卡", .meals)
                 photoSection("私密相册", .vault)
-            }.padding(.horizontal, 16)
+            }.padding(.horizontal, 12)
             if photoTab == .meals {
-                NativeMealScreen(api: model.api, refresh: photoRefresh, choose: { slot, prior, camera in
-                    openPicker(.meal(slot, prior, ShanghaiDay.encode(Date())), camera: camera)
+                NativeMealScreen(api: model.api, refresh: photoRefresh, choose: { slot, prior, day, camera in
+                    openPicker(.meal(slot, prior, day), camera: camera)
                 }, open: { preview = NativeImage(image: $0) })
             } else {
                 NativeVaultScreen(api: model.api, refresh: photoRefresh,
@@ -892,10 +894,10 @@ struct HeartNativeRoot: View {
 
     private func photoSection(_ title: String, _ section: PhotoTab) -> some View {
         Button { photoTab = section } label: {
-            Text(title).font(.system(size: 15, weight: .semibold))
+            Text(title).font(.system(size: 13, weight: .semibold))
                 .foregroundColor(photoTab == section ? berry : muted)
-                .frame(maxWidth: .infinity, minHeight: 44)
-                .background(photoTab == section ? blush : card, in: RoundedRectangle(cornerRadius: 14))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(photoTab == section ? blush : card, in: RoundedRectangle(cornerRadius: 10))
         }.buttonStyle(.plain).accessibilityAddTraits(photoTab == section ? .isSelected : [])
     }
 
@@ -1046,7 +1048,8 @@ struct HeartNativeRoot: View {
                         return
                     }
                     let connection = model.api
-                    var payload = ["id": UUID().uuidString.lowercased(), "meal": slot, "mime": "image/jpeg", "data": bytes.base64EncodedString()]
+                    var payload = ["id": UUID().uuidString.lowercased(), "meal": slot, "expectedDay": chosenDay,
+                                   "mime": "image/jpeg", "data": bytes.base64EncodedString()]
                     if let replace = replace { payload["replaceId"] = replace }
                     let uploaded: NativeMealWrite = try await connection.json("/meals", payload)
                     if let replace = replace { forgetNativePhoto("/heart-note/api/meals/photos/\(replace)", token: connection.token) }
@@ -1336,7 +1339,7 @@ private struct NativeHomeScreen: View {
 private struct NativeMealScreen: View {
     let api: NativeAPI
     let refresh: Int
-    let choose: (String, String?, Bool) -> Void
+    let choose: (String, String?, String, Bool) -> Void
     let open: (UIImage) -> Void
     @State private var today = ShanghaiDay.calendar.startOfDay(for: Date())
     @State private var historyDay: Date?
@@ -1345,43 +1348,41 @@ private struct NativeMealScreen: View {
     @State private var message = ""
     @State private var request = UUID()
     @State private var deleteCandidate: NativeMeal?
-    @State private var picking = false
-    @State private var pickerDay = Date()
+    @State private var firstRecordedDay: Date?
     @EnvironmentObject private var lifecycle: HeartSceneLifecycle
     private let slots = [("breakfast", "早餐"), ("lunch", "午餐"), ("dinner", "晚餐")]
-    private static let earliest = ShanghaiDay.parse("1970-01-01")!
+    private static let firstCheckIn = ShanghaiDay.parse("2026-12-04")!
+    private var earliest: Date { min(today, Self.firstCheckIn, firstRecordedDay ?? Self.firstCheckIn) }
     private var date: Date { historyDay ?? today }
     private var day: String { ShanghaiDay.encode(date) }
+    private var editable: Bool { historyDay == nil && loadedDay == day }
 
     var body: some View {
-        GeometryReader { viewport in
-            let cellHeight = max(84, (viewport.size.height - 205 - (message.isEmpty ? 0 : 35)) / 3)
-            ScrollView {
-                VStack(spacing: 9) {
-                    HStack(spacing: 7) {
-                        dateArrow("‹", label: "前一天", offset: -1, enabled: date > Self.earliest)
-                        Button {
-                            pickerDay = date
-                            picking = true
-                        } label: {
-                            Text(ShanghaiDay.label(date, today: today)).font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }.accessibilityIdentifier("meal.date")
-                        dateArrow("›", label: "后一天", offset: 1, enabled: date < today)
-                    }.buttonStyle(MealDateStyle())
-                    if !message.isEmpty {
-                        HStack {
-                            Text(message).font(.caption)
-                            Button("重试") { Task { await load() } }
-                        }
-                    }
-                    HStack(alignment: .top, spacing: 9) {
-                        memberCard(mine: true, day: day, editable: historyDay == nil && loadedDay == day, height: cellHeight)
-                        memberCard(mine: false, day: day, editable: false, height: cellHeight)
-                    }
-                }.padding(.horizontal, 12).padding(.vertical, 5)
-            }.refreshable { await load() }
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                dateArrow("‹", label: "前一天", offset: -1, enabled: date > earliest)
+                Text(ShanghaiDay.label(date, today: today)).font(.subheadline.weight(.semibold))
+                    .lineLimit(1).minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .accessibilityIdentifier("meal.date")
+                if historyDay != nil {
+                    Button("回到今天") { select(today) }
+                        .font(.caption.weight(.semibold)).padding(.horizontal, 7).frame(minHeight: 36)
+                }
+                dateArrow("›", label: "后一天", offset: 1, enabled: date < today)
+            }.buttonStyle(MealDateStyle())
+            if !message.isEmpty {
+                HStack(spacing: 6) {
+                    Text(message).font(.caption).lineLimit(2)
+                    Button("重试") { Task { await load() } }.font(.caption)
+                }
+            }
+            HStack(alignment: .top, spacing: 7) {
+                memberCard(mine: true)
+                memberCard(mine: false)
+            }.frame(maxHeight: .infinity)
         }
+        .padding(.horizontal, 12).padding(.vertical, 4)
         .task(id: "\(historyDay.map(ShanghaiDay.encode) ?? "today")-\(refresh)-\(lifecycle.phase == .active)") {
             guard lifecycle.phase == .active else { return }
             repeat {
@@ -1395,31 +1396,13 @@ private struct NativeMealScreen: View {
             Button("取消", role: .cancel) {}
             Button("删除", role: .destructive) { Task { await remove(entry.id) } }
         }
-        .sheet(isPresented: $picking) {
-            VStack(spacing: 12) {
-                HStack {
-                    Button("取消") { picking = false }
-                    Spacer()
-                    Text("选择打卡日期").font(.headline)
-                    Spacer()
-                    Button("确定") { select(pickerDay); picking = false }
-                        .accessibilityIdentifier("meal.confirmDate")
-                }
-                DatePicker("选择打卡日期", selection: $pickerDay, in: Self.earliest...today, displayedComponents: .date)
-                    .datePickerStyle(.graphical)
-                Button("回到今天") { select(today); picking = false }
-            }
-            .environment(\.calendar, ShanghaiDay.calendar).environment(\.timeZone, ShanghaiDay.calendar.timeZone)
-            .environment(\.locale, Locale(identifier: "zh_CN"))
-            .padding().accentColor(berry)
-        }
     }
 
     private func dateArrow(_ symbol: String, label: String, offset: Int, enabled: Bool) -> some View {
         Button {
             if let target = ShanghaiDay.calendar.date(byAdding: .day, value: offset, to: date) { select(target) }
         } label: {
-            Text(symbol).font(.system(size: 25, weight: .semibold)).frame(width: 47, height: 44)
+            Text(symbol).font(.system(size: 21, weight: .semibold)).frame(width: 42, height: 36)
         }.accessibilityLabel(label).accessibilityIdentifier(offset < 0 ? "meal.previous" : "meal.next")
             .disabled(!enabled).opacity(enabled ? 1 : 0.5)
     }
@@ -1434,66 +1417,65 @@ private struct NativeMealScreen: View {
 
     private func select(_ target: Date) {
         let normalized = ShanghaiDay.calendar.startOfDay(for: target)
-        guard normalized >= Self.earliest, normalized <= today, normalized != date else { return }
+        guard normalized >= earliest, normalized <= today, normalized != date else { return }
         entries = []
         loadedDay = nil
         message = ""
         historyDay = normalized == today ? nil : normalized
     }
 
-    private func memberCard(mine: Bool, day: String, editable: Bool, height: CGFloat = 104) -> some View {
+    private func memberCard(mine: Bool) -> some View {
         let name = NativeMember.name(mine: mine)
-        let canEdit = mine && editable && !day.isEmpty
-        return VStack(alignment: .leading, spacing: 10) {
+        let canEdit = mine && editable
+        return VStack(alignment: .leading, spacing: 5) {
             Text(name).font(.subheadline.weight(.semibold)).foregroundColor(mine ? berry : ink)
-                .padding(.horizontal, 9).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
                 .background(mine ? blush : lavender, in: RoundedRectangle(cornerRadius: 10))
             ForEach(slots, id: \.0) { slot in
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 2) {
                     let entry = entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine }
                     HStack {
                         Text(slot.1).font(.caption.weight(.semibold))
                         Spacer()
-                        if mine, let entry = entry {
+                        if canEdit, let entry = entry {
                             Menu {
-                                if canEdit {
-                                    Button("重新拍照") { choose(slot.0, entry.id, true) }
-                                    Button("从相册选照片") { choose(slot.0, entry.id, false) }
-                                }
+                                Button("重新拍照") { choose(slot.0, entry.id, day, true) }
+                                Button("从相册选照片") { choose(slot.0, entry.id, day, false) }
                                 Button("删除打卡", role: .destructive) { deleteCandidate = entry }
                             } label: {
-                                Text("管理").font(.caption.bold()).padding(.horizontal, 7).frame(minHeight: 32)
+                                Text("管理").font(.caption.bold()).padding(.horizontal, 7).frame(minHeight: 26)
                                     .background(card, in: Capsule()).overlay { Capsule().strokeBorder(outlineColor) }
                             }.accessibilityLabel("管理" + name + " · " + slot.1 + "打卡")
                         }
-                    }.frame(minHeight: entries.contains(where: { $0.date == day && $0.meal == slot.0 && $0.mine }) ? 32 : 20)
-                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit, height: height)
+                    }.frame(height: 26)
+                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }
-        .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
+        .padding(7).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(card, in: RoundedRectangle(cornerRadius: 17))
         .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(outlineColor) }
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 
-    @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool, height: CGFloat) -> some View {
+    @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool) -> some View {
         if let entry = entry {
             NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, show: open)
-                .frame(maxWidth: .infinity).frame(height: height).accessibilityLabel(label + "照片")
+                .accessibilityLabel(label + "照片")
         } else if canEdit {
             Menu {
-                Button("拍照") { choose(slot, nil, true) }
-                Button("从相册选") { choose(slot, nil, false) }
+                Button("拍照") { choose(slot, nil, day, true) }
+                Button("从相册选") { choose(slot, nil, day, false) }
             } label: {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11).strokeBorder(berry.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                    HeartGlyph(name: "plus", size: 26)
-                }.frame(height: height)
-            }.accessibilityLabel("添加" + label + "打卡").frame(maxWidth: .infinity)
+                    HeartGlyph(name: "plus", size: 24)
+                }.contentShape(Rectangle())
+            }.accessibilityLabel("添加" + label + "打卡")
         } else {
             Text(loadedDay == day ? "还没有打卡" : (message.isEmpty ? "正在读取…" : "未能读取")).font(.caption).foregroundColor(ink.opacity(0.55))
-                .frame(maxWidth: .infinity, minHeight: height).background(card, in: RoundedRectangle(cornerRadius: 11))
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(card, in: RoundedRectangle(cornerRadius: 11))
         }
     }
 
@@ -1521,6 +1503,7 @@ private struct NativeMealScreen: View {
             guard !Task.isCancelled, request == ticket, requestedDay == historyDay else { return }
             guard let serverDay = ShanghaiDay.parse(body.today) else { throw URLError(.cannotParseResponse) }
             today = serverDay
+            firstRecordedDay = ShanghaiDay.parse(body.firstDay)
             let key = requestedDay.map(ShanghaiDay.encode) ?? body.today
             entries = body.meals.filter { $0.date == key }
             loadedDay = key
@@ -1548,13 +1531,13 @@ private struct NativeVaultScreen: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
                 albumHeader
                 if !message.isEmpty { Text(message).font(.caption) }
                 if !local.isEmpty { localPhotos }
                 if !cloud.isEmpty { cloudPhotos }
                 if let cursor = nextBefore { Button("查看更早照片") { Task { await load(cursor: cursor) } }.buttonStyle(.bordered) }
-            }.padding(14)
+            }.padding(.horizontal, 12).padding(.vertical, 5)
         }.task(id: refresh) { await load() }.refreshable { await load() }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.albumChanged)) { _ in files() }
         .confirmationDialog("删除这张照片？", isPresented: Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })) {
@@ -1572,26 +1555,28 @@ private struct NativeVaultScreen: View {
     }
 
     private var albumHeader: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Label("双人相册", systemImage: "photo.on.rectangle").font(.headline).accessibilityAddTraits(.isHeader)
+                Label("双人相册", systemImage: "photo.on.rectangle").font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(action: add) { Label("添加照片", systemImage: "plus").foregroundColor(.white) }
-                    .buttonStyle(.borderedProminent)
+                    .font(.caption.weight(.semibold)).buttonStyle(.borderedProminent).controlSize(.small)
             }
             Text("照片只对超超和萱萱可见。未备份的照片保存在本机。")
-                .foregroundColor(ink.opacity(0.72)).font(.caption)
+                .foregroundColor(ink.opacity(0.72)).font(.caption2)
         }
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8).frame(maxWidth: .infinity, alignment: .leading)
         .background(card, in: RoundedRectangle(cornerRadius: 17))
         .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(outlineColor) }
     }
 
     @ViewBuilder private var localPhotos: some View {
         HStack {
-            Text("本机照片").font(.headline).accessibilityAddTraits(.isHeader)
+            Text("本机照片").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
-            Button("备份本机照片") { Task { await backup() } }.buttonStyle(.bordered).disabled(busy)
+            Button("备份本机照片") { Task { await backup() } }
+                .font(.caption).buttonStyle(.bordered).controlSize(.small).disabled(busy)
         }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
             ForEach(local, id: \.self) { file in

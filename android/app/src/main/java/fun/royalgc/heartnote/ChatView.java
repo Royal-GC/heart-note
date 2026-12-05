@@ -19,9 +19,12 @@ import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.view.GestureDetector;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
@@ -83,7 +86,6 @@ final class ChatView extends LinearLayout {
     private final EditText editor;
     private final TextView sendButton;
     private final TextView missButton;
-    private final LinearLayout keyboardTools;
     private final Runnable finishMissFeedback = () -> showMissState("想你了", R.drawable.hn_heart);
     private final LinearLayout compose;
     private final LinearLayout studio;
@@ -94,6 +96,11 @@ final class ChatView extends LinearLayout {
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
+    private boolean keyboardVisible;
+    private boolean keyboardScrollRequested;
+    private boolean alignAfterKeyboardScroll;
+    private final Runnable scrollForKeyboard = this::scrollToBottomForKeyboard;
+    private final Runnable alignForKeyboard = this::alignKeyboardBottom;
     private int listUpdate;
     private long peerRead;
     private int chatFont = 18;
@@ -151,6 +158,24 @@ final class ChatView extends LinearLayout {
         list.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
         list.setSelector(android.R.color.transparent);
         list.setVerticalScrollBarEnabled(false);
+        GestureDetector blankTap = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent event) { return true; }
+
+            @Override public boolean onSingleTapUp(MotionEvent event) {
+                if (editorFocused() && list.pointToPosition((int) event.getX(), (int) event.getY()) == ListView.INVALID_POSITION) {
+                    dismissKeyboard();
+                }
+                return false;
+            }
+        });
+        list.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && keyboardScrollRequested) cancelKeyboardScroll();
+            blankTap.onTouchEvent(event);
+            return false;
+        });
+        list.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (keyboardScrollRequested && bottom - top < oldBottom - oldTop) scheduleKeyboardScroll();
+        });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (editorFocused()) dismissKeyboard();
             if (id == ChatAdapter.OLDER_ID && !adapter.loadingOlder) actions.loadOlder();
@@ -212,18 +237,6 @@ final class ChatView extends LinearLayout {
         style.add(controls, replyBar, 4);
         showReply(reply);
 
-        keyboardTools = new LinearLayout(context);
-        keyboardTools.setGravity(Gravity.END);
-        TextView done = style.button("完成", false, this::dismissKeyboard);
-        done.setContentDescription("收起键盘，保留草稿");
-        done.setCompoundDrawables(style.icon(R.drawable.hn_keyboard_down, 19, WINE), null, null, null);
-        done.setCompoundDrawablePadding(dp(5));
-        done.setMinHeight(dp(44));
-        done.setBackground(style.selection(Color.TRANSPARENT, 14, 0));
-        keyboardTools.addView(done, new LayoutParams(-2, -2));
-        keyboardTools.setVisibility(GONE);
-        controls.addView(keyboardTools);
-
         studio = new LinearLayout(context);
         studio.setGravity(Gravity.CENTER_VERTICAL);
         studio.setPadding(dp(8), dp(4), dp(6), dp(4));
@@ -260,6 +273,7 @@ final class ChatView extends LinearLayout {
         editor.setGravity(Gravity.TOP | Gravity.START);
         editor.setHint("说点什么…");
         editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        editor.setImeOptions(EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_ENTER_ACTION);
         editor.setMinHeight(dp(44));
         editor.setMaxLines(4);
         editor.setHorizontallyScrolling(false);
@@ -298,6 +312,10 @@ final class ChatView extends LinearLayout {
         refreshSendButton();
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) {
+                if (state == SCROLL_STATE_IDLE && alignAfterKeyboardScroll) {
+                    alignAfterKeyboardScroll = false;
+                    list.postOnAnimation(alignForKeyboard);
+                }
                 queueRead();
             }
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
@@ -371,8 +389,46 @@ final class ChatView extends LinearLayout {
     }
 
     void keyboardVisible(boolean visible) {
-        int visibility = visible ? VISIBLE : GONE;
-        if (keyboardTools.getVisibility() != visibility) keyboardTools.setVisibility(visibility);
+        if (keyboardVisible == visible) return;
+        keyboardVisible = visible;
+        if (visible) {
+            keyboardScrollRequested = true;
+            scheduleKeyboardScroll();
+        } else cancelKeyboardScroll();
+    }
+
+    private void cancelKeyboardScroll() {
+        keyboardScrollRequested = false;
+        alignAfterKeyboardScroll = false;
+        removeCallbacks(scrollForKeyboard);
+        list.removeCallbacks(alignForKeyboard);
+    }
+
+    private void scheduleKeyboardScroll() {
+        removeCallbacks(scrollForKeyboard);
+        list.removeCallbacks(alignForKeyboard);
+        postOnAnimation(scrollForKeyboard);
+    }
+
+    private void scrollToBottomForKeyboard() {
+        int latest = adapter.getCount() - 1;
+        if (!keyboardScrollRequested || !isShown() || latest < 0) return;
+        if (list.getLastVisiblePosition() != latest) {
+            // A position scroll may only partially expose a message taller than the viewport.
+            alignAfterKeyboardScroll = true;
+            list.smoothScrollToPosition(latest);
+        } else {
+            alignAfterKeyboardScroll = false;
+            alignKeyboardBottom();
+        }
+    }
+
+    private void alignKeyboardBottom() {
+        if (!keyboardScrollRequested || list.getLastVisiblePosition() != adapter.getCount() - 1) return;
+        View lastRow = list.getChildAt(list.getChildCount() - 1);
+        if (lastRow == null) return;
+        int overflow = lastRow.getBottom() - (list.getHeight() - list.getPaddingBottom());
+        if (overflow > 0) list.smoothScrollBy(overflow, Math.max(160, 56 * overflow / Math.max(1, list.getHeight())));
     }
 
     void dismissKeyboard() {

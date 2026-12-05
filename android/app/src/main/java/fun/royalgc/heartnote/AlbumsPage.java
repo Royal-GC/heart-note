@@ -9,7 +9,6 @@ import static fun.royalgc.heartnote.HeartStyle.MUTED;
 import static fun.royalgc.heartnote.HeartStyle.PAPER;
 import static fun.royalgc.heartnote.HeartStyle.WINE;
 
-import android.app.DatePickerDialog;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -24,7 +23,6 @@ import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
 import java.util.Collections;
@@ -71,6 +69,7 @@ final class AlbumsPage extends LinearLayout {
 
     private static final String[] SLOTS = {"breakfast", "lunch", "dinner"};
     private static final String[] SLOT_LABELS = {"早餐", "午餐", "晚餐"};
+    private static final LocalDate MEAL_START = LocalDate.of(2026, 12, 4);
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.SIMPLIFIED_CHINESE);
     private final HeartStyle style;
     private final Actions actions;
@@ -81,12 +80,15 @@ final class AlbumsPage extends LinearLayout {
     private final TextView privateStatus;
     private final TextView privateOlder;
     private final FileAdapter files = new FileAdapter();
-    private final TextView dateButton;
+    private final TextView yesterday;
+    private final TextView dateLabel;
     private final TextView tomorrow;
+    private final TextView backToday;
     private final TextView mealStatus;
     private final LinearLayout mealRows;
     private LocalDate today = LocalDate.now(ChatView.ANNIVERSARY_ZONE);
     private LocalDate selectedDate = today;
+    private LocalDate firstDate = MEAL_START;
     private JSONArray entries = new JSONArray();
     private String mealNotice = "";
     private boolean paired;
@@ -101,15 +103,16 @@ final class AlbumsPage extends LinearLayout {
         setBackgroundColor(PAPER);
 
         TextView title = style.pageTitle("照片");
-        title.setPadding(dp(20), dp(17), dp(20), dp(7));
+        title.setTextSize(21);
+        title.setPadding(dp(16), dp(9), dp(16), dp(3));
         addView(title, new LayoutParams(-1, -2));
         LinearLayout choices = new LinearLayout(context);
-        choices.setPadding(dp(16), dp(5), dp(16), dp(5));
+        choices.setPadding(dp(16), dp(3), dp(16), dp(3));
         String[] labels = {"私密相册", "吃饭打卡"};
         int[] tabOrder = {MEALS, PRIVATE};
         for (int index = 0; index < tabOrder.length; index++) {
             int tab = tabOrder[index];
-            tabs[tab] = style.button(labels[tab], false, () -> select(tab, true));
+            tabs[tab] = compactButton(labels[tab], false, () -> select(tab, true));
             choices.addView(tabs[tab], half(index > 0));
         }
         addView(choices);
@@ -118,14 +121,14 @@ final class AlbumsPage extends LinearLayout {
         addView(body, new LayoutParams(-1, 0, 1));
         vault = style.column();
         vault.setPadding(dp(16), dp(6), dp(16), dp(10));
-        privateStatus = style.label("云端相册仅你们两人可见。", 13, MUTED);
+        privateStatus = style.label("云端相册仅你们两人可见。", 12, MUTED);
         privateStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         add(vault, privateStatus, 0);
         LinearLayout vaultActions = new LinearLayout(context);
-        vaultActions.addView(style.button("添加照片", true, actions::pickPrivatePhoto), half(false));
-        vaultActions.addView(style.button("刷新云端", false, actions::listPrivatePhotos), half(true));
+        vaultActions.addView(compactButton("添加照片", true, actions::pickPrivatePhoto), half(false));
+        vaultActions.addView(compactButton("刷新云端", false, actions::listPrivatePhotos), half(true));
+        vaultActions.addView(compactButton("备份本机照片", false, actions::backUpLocalPhotos), half(true));
         add(vault, vaultActions, 5);
-        add(vault, style.button("备份本机照片", false, actions::backUpLocalPhotos), 6);
         FrameLayout listing = new FrameLayout(context);
         GridView grid = new GridView(context);
         grid.setNumColumns(3);
@@ -141,7 +144,7 @@ final class AlbumsPage extends LinearLayout {
         LayoutParams listParams = new LayoutParams(-1, 0, 1);
         listParams.topMargin = dp(10);
         vault.addView(listing, listParams);
-        privateOlder = style.button("加载更早的照片", false, actions::olderPrivatePhotos);
+        privateOlder = compactButton("加载更早的照片", false, actions::olderPrivatePhotos);
         privateOlder.setVisibility(GONE);
         add(vault, privateOlder, 5);
         body.addView(vault, new FrameLayout.LayoutParams(-1, -1));
@@ -149,28 +152,33 @@ final class AlbumsPage extends LinearLayout {
         meals = style.column();
         meals.setPadding(dp(16), dp(6), dp(16), dp(10));
         LinearLayout calendar = new LinearLayout(context);
-        TextView yesterday = style.button("‹", false, () -> setDate(selectedDate.minusDays(1)));
+        calendar.setGravity(Gravity.CENTER_VERTICAL);
+        yesterday = compactButton("‹", false, () -> setDate(selectedDate.minusDays(1)));
         yesterday.setContentDescription("前一天");
-        calendar.addView(yesterday, new LayoutParams(dp(48), -2));
-        dateButton = style.button("", false, this::chooseDate);
+        calendar.addView(yesterday, new LayoutParams(dp(42), -2));
+        dateLabel = style.label("", 13, INK);
+        dateLabel.setGravity(Gravity.CENTER);
+        dateLabel.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         LayoutParams dateParams = new LayoutParams(0, -2, 1);
         dateParams.setMargins(dp(6), 0, dp(6), 0);
-        calendar.addView(dateButton, dateParams);
-        tomorrow = style.button("›", false, () -> setDate(selectedDate.plusDays(1)));
+        calendar.addView(dateLabel, dateParams);
+        tomorrow = compactButton("›", false, () -> setDate(selectedDate.plusDays(1)));
         tomorrow.setContentDescription("后一天");
-        calendar.addView(tomorrow, new LayoutParams(dp(48), -2));
+        calendar.addView(tomorrow, new LayoutParams(dp(42), -2));
+        backToday = compactButton("回今天", false, () -> setDate(today));
+        LayoutParams todayParams = new LayoutParams(-2, -2);
+        todayParams.leftMargin = dp(6);
+        calendar.addView(backToday, todayParams);
         meals.addView(calendar);
         mealStatus = style.label("", 13, MUTED);
         mealStatus.setPadding(0, dp(5), 0, 0);
         meals.addView(mealStatus);
-        ScrollView checkins = new ScrollView(context);
-        checkins.setFillViewport(true);
         mealRows = style.column();
-        checkins.addView(mealRows);
-        meals.addView(checkins, new LayoutParams(-1, 0, 1));
+        meals.addView(mealRows, new LayoutParams(-1, 0, 1));
         body.addView(meals, new FrameLayout.LayoutParams(-1, -1));
 
         select(initialSection == MEALS ? MEALS : PRIVATE, false);
+        showMeals("");
     }
 
     int section() { return section; }
@@ -186,7 +194,10 @@ final class AlbumsPage extends LinearLayout {
     boolean setPaired(boolean value) {
         if (paired == value) return false;
         paired = value;
-        if (!value) entries = new JSONArray();
+        if (!value) {
+            entries = new JSONArray();
+            firstDate = MEAL_START;
+        }
         showMeals("");
         return true;
     }
@@ -203,7 +214,10 @@ final class AlbumsPage extends LinearLayout {
             LocalDate now = LocalDate.now(ChatView.ANNIVERSARY_ZONE);
             boolean followToday = selectedDate.equals(today);
             today = now;
-            if (followToday) selectedDate = now;
+            if (followToday && !selectedDate.equals(now)) {
+                selectedDate = now;
+                entries = new JSONArray();
+            }
             showMeals("");
             if (paired) actions.loadMealDate(selectedDate);
         }
@@ -231,43 +245,41 @@ final class AlbumsPage extends LinearLayout {
         privateStatus.setText(status);
     }
 
-    void showMeals(LocalDate date, LocalDate serverToday, JSONArray items) {
+    void showMeals(LocalDate date, LocalDate serverToday, LocalDate firstRecordedDay, JSONArray items) {
         if (!date.equals(selectedDate)) return;
+        boolean rolledOver = date.equals(today) && serverToday.isAfter(today);
+        LocalDate earliest = firstRecordedDay != null && firstRecordedDay.isBefore(MEAL_START) ? firstRecordedDay : MEAL_START;
         JSONArray updated = items == null ? new JSONArray() : items;
-        boolean changed = !today.equals(serverToday) || !entries.toString().equals(updated.toString());
+        boolean changed = !today.equals(serverToday) || !firstDate.equals(earliest)
+                || !entries.toString().equals(updated.toString());
         today = serverToday;
-        entries = updated;
+        firstDate = earliest;
+        if (rolledOver) selectedDate = today;
+        entries = rolledOver ? new JSONArray() : updated;
         if (changed || !mealNotice.isEmpty()) showMeals("");
     }
 
     void mealFeedback(String text) { showMeals(text); }
 
     private void setDate(LocalDate date) {
-        if (date.isAfter(today) || date.isBefore(LocalDate.of(1970, 1, 1)) || date.equals(selectedDate)) return;
+        if (date.isAfter(today) || date.isBefore(firstDate) || date.equals(selectedDate)) return;
         selectedDate = date;
         entries = new JSONArray();
         showMeals("");
         if (paired) actions.loadMealDate(date);
     }
 
-    private void chooseDate() {
-        DatePickerDialog picker = new DatePickerDialog(getContext(),
-                (view, year, zeroMonth, day) -> setDate(LocalDate.of(year, zeroMonth + 1, day)),
-                selectedDate.getYear(), selectedDate.getMonthValue() - 1, selectedDate.getDayOfMonth());
-        picker.setTitle("选择打卡日期");
-        java.time.ZoneId zone = java.time.ZoneId.systemDefault();
-        picker.getDatePicker().setMinDate(LocalDate.of(1970, 1, 1).atStartOfDay(zone).toInstant().toEpochMilli());
-        picker.getDatePicker().setMaxDate(today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1);
-        picker.show();
-    }
-
     private void showMeals(String feedback) {
         mealNotice = feedback;
-        dateButton.setText((today.equals(selectedDate) ? "今天 · " : selectedDate.getYear() == today.getYear() ? "" : selectedDate.getYear() + "年 ")
+        dateLabel.setText((today.equals(selectedDate) ? "今天 · " : selectedDate.getYear() == today.getYear() ? "" : selectedDate.getYear() + "年 ")
                 + selectedDate.format(DATE));
         boolean earlier = selectedDate.isBefore(today);
+        boolean canGoBack = selectedDate.isAfter(firstDate);
+        yesterday.setEnabled(canGoBack);
+        yesterday.setAlpha(canGoBack ? 1 : 0.55f);
         tomorrow.setEnabled(earlier);
         tomorrow.setAlpha(earlier ? 1 : 0.55f);
+        backToday.setVisibility(earlier ? VISIBLE : GONE);
         String status = !paired ? "配对后就能看到两个人的吃饭打卡。"
                 : role == 0 && feedback.isEmpty() ? "正在同步打卡成员…" : feedback;
         mealStatus.setText(status);
@@ -280,8 +292,8 @@ final class AlbumsPage extends LinearLayout {
             column.height = LayoutParams.MATCH_PARENT;
             pair.addView(mealCard(mine ? MainActivity.SELF_NAME : MainActivity.PEER_NAME, mine), column);
         }
-        LayoutParams pairLayout = new LayoutParams(-1, -2, 1);
-        pairLayout.topMargin = dp(10);
+        LayoutParams pairLayout = new LayoutParams(-1, 0, 1);
+        pairLayout.topMargin = dp(6);
         mealRows.addView(pair, pairLayout);
     }
 
@@ -289,7 +301,7 @@ final class AlbumsPage extends LinearLayout {
         LinearLayout card = style.column();
         card.setBackground(style.surface(CARD, 19, LINE));
         card.setPadding(dp(8), dp(7), dp(8), dp(8));
-        TextView owner = style.label(name, 17, mine ? WINE : INK);
+        TextView owner = style.label(name, 15, mine ? WINE : INK);
         owner.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         owner.setPadding(dp(9), dp(5), dp(9), dp(5));
         owner.setBackground(style.surface(mine ? BLUSH : LAVENDER, 12, 0));
@@ -305,19 +317,19 @@ final class AlbumsPage extends LinearLayout {
         LinearLayout heading = new LinearLayout(getContext());
         heading.setGravity(Gravity.CENTER_VERTICAL);
         heading.addView(style.label(slot, 13, MUTED), new LayoutParams(0, -2, 1));
-        if (mine && meal != null) {
-            TextView manage = style.button("管理", false, () -> actions.manageMeal(kind, meal));
+        boolean canEdit = selectedDate.equals(today) && mine;
+        if (canEdit && meal != null) {
+            TextView manage = compactButton("管理", false, () -> actions.manageMeal(kind, meal));
             manage.setContentDescription("管理" + slot + "打卡");
-            heading.addView(manage, new LayoutParams(-2, dp(44)));
+            heading.addView(manage, new LayoutParams(-2, dp(36)));
         }
-        card.addView(heading, new LayoutParams(-1, dp(mealAt(kind, true) != null ? 44 : 32)));
+        card.addView(heading, new LayoutParams(-1, dp(36)));
         if (meal == null) {
-            boolean canAdd = mine && selectedDate.equals(today);
-            TextView placeholder = canAdd ? style.button("＋", false, () -> actions.manageMeal(kind, null))
-                    : style.label("还没有打卡", 13, MUTED);
+            TextView placeholder = canEdit ? compactButton("＋", false, () -> actions.manageMeal(kind, null))
+                    : style.label("还没有打卡", 12, MUTED);
             placeholder.setGravity(Gravity.CENTER);
-            if (canAdd) {
-                placeholder.setTextSize(29);
+            if (canEdit) {
+                placeholder.setTextSize(23);
                 placeholder.setContentDescription("拍照记录" + slot);
                 GradientDrawable dashed = new GradientDrawable();
                 dashed.setCornerRadius(dp(11));
@@ -325,7 +337,7 @@ final class AlbumsPage extends LinearLayout {
                 dashed.setStroke(dp(1), 0xFFC49BA9, dp(5), dp(4));
                 placeholder.setBackground(new RippleDrawable(ColorStateList.valueOf(0x228E3456), dashed, null));
             }
-            LayoutParams picture = new LayoutParams(-1, dp(68), 1);
+            LayoutParams picture = new LayoutParams(-1, 0, 1);
             card.addView(placeholder, picture);
             return;
         }
@@ -333,7 +345,7 @@ final class AlbumsPage extends LinearLayout {
         photo.setScaleType(ImageView.ScaleType.FIT_CENTER);
         photo.setContentDescription(name + "的" + slot + "照片");
         photo.setOnClickListener(view -> actions.openMealPhoto(meal));
-        LayoutParams picture = new LayoutParams(-1, dp(68), 1);
+        LayoutParams picture = new LayoutParams(-1, 0, 1);
         card.addView(photo, picture);
         JSONObject asset = meal.optJSONObject("photo");
         if (asset != null) actions.mealThumbnail(asset, image -> { if (image != null) photo.setImageBitmap(image); });
@@ -364,6 +376,14 @@ final class AlbumsPage extends LinearLayout {
 
     private void add(LinearLayout parent, View child, int margin) { style.add(parent, child, margin); }
     private int dp(int units) { return style.dp(units); }
+
+    private TextView compactButton(String text, boolean primary, Runnable action) {
+        TextView button = style.button(text, primary, action);
+        button.setTextSize(13);
+        button.setMinHeight(dp(40));
+        button.setPadding(dp(5), dp(3), dp(5), dp(3));
+        return button;
+    }
 
     private final class FileAdapter extends BaseAdapter {
         private List<VaultPhoto> photos = Collections.emptyList();

@@ -44,17 +44,20 @@ final class ChatControls: XCTestCase {
         }
         try assertInk(miss, area: CGRect(x: 0.12, y: 0.24, width: 0.22, height: 0.52), name: "想你了")
         let input = app.textViews["chat.draft"]
+        let conversation = app.scrollViews.firstMatch
+        conversation.swipeDown()
+        conversation.swipeDown()
+        XCTAssertFalse(dated.isHittable)
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        input.typeText("12345\n67890")
+        let bottomVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            dated.exists && dated.isHittable && dated.frame.maxY <= input.frame.minY
+        }, object: dated)
+        XCTAssertEqual(XCTWaiter.wait(for: [bottomVisible], timeout: 5), .completed)
         let done = app.buttons["chat.dismissKeyboard"]
-        XCTAssertTrue(done.waitForExistence(timeout: 5))
-        done.tap()
-        waitForDismissal(app.keyboards.firstMatch)
         XCTAssertFalse(done.exists)
-        XCTAssertEqual(input.value as? String, "12345\n67890")
-        input.tap()
-        app.scrollViews.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.65)).tap()
+        input.typeText("12345\n67890")
+        conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65)).tap()
         waitForDismissal(app.keyboards.firstMatch)
         XCTAssertFalse(done.exists)
         XCTAssertEqual(input.value as? String, "12345\n67890")
@@ -68,7 +71,7 @@ final class ChatControls: XCTestCase {
         XCTAssertFalse(app.webViews.firstMatch.exists)
         let previous = app.buttons["meal.previous"]
         let next = app.buttons["meal.next"]
-        let date = app.buttons["meal.date"]
+        let date = app.staticTexts["meal.date"]
         let addLunch = app.buttons["添加超超 · 午餐打卡"]
         XCTAssertTrue(addLunch.waitForExistence(timeout: 8))
         XCTAssertFalse(next.isEnabled)
@@ -78,13 +81,10 @@ final class ChatControls: XCTestCase {
         XCTAssertNotEqual(today, yesterday)
         XCTAssertFalse(addLunch.exists)
         let manage = app.buttons["管理超超 · 早餐打卡"]
-        XCTAssertTrue(manage.waitForExistence(timeout: 8))
-        manage.tap()
-        XCTAssertFalse(app.buttons["重新拍照"].exists)
-        app.buttons["删除打卡"].tap()
-        let deletePrompt = app.alerts["删除这条打卡？"]
-        XCTAssertTrue(deletePrompt.waitForExistence(timeout: 5))
-        deletePrompt.buttons["取消"].tap()
+        let ownPhoto = app.buttons["超超 · 早餐照片"]
+        XCTAssertTrue(ownPhoto.waitForExistence(timeout: 8))
+        XCTAssertFalse(manage.exists)
+        XCTAssertTrue(app.staticTexts.matching(identifier: "晚餐").firstMatch.isHittable)
         let photo = app.buttons["萱萱 · 午餐照片"]
         XCTAssertTrue(photo.waitForExistence(timeout: 8))
         // Wait for actual bytes. Opening the preview also verifies the authenticated photo URL.
@@ -94,48 +94,22 @@ final class ChatControls: XCTestCase {
             if preview.waitForExistence(timeout: 3) { break }
         }
         XCTAssertTrue(preview.exists)
+        XCTAssertTrue(app.buttons["存到系统相册"].isHittable)
         preview.tap()
         let meals = XCTAttachment(screenshot: app.screenshot())
         meals.name = "meal-history"
         meals.lifetime = .keepAlways
         add(meals)
-        previous.tap()
-        XCTAssertNotEqual(yesterday, date.label)
-        XCTAssertFalse(photo.exists)
-        XCTAssertFalse(addLunch.exists)
-        next.tap()
-        XCTAssertTrue(photo.waitForExistence(timeout: 8))
-        XCTAssertEqual(date.label, yesterday)
-        date.tap()
-        let confirm = app.buttons["meal.confirmDate"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
-        let shown = calendar.date(byAdding: .day, value: -1, to: Date())!
-        let n = calendar.component(.day, from: shown)
-        let target = n > 1 ? n - 1 : 2
-        let targetDate = calendar.date(byAdding: .day, value: target - n, to: shown)!
-        let format = DateFormatter()
-        format.locale = Locale(identifier: "en_US_POSIX")
-        format.timeZone = calendar.timeZone
-        format.dateFormat = "MMMM d"
-        let month = calendar.component(.month, from: shown)
-        let alternatives = ["\(month)月\(target)日", format.string(from: targetDate)]
-        let matcher = NSCompoundPredicate(orPredicateWithSubpredicates: alternatives.map {
-            NSPredicate(format: "label CONTAINS[c] %@", $0)
-        } + [NSPredicate(format: "label == %@", "\(target)")])
-        let picker = app.datePickers.firstMatch
-        let cell = picker.descendants(matching: .any).matching(matcher).firstMatch
-        if cell.exists {
-            cell.tap()
-        } else {
-            let dayButton = app.buttons.matching(matcher).firstMatch
-            XCTAssertTrue(dayButton.exists, app.debugDescription)
-            dayButton.tap()
+        if previous.isEnabled {
+            previous.tap()
+            XCTAssertNotEqual(yesterday, date.label)
+            XCTAssertFalse(photo.exists)
+            XCTAssertFalse(addLunch.exists)
+            next.tap()
+            XCTAssertTrue(photo.waitForExistence(timeout: 8))
+            XCTAssertEqual(date.label, yesterday)
         }
-        confirm.tap()
-        XCTAssertTrue(date.label.contains("\(month)月\(target)日"), date.label)
-        date.tap()
+        XCTAssertFalse(app.datePickers.firstMatch.exists)
         app.buttons["回到今天"].tap()
         XCTAssertTrue(addLunch.waitForExistence(timeout: 8))
         XCTAssertEqual(date.label, today)

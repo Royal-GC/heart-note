@@ -27,8 +27,9 @@ const errorLabels = {
   invalid_meal: '这条吃饭打卡无效，请重新选择。',
   meal_slot_taken: '这餐的打卡刚刚更新了，请重新确认。',
   meal_not_current: '这张照片已经替换过，请重新确认。',
+  meal_day_closed: '这一天的打卡已归档，可以查看和保存照片。',
   meal_conflict: '打卡内容有变化，请重新选择照片。',
-  meal_quota_exceeded: '打卡相册的空间已满，请先删除旧照片。',
+  meal_quota_exceeded: '打卡相册的空间已满。',
   vault_quota_exceeded: '私密相册的云空间已满。',
   vault_unavailable: '暂时连不上私密相册的云备份。',
   vault_conflict: '云端已有不同的照片，本机版本已保留。',
@@ -934,24 +935,20 @@ function mealMemberCards(entries, isToday) {
       row.append(heading);
       if (meal) {
         row.append(mealCard(meal, name, label));
-        if (meal.mine) {
+        if (meal.mine && isToday) {
           const actions = document.createElement('div');
           actions.className = 'meal-slot-actions';
-          if (isToday) {
-            const camera = makeButton('重拍');
-            const album = makeButton('换照片');
-            camera.setAttribute('aria-label', `重拍${label}`);
-            album.setAttribute('aria-label', `从相册选${label}照片`);
-            camera.onclick = () => chooseMealPhoto(slot, meal, true);
-            album.onclick = () => chooseMealPhoto(slot, meal, false);
-            camera.disabled = album.disabled = mealMutation;
-            actions.append(camera, album);
-          }
+          const camera = makeButton('重拍');
+          const album = makeButton('换照片');
+          camera.setAttribute('aria-label', `重拍${label}`);
+          album.setAttribute('aria-label', `从相册选${label}照片`);
+          camera.onclick = () => chooseMealPhoto(slot, meal, true);
+          album.onclick = () => chooseMealPhoto(slot, meal, false);
           const remove = makeButton('移除');
           remove.setAttribute('aria-label', `移除${label}打卡`);
-          remove.disabled = mealMutation;
+          camera.disabled = album.disabled = remove.disabled = mealMutation;
           remove.onclick = () => confirmMeal('移除这条共享打卡？', '移除', () => void removeMeal(meal));
-          actions.append(remove);
+          actions.append(camera, album, remove);
           row.append(actions);
         }
       } else if (own) {
@@ -1115,7 +1112,7 @@ async function saveMealPhoto(file) {
   flash('正在保存今天的打卡…', true);
   try {
     const blob = await preparePhoto(file);
-    const data = { id: messageId(), meal: target.slot, mime: blob.type, data: await toBase64(blob) };
+    const data = { id: messageId(), meal: target.slot, expectedDay: target.date, mime: blob.type, data: await toBase64(blob) };
     if (target.replaceId) data.replaceId = target.replaceId;
     const { meal } = await api('/meals', { data, session, timeout: 45000 });
     if (session !== token) return;

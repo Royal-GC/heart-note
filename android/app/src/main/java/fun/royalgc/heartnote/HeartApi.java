@@ -105,6 +105,7 @@ final class HeartApi {
                 case "vault_photo_conflict": return "照片与原云端版本不同。本机照片仍在。";
                 case "meal_quota_exceeded": return "吃饭打卡的照片空间已用完。";
                 case "meal_slot_taken": case "meal_not_current": return "这餐的照片已经变更，请查看后再试。";
+                case "meal_day_closed": return "这一天的打卡已归档，可以查看或保存照片。";
                 case "invalid_voice": return "这段录音无法发送，请重录一段。";
                 case "voice_too_large": return "录音文件太大，请录短一些。";
                 case "voice_quota_exceeded": return "双人信箱的语音空间已用完。";

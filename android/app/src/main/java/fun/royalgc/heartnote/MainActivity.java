@@ -1575,17 +1575,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         main.removeCallbacks(refreshMeals);
         String credential = token;
         int request = ++mealRequest;
-        boolean today = LocalDate.now(ChatView.ANNIVERSARY_ZONE).equals(date);
-        String path = today ? "/meals?limit=1" : "/meals?limit=1&before=" + date.plusDays(1);
+        String path = "/meals?limit=1&before=" + date.plusDays(1);
         pages.execute(() -> {
             try {
                 JSONObject data = HeartApi.request(path, credential, null);
                 LocalDate serverToday = LocalDate.parse(data.getString("today"));
+                LocalDate firstDay = data.isNull("firstDay") ? null : LocalDate.parse(data.getString("firstDay"));
                 JSONArray entries = data.getJSONArray("meals");
                 main.post(() -> {
                     if (request != mealRequest || !activeSession(credential)) return;
-                    albums.showMeals(date, serverToday, entries);
-                    main.postDelayed(refreshMeals, 6000);
+                    albums.showMeals(date, serverToday, firstDay, entries);
+                    main.postDelayed(refreshMeals, date.equals(albums.date()) ? 6000 : 0);
                 });
             } catch (Exception error) {
                 main.post(() -> {
@@ -1598,15 +1598,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     @Override public void manageMeal(String kind, JSONObject meal) {
-        if (!paired || mealSaving || (meal != null && !meal.optBoolean("mine"))) return;
-        boolean current = albums.date().equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE));
+        LocalDate date = albums.date();
+        if (!paired || mealSaving || !date.equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE))
+                || (meal != null && (!meal.optBoolean("mine") || !date.toString().equals(meal.optString("date"))))) return;
         ArrayList<String> options = new ArrayList<>();
-        if (current) {
-            options.add(meal == null ? "拍照打卡" : "重新拍照");
-            options.add("从相册选照片");
-        }
+        options.add(meal == null ? "拍照打卡" : "重新拍照");
+        options.add("从相册选照片");
         if (meal != null) options.add("删除打卡");
-        if (options.isEmpty()) return;
         new AlertDialog.Builder(this).setTitle(meal == null ? "记录" + mealLabel(kind) : "管理" + mealLabel(kind))
                 .setItems(options.toArray(new String[0]), (dialog, choice) -> {
                     if (options.get(choice).equals("删除打卡")) {
@@ -1615,7 +1613,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     }
                     mealSlot = kind;
                     mealReplaceId = meal == null ? null : meal.optString("id");
-                    mealCaptureDate = albums.date();
+                    mealCaptureDate = date;
                     if (choice == 0) takeMealPhoto();
                     else openImagePicker(PICK_MEAL);
                 }).show();
@@ -1643,7 +1641,11 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                                 }
                             });
                         } catch (Exception error) {
-                            main.post(() -> { if (activeSession(credential)) albums.mealFeedback("暂时不能删除打卡，请重试。"); });
+                            main.post(() -> {
+                                if (!activeSession(credential)) return;
+                                refreshMeals();
+                                albums.mealFeedback(HeartApi.explain(error, "暂时不能删除打卡，请重试。"));
+                            });
                         }
                     });
                 }).show();
@@ -1707,6 +1709,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             try {
                 HeartPhotos.Image image = HeartPhotos.prepareJpeg(getContentResolver(), photo);
                 JSONObject body = new JSONObject().put("id", UUID.randomUUID().toString()).put("meal", slot)
+                        .put("expectedDay", captureDate.toString())
                         .put("mime", image.mime).put("data", android.util.Base64.encodeToString(image.bytes, android.util.Base64.NO_WRAP));
                 if (replaced != null && !replaced.isEmpty()) body.put("replaceId", replaced);
                 uploadMeal(credential, body, true);

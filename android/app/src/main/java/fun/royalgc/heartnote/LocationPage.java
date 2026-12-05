@@ -48,6 +48,7 @@ final class LocationPage extends ScrollView implements LocationListener {
     private final TextView position;
     private final TextView coordinates;
     private final TextView when;
+    private final PartnerMap preview;
     private final TextView openMap;
     private final TextView detail;
     private final TextView toggle;
@@ -94,8 +95,10 @@ final class LocationPage extends ScrollView implements LocationListener {
         style.add(card, coordinates, 4);
         when = style.label("", 13, HeartStyle.MUTED);
         style.add(card, when, 4);
-        openMap = style.button("在地图中查看", true, this::map);
-        style.add(card, openMap, 12);
+        preview = new PartnerMap(activity, style);
+        style.add(card, preview, 12);
+        openMap = style.button("用手机地图打开", false, this::map);
+        style.add(card, openMap, 8);
         style.add(page, card, 14);
         clearPeer("对方还没有位置记录");
         settings = card();
@@ -133,6 +136,8 @@ final class LocationPage extends ScrollView implements LocationListener {
         }
         foreground = active;
         viewing = pageShown;
+        if (!viewing) preview.close();
+        preview.setActive(active && pageShown);
         if (!active) stopListening();
         else if (allowed() && !granted()) disable();
         tick();
@@ -265,11 +270,16 @@ final class LocationPage extends ScrollView implements LocationListener {
                 try {
                     peerLat = entry.getDouble("lat");
                     peerLon = entry.getDouble("lon");
+                    if (!Double.isFinite(peerLat) || Math.abs(peerLat) > 90
+                            || !Double.isFinite(peerLon) || Math.abs(peerLon) > 180) {
+                        throw new IllegalArgumentException("Invalid location");
+                    }
                     String point = String.format(Locale.ROOT, "%.5f°, %.5f°", peerLat, peerLon);
                     coordinates.setText(point);
                     showAddress(point);
                     int accuracy = (int) Math.ceil(entry.getDouble("accuracy"));
                     when.setText("更新于 " + TIME.format(Instant.parse(entry.getString("at"))) + " · 精度约 " + accuracy + " 米");
+                    preview.showPoint(peerLat, peerLon);
                     openMap.setVisibility(VISIBLE);
                 } catch (Exception invalid) { clearPeer("位置暂时无法显示"); }
             });
@@ -282,6 +292,7 @@ final class LocationPage extends ScrollView implements LocationListener {
         position.setText(message);
         coordinates.setVisibility(GONE);
         when.setText("");
+        preview.clearPoint();
         openMap.setVisibility(GONE);
     }
 
@@ -332,7 +343,7 @@ final class LocationPage extends ScrollView implements LocationListener {
         Uri target = Uri.parse("geo:" + point + "?q=" + Uri.encode(point + "(" + MainActivity.PEER_NAME + ")"));
         try { activity.startActivity(new Intent(Intent.ACTION_VIEW, target)); }
         catch (ActivityNotFoundException unavailable) {
-            Toast.makeText(activity, "手机上没有可打开位置的地图应用", Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, "手机上没有地图应用，可以在此页加载高德地图", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -346,6 +357,7 @@ final class LocationPage extends ScrollView implements LocationListener {
 
     void destroy() {
         destroyed = true;
+        preview.clearPoint();
         stopListening();
         main.removeCallbacks(tick);
     }

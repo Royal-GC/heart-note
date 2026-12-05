@@ -48,7 +48,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
   simulator:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 32
     steps:
       - uses: actions/checkout@v7.0.1
@@ -111,6 +111,11 @@ jobs:
                   store.post_meal(store.authenticate(who['token']), {
                       'id': str(uuid4()), 'meal': slot, 'mime': 'image/png',
                       'data': b64encode(Path('ops/ios-ui/meal-fixture.png').read_bytes()).decode('ascii')})
+          for index in range(20):
+              member = store.authenticate((room if index % 2 == 0 else peer)['token'])
+              msg = store.post_message(member, {'id': str(uuid4()), 'kind': 'note', 'text': f'Earlier message {index + 1}'})
+              with store.connect() as db:
+                  db.execute("UPDATE messages SET at=? WHERE seq=?", ('2021-03-06T10:00:00Z', msg['message']['seq']))
           for who, at in [(room, '2021-03-06T12:34:00.123Z'), (peer, '2021-03-06T14:56:00Z')]:
               member = store.authenticate(who['token'])
               msg = store.post_message(member, {'id': str(uuid4()), 'kind': 'note', 'text': 'Timestamp check'})

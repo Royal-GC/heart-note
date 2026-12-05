@@ -641,6 +641,9 @@ class Store:
         today = shanghai_day(meal_now())
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
+            first_day = db.execute(
+                "SELECT MIN(meal_day) FROM meal_entries WHERE room_id = ? AND removed = 0", (room_id,)
+            ).fetchone()[0]
             conditions = "room_id = ? AND removed = 0"
             params = (room_id,)
             if before is not None:
@@ -651,7 +654,7 @@ class Store:
                 (*params, limit + 1),
             ).fetchall()
             if not days:
-                return {"meals": [], "today": today, "hasOlder": False, "nextBefore": None}
+                return {"meals": [], "today": today, "firstDay": first_day, "hasOlder": False, "nextBefore": None}
             dates = [row["meal_day"] for row in days[:limit]]
             placeholders = ",".join("?" for _ in dates)
             meals = db.execute(
@@ -664,12 +667,14 @@ class Store:
         return {
             "meals": [serialize_meal(row, member["id"]) for row in meals],
             "today": today,
+            "firstDay": first_day,
             "hasOlder": has_older,
             "nextBefore": dates[-1] if has_older else None,
         }
 
     def post_meal(self, member, body):
         client_id, slot, mime, data, replaced_id = meal_fields(body)
+        expected_day = body.get("expectedDay")
         room_id = member["room_id"]
         member_id = member["id"]
         with closing(self.connect()) as db, db:
@@ -682,10 +687,14 @@ class Store:
                     raise ApiError(409, "meal_not_current")
                 if existing["mime"] != mime or existing["data"] != data:
                     raise ApiError(409, "meal_conflict")
+                if expected_day is not None and existing["meal_day"] != expected_day:
+                    raise ApiError(409, "meal_day_closed")
                 return {"meal": serialize_meal(existing, member_id)}
 
             instant = meal_now()
             day = shanghai_day(instant)
+            if expected_day is not None and expected_day != day:
+                raise ApiError(409, "meal_day_closed")
             current = db.execute(
                 "SELECT id, bytes FROM meal_entries "
                 "WHERE room_id = ? AND sender_id = ? AND meal_day = ? AND slot = ? AND removed = 0",
@@ -727,13 +736,15 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             meal = db.execute(
-                "SELECT sender_id, removed FROM meal_entries WHERE room_id = ? AND id = ?", (room_id, client_id)
+                "SELECT sender_id, meal_day, removed FROM meal_entries WHERE room_id = ? AND id = ?", (room_id, client_id)
             ).fetchone()
             if meal is None:
                 raise ApiError(404, "meal_not_found")
             if meal["sender_id"] != member["id"]:
                 raise ApiError(403, "not_meal_author")
             if not meal["removed"]:
+                if meal["meal_day"] != shanghai_day(meal_now()):
+                    raise ApiError(409, "meal_day_closed")
                 self.discard_meal(db, room_id, client_id)
         return {"removed": True}
 

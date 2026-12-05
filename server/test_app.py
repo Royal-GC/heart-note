@@ -522,6 +522,26 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.request("POST", "/meals", body=checkin, token=first), (200, result))
         self.assertEqual(self.request("GET", "/messages", token=first)[1]["messages"], [])
 
+    def test_meal_history_is_read_only_after_shanghai_midnight(self):
+        first, second, _ = self.create_pair()
+        day = "2026-12-04"
+        breakfast = self.make_photo(meal="breakfast", expectedDay=day)
+        with patch("app.meal_now", return_value=datetime(2026, 12, 4, 15, 59, tzinfo=timezone.utc)):
+            created = self.request("POST", "/meals", body=breakfast, token=first)
+            self.assertEqual(created[0], 200)
+
+        with patch("app.meal_now", return_value=datetime(2026, 12, 4, 16, tzinfo=timezone.utc)):
+            self.assertEqual(self.request("POST", "/meals", body=breakfast, token=first), created)
+            closed = (409, {"error": "meal_day_closed"})
+            for slot in (self.make_photo(meal="lunch", expectedDay=day),
+                         self.make_photo(meal="breakfast", expectedDay=day, replaceId=breakfast["id"])):
+                self.assertEqual(self.request("POST", "/meals", body=slot, token=first), closed)
+            self.assertEqual(self.request("POST", "/meals/remove", body={"id": breakfast["id"]}, token=first), closed)
+            history = self.request("GET", "/meals?limit=1&before=2026-12-05", token=second)[1]
+            self.assertEqual((history["firstDay"], history["today"]), (day, "2026-12-05"))
+            self.assertEqual(history["meals"], [{**created[1]["meal"], "mine": False}])
+            self.assertEqual(self.request("GET", "/meals/photos/" + breakfast["id"], token=second), (200, PNG))
+
     def test_android_motion_meal_keeps_primary_photo_and_drops_appended_video(self):
         primary = base64.b64decode(
             "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIx"
