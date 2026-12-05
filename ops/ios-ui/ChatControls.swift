@@ -42,48 +42,78 @@ final class ChatControls: XCTestCase {
         for name in ["发送照片", "录制语音"] {
             try assertInk(app.buttons[name], area: CGRect(x: 0.21, y: 0.21, width: 0.58, height: 0.58), name: name)
         }
-        try assertInk(miss, area: CGRect(x: 0.12, y: 0.24, width: 0.22, height: 0.52), name: "想你了")
+        let quickActions = [("chat.quick.ask", "在干嘛"), ("chat.quick.work", "工作中"), ("chat.quick.goodnight", "晚安啦")]
+        let iconArea = CGRect(x: 0.31, y: 0.10, width: 0.38, height: 0.40)
+        try assertInk(miss, area: iconArea, name: "想你了")
+        for (identifier, title) in quickActions {
+            let button = app.buttons[identifier]
+            XCTAssertEqual(button.label, title)
+            try assertInk(button, area: iconArea, name: title)
+        }
         let input = app.textViews["chat.draft"]
         let conversation = app.scrollViews.firstMatch
+        let keyboard = app.keyboards.firstMatch
+        func assertKeyboardAtLatest() {
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+            let bottomVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                dated.exists && dated.isHittable && dated.frame.maxY <= input.frame.minY
+            }, object: dated)
+            XCTAssertEqual(XCTWaiter.wait(for: [bottomVisible], timeout: 3), .completed)
+        }
         conversation.swipeDown()
         conversation.swipeDown()
         XCTAssertFalse(dated.isHittable)
         input.tap()
-        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
-        let bottomVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            dated.exists && dated.isHittable && dated.frame.maxY <= input.frame.minY
-        }, object: dated)
-        XCTAssertEqual(XCTWaiter.wait(for: [bottomVisible], timeout: 5), .completed)
+        assertKeyboardAtLatest()
         let done = app.buttons["chat.dismissKeyboard"]
         XCTAssertFalse(done.exists)
         input.typeText("12345\n67890")
+        conversation.swipeDown()
+        XCTAssertFalse(dated.isHittable)
+        XCTAssertTrue(keyboard.exists)
         conversation.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.65)).tap()
-        waitForDismissal(app.keyboards.firstMatch)
+        waitForDismissal(keyboard)
         XCTAssertFalse(done.exists)
         XCTAssertEqual(input.value as? String, "12345\n67890")
         input.tap()
+        assertKeyboardAtLatest()
         miss.tap()
-        waitForDismissal(app.keyboards.firstMatch)
+        waitForDismissal(keyboard)
         XCTAssertEqual(input.value as? String, "12345\n67890")
         XCTAssertTrue(app.staticTexts["想你了"].waitForExistence(timeout: 12))
+        for (identifier, title) in quickActions {
+            app.buttons[identifier].tap()
+            XCTAssertTrue(conversation.staticTexts[title].waitForExistence(timeout: 8))
+            XCTAssertEqual(input.value as? String, "12345\n67890")
+        }
         app.buttons["tab.photos"].tap()
         XCTAssertTrue(app.buttons["私密相册"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.webViews.firstMatch.exists)
         let previous = app.buttons["meal.previous"]
         let next = app.buttons["meal.next"]
         let date = app.staticTexts["meal.date"]
+        let returnToToday = app.buttons["meal.today"]
         let addLunch = app.buttons["添加超超 · 午餐打卡"]
+        let ownPhoto = app.buttons["超超 · 早餐照片"]
+        let peerDinner = app.buttons["萱萱 · 晚餐照片"]
         XCTAssertTrue(addLunch.waitForExistence(timeout: 8))
+        XCTAssertTrue(ownPhoto.isHittable)
+        XCTAssertTrue(peerDinner.isHittable, "Today's partner check-in is visible without scrolling")
+        ownPhoto.press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["重新拍照"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["从相册选照片"].exists)
+        app.buttons["删除打卡"].tap()
+        let delete = app.alerts["删除这条打卡？"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 5))
+        delete.buttons["取消"].tap()
         XCTAssertFalse(next.isEnabled)
         let today = date.label
         previous.tap()
         let yesterday = date.label
         XCTAssertNotEqual(today, yesterday)
         XCTAssertFalse(addLunch.exists)
-        let manage = app.buttons["管理超超 · 早餐打卡"]
-        let ownPhoto = app.buttons["超超 · 早餐照片"]
         XCTAssertTrue(ownPhoto.waitForExistence(timeout: 8))
-        XCTAssertFalse(manage.exists)
+        XCTAssertFalse(peerDinner.exists)
         XCTAssertTrue(app.staticTexts.matching(identifier: "晚餐").firstMatch.isHittable)
         let photo = app.buttons["萱萱 · 午餐照片"]
         XCTAssertTrue(photo.waitForExistence(timeout: 8))
@@ -110,10 +140,16 @@ final class ChatControls: XCTestCase {
             XCTAssertEqual(date.label, yesterday)
         }
         XCTAssertFalse(app.datePickers.firstMatch.exists)
-        app.buttons["回到今天"].tap()
+        XCTAssertTrue(returnToToday.isHittable)
+        returnToToday.tap()
         XCTAssertTrue(addLunch.waitForExistence(timeout: 8))
+        XCTAssertTrue(peerDinner.isHittable)
         XCTAssertEqual(date.label, today)
         XCTAssertFalse(next.isEnabled)
+        XCTAssertFalse(returnToToday.exists)
+        app.buttons["私密相册"].tap()
+        app.buttons["吃饭打卡"].tap()
+        XCTAssertTrue(peerDinner.waitForExistence(timeout: 8))
         app.buttons["tab.location"].tap()
         XCTAssertTrue(app.staticTexts["萱萱的位置"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["在地图中查看"].waitForExistence(timeout: 12), "Reading a peer location requires no local location permission")

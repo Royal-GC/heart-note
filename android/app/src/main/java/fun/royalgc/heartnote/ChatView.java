@@ -14,6 +14,7 @@ import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -24,6 +25,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.AbsListView;
@@ -42,6 +45,7 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
 import org.json.JSONObject;
@@ -49,6 +53,7 @@ import org.json.JSONObject;
 final class ChatView extends LinearLayout {
     interface Actions {
         void send(String kind);
+        void sendQuickNote(String text);
         void loadOlder();
         void messageMenu(JSONObject message);
         void choosePhoto();
@@ -86,6 +91,7 @@ final class ChatView extends LinearLayout {
     private final EditText editor;
     private final TextView sendButton;
     private final TextView missButton;
+    private final TextView[] quickButtons;
     private final Runnable finishMissFeedback = () -> showMissState("想你了", R.drawable.hn_heart);
     private final LinearLayout compose;
     private final LinearLayout studio;
@@ -97,9 +103,10 @@ final class ChatView extends LinearLayout {
     private boolean programmaticEdit;
     private boolean sending;
     private boolean keyboardVisible;
-    private boolean keyboardScrollRequested;
+    private boolean keyboardScrollStarted;
+    private int chatScrollState;
     private boolean alignAfterKeyboardScroll;
-    private final Runnable scrollForKeyboard = this::scrollToBottomForKeyboard;
+    private final Runnable scrollForKeyboard = () -> scrollToBottomForKeyboard(200);
     private final Runnable alignForKeyboard = this::alignKeyboardBottom;
     private int listUpdate;
     private long peerRead;
@@ -118,25 +125,24 @@ final class ChatView extends LinearLayout {
 
         LinearLayout header = new LinearLayout(context);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(16), dp(7), dp(16), dp(9));
+        header.setPadding(dp(14), dp(4), dp(14), dp(4));
         header.setBackgroundColor(CARD);
-        ImageView badge = new ImageView(context);
-        badge.setImageDrawable(style.icon(R.drawable.hn_chat, 22, WINE));
-        badge.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        badge.setPadding(dp(8), dp(8), dp(8), dp(8));
-        badge.setBackground(style.surface(BLUSH, 13, 0));
-        badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
-        header.addView(badge, new LayoutParams(dp(38), dp(38)));
-        LinearLayout heading = style.column();
-        TextView peer = style.pageTitle(MainActivity.PEER_NAME);
-        peer.setTextSize(22);
-        heading.addView(peer);
-        connection = style.label("两个人的聊天", 12, MUTED);
-        connection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        heading.addView(connection);
-        LayoutParams headingLayout = new LayoutParams(0, -2, 1);
-        headingLayout.setMargins(dp(10), 0, dp(6), 0);
-        header.addView(heading, headingLayout);
+        missButton = quickButton("想你了", R.drawable.hn_heart, () -> {
+            dismissKeyboard();
+            actions.send("miss");
+        });
+        missButton.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        quickButtons = new TextView[] {
+            missButton,
+            quickButton("在干嘛", R.drawable.hn_chat, () -> actions.sendQuickNote("在干嘛")),
+            quickButton("工作中", R.drawable.quick_work, () -> actions.sendQuickNote("工作中")),
+            quickButton("晚安啦", R.drawable.quick_moon, () -> actions.sendQuickNote("晚安啦"))
+        };
+        for (int index = 0; index < quickButtons.length; index++) {
+            LayoutParams actionLayout = new LayoutParams(0, -2, 1);
+            actionLayout.leftMargin = index == 0 ? 0 : dp(6);
+            header.addView(quickButtons[index], actionLayout);
+        }
         addView(header, new LayoutParams(-1, -2));
         View headerDivider = new View(context);
         headerDivider.setBackgroundColor(LINE);
@@ -169,12 +175,9 @@ final class ChatView extends LinearLayout {
             }
         });
         list.setOnTouchListener((view, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && keyboardScrollRequested) cancelKeyboardScroll();
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN && keyboardVisible) cancelKeyboardAlignment();
             blankTap.onTouchEvent(event);
             return false;
-        });
-        list.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (keyboardScrollRequested && bottom - top < oldBottom - oldTop) scheduleKeyboardScroll();
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (editorFocused()) dismissKeyboard();
@@ -200,6 +203,16 @@ final class ChatView extends LinearLayout {
         FrameLayout.LayoutParams jumpLayout = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
         jumpLayout.bottomMargin = dp(8);
         conversation.addView(jump, jumpLayout);
+        connection = style.label("", 12, MUTED);
+        connection.setGravity(Gravity.CENTER);
+        connection.setSingleLine(true);
+        connection.setPadding(dp(10), dp(4), dp(10), dp(4));
+        connection.setBackground(style.surface(CARD, 14, 0));
+        connection.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        connection.setVisibility(GONE);
+        FrameLayout.LayoutParams statusLayout = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        statusLayout.topMargin = dp(4);
+        conversation.addView(connection, statusLayout);
         addView(conversation, new LayoutParams(-1, 0, 1));
 
         View divider = new View(context);
@@ -209,18 +222,6 @@ final class ChatView extends LinearLayout {
         LinearLayout controls = style.column();
         controls.setPadding(dp(14), dp(7), dp(14), dp(7));
         controls.setBackgroundColor(CARD);
-        missButton = style.button("想你了", false, () -> {
-            dismissKeyboard();
-            actions.send("miss");
-        });
-        missButton.setBackground(style.selection(BLUSH, 22, 0));
-        missButton.setMinHeight(dp(44));
-        missButton.setMinWidth(dp(94));
-        missButton.setPadding(dp(12), dp(4), dp(12), dp(4));
-        missButton.setCompoundDrawablePadding(dp(5));
-        missButton.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        showMissState("想你了", R.drawable.hn_heart);
-        header.addView(missButton, new LayoutParams(-2, -2));
 
         replyBar = new LinearLayout(context);
         replyBar.setGravity(Gravity.CENTER_VERTICAL);
@@ -312,10 +313,8 @@ final class ChatView extends LinearLayout {
         refreshSendButton();
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) {
-                if (state == SCROLL_STATE_IDLE && alignAfterKeyboardScroll) {
-                    alignAfterKeyboardScroll = false;
-                    list.postOnAnimation(alignForKeyboard);
-                }
+                chatScrollState = state;
+                if (state == SCROLL_STATE_IDLE && alignAfterKeyboardScroll) list.postOnAnimation(alignForKeyboard);
                 queueRead();
             }
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
@@ -323,6 +322,7 @@ final class ChatView extends LinearLayout {
                 queueRead();
             }
         });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) observeKeyboardAnimation();
         requestFocus();
     }
 
@@ -332,8 +332,21 @@ final class ChatView extends LinearLayout {
     }
 
     void showConnection(String text, boolean typing) {
-        connection.setText(typing ? "对方正在输入…" : text.isEmpty() ? "两个人的聊天" : text);
+        connection.setText(typing ? "对方正在输入…" : text);
+        connection.setVisibility(typing || !text.isEmpty() ? VISIBLE : GONE);
         connection.setTextColor(typing ? WINE : MUTED);
+    }
+
+    private TextView quickButton(String text, int icon, Runnable action) {
+        TextView button = style.button(text, false, action);
+        button.setBackground(style.selection(BLUSH, 12, 0));
+        button.setMinHeight(dp(44));
+        button.setSingleLine(true);
+        button.setTextSize(13);
+        button.setPadding(dp(3), dp(4), dp(3), dp(4));
+        button.setCompoundDrawablePadding(dp(3));
+        button.setCompoundDrawables(null, style.icon(icon, 15, WINE), null, null);
+        return button;
     }
 
     void showReply(JSONObject message) {
@@ -365,14 +378,16 @@ final class ChatView extends LinearLayout {
 
     void setSending(boolean sending) {
         this.sending = sending;
-        missButton.setEnabled(!sending);
-        missButton.setAlpha(sending ? 0.6f : 1);
+        for (TextView action : quickButtons) {
+            action.setEnabled(!sending);
+            action.setAlpha(sending ? 0.6f : 1);
+        }
         refreshSendButton();
     }
 
     private void showMissState(String text, int icon) {
         missButton.setText(text);
-        missButton.setCompoundDrawables(style.icon(icon, 17, WINE), null, null, null);
+        missButton.setCompoundDrawables(null, style.icon(icon, 15, WINE), null, null);
     }
 
     void sendingMiss() {
@@ -391,44 +406,97 @@ final class ChatView extends LinearLayout {
     void keyboardVisible(boolean visible) {
         if (keyboardVisible == visible) return;
         keyboardVisible = visible;
-        if (visible) {
-            keyboardScrollRequested = true;
-            scheduleKeyboardScroll();
-        } else cancelKeyboardScroll();
+        if (visible) postOnAnimation(scrollForKeyboard);
+        else {
+            cancelKeyboardAlignment();
+            keyboardScrollStarted = false;
+        }
     }
 
-    private void cancelKeyboardScroll() {
-        keyboardScrollRequested = false;
+    private void cancelKeyboardAlignment() {
+        keyboardScrollStarted = true;
         alignAfterKeyboardScroll = false;
         removeCallbacks(scrollForKeyboard);
         list.removeCallbacks(alignForKeyboard);
     }
 
-    private void scheduleKeyboardScroll() {
-        removeCallbacks(scrollForKeyboard);
-        list.removeCallbacks(alignForKeyboard);
-        postOnAnimation(scrollForKeyboard);
+    private void observeKeyboardAnimation() {
+        setWindowInsetsAnimationCallback(new WindowInsetsAnimation.Callback(WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
+            private WindowInsetsAnimation opening;
+
+            @Override public void onPrepare(WindowInsetsAnimation animation) {
+                if (!keyboardVisible && editorFocused() && (animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                    opening = animation;
+                }
+            }
+
+            @Override public WindowInsetsAnimation.Bounds onStart(WindowInsetsAnimation animation, WindowInsetsAnimation.Bounds bounds) {
+                if (animation == opening) {
+                    long duration = animation.getDurationMillis();
+                    scrollToBottomForKeyboard(duration > 0 ? (int) duration : 200);
+                }
+                return bounds;
+            }
+
+            @Override public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> animations) {
+                return insets;
+            }
+
+            @Override public void onEnd(WindowInsetsAnimation animation) {
+                if (animation == opening) {
+                    opening = null;
+                    if (alignAfterKeyboardScroll && chatScrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                        list.postOnAnimation(alignForKeyboard);
+                    }
+                }
+            }
+        });
     }
 
-    private void scrollToBottomForKeyboard() {
+    private void scrollToBottomForKeyboard(int duration) {
+        if (keyboardScrollStarted || !editorFocused() || !isShown()) return;
+        keyboardScrollStarted = true;
+        removeCallbacks(scrollForKeyboard);
         int latest = adapter.getCount() - 1;
-        if (!keyboardScrollRequested || !isShown() || latest < 0) return;
-        if (list.getLastVisiblePosition() != latest) {
-            // A position scroll may only partially expose a message taller than the viewport.
-            alignAfterKeyboardScroll = true;
-            list.smoothScrollToPosition(latest);
-        } else {
-            alignAfterKeyboardScroll = false;
-            alignKeyboardBottom();
+        if (latest < 0) return;
+        alignAfterKeyboardScroll = true;
+        View attached = latestVisibleRow();
+        if (attached != null) {
+            int overflow = bottomOverflow(attached);
+            if (overflow > 0) list.smoothScrollBy(overflow, duration);
+            return;
         }
+        View lastRow = adapter.getView(latest, null, list);
+        int width = list.getWidth() - list.getPaddingLeft() - list.getPaddingRight();
+        lastRow.measure(MeasureSpec.makeMeasureSpec(Math.max(0, width), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+        int offset = list.getHeight() - list.getPaddingTop() - list.getPaddingBottom() - lastRow.getMeasuredHeight();
+        list.smoothScrollToPositionFromTop(latest, offset, duration);
     }
 
     private void alignKeyboardBottom() {
-        if (!keyboardScrollRequested || list.getLastVisiblePosition() != adapter.getCount() - 1) return;
-        View lastRow = list.getChildAt(list.getChildCount() - 1);
+        if (!alignAfterKeyboardScroll || !keyboardVisible) return;
+        View lastRow = latestVisibleRow();
         if (lastRow == null) return;
-        int overflow = lastRow.getBottom() - (list.getHeight() - list.getPaddingBottom());
-        if (overflow > 0) list.smoothScrollBy(overflow, Math.max(160, 56 * overflow / Math.max(1, list.getHeight())));
+        alignAfterKeyboardScroll = false;
+        // Reconcile any final inset or row-height change without starting another animation.
+        int overflow = bottomOverflow(lastRow);
+        int previous = Integer.MAX_VALUE;
+        while (overflow > 0 && overflow < previous) {
+            list.scrollListBy(overflow);
+            previous = overflow;
+            lastRow = latestVisibleRow();
+            if (lastRow == null) return;
+            overflow = bottomOverflow(lastRow);
+        }
+    }
+
+    private View latestVisibleRow() {
+        return list.getLastVisiblePosition() == adapter.getCount() - 1 ? list.getChildAt(list.getChildCount() - 1) : null;
+    }
+
+    private int bottomOverflow(View row) {
+        return row.getBottom() - list.getHeight() + list.getPaddingBottom();
     }
 
     void dismissKeyboard() {

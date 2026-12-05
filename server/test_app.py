@@ -64,6 +64,36 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return created["token"], joined["token"], created["invite"]
 
+    def test_widget_snapshot_contains_only_current_paired_summary(self):
+        first, second, _ = self.create_pair()
+        outsider = self.request("POST", "/rooms", body={})[1]["token"]
+        photo = {"mime": "image/png", "data": base64.b64encode(PNG).decode("ascii")}
+        self.assertEqual(self.request("GET", "/widget")[0], 401)
+        self.assertEqual(self.request("GET", "/widget", token=outsider), (403, {"error": "not_paired"}))
+        self.assertEqual(self.request("POST", "/state", token=first, body={"anniversary": "2025-08-20"})[0], 200)
+        for instant, token, slot in [
+            (datetime(2026, 12, 4, 15, 59, tzinfo=timezone.utc), first, "dinner"),
+            (datetime(2026, 12, 4, 16, 1, tzinfo=timezone.utc), first, "breakfast"),
+            (datetime(2026, 12, 4, 16, 2, tzinfo=timezone.utc), second, "lunch"),
+        ]:
+            with patch("app.meal_now", return_value=instant):
+                self.assertEqual(self.request("POST", "/meals", token=token,
+                    body={**photo, "id": str(uuid.uuid4()), "meal": slot})[0], 200)
+        self.request("POST", "/home", token=second, body={"action": "cook", "id": str(uuid.uuid4()),
+            "dish": "双人饭团", "step": "prepare"})
+        response = self.request("POST", "/home", token=second, body={"action": "note", "id": str(uuid.uuid4()),
+            "text": "Shared note body"})
+        seq = response[1]["notes"][0]["seq"]
+        with patch("app.meal_now", return_value=instant):
+            self.assertEqual(self.request("GET", "/widget", token=first), (200, {
+                "anniversary": "2025-08-20", "today": "2026-12-05", "myMeals": ["breakfast"],
+                "peerMeals": ["lunch"], "unreadNotes": 1, "peerCooking": True,
+            }))
+            self.request("POST", "/home", token=first, body={"action": "read", "seq": seq})
+            self.assertEqual(self.request("GET", "/widget", token=first)[1]["unreadNotes"], 0)
+            self.assertEqual(self.request("GET", "/widget", token=second)[1]["peerCooking"], False)
+        self.assertEqual(self.request("GET", "/home", token=first)[1]["online"], [])
+
     def test_partner_location_does_not_require_reciprocity_or_keep_a_trail(self):
         first, second, _ = self.create_pair()
         outsider, _, _ = self.create_pair()

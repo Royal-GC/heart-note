@@ -79,6 +79,20 @@ class LittleHomes:
             self._role(db, member["id"], room)
             return self._notes(db, room, before)
 
+    def widget_status(self, db, room, role):
+        row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
+        model = json.loads(row["model"]) if row is not None else {}
+        read_through = model.get("readThrough", {}).get(role, 0)
+        unread = db.execute(
+            "SELECT count(*) FROM home_notes WHERE room_id=? AND author<>? AND seq>?",
+            (room, role, read_through),
+        ).fetchone()[0]
+        supper = model.get("supper") or {}
+        return {
+            "unreadNotes": unread,
+            "peerCooking": supper.get("step") == "prepare" and supper.get("by") != role,
+        }
+
     def _view(self, db, room, role):
         row = db.execute("SELECT model,revision FROM little_homes WHERE room_id=?", (room,)).fetchone()
         model = (json.loads(row["model"]) if row is not None else

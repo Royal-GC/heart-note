@@ -8,12 +8,15 @@ targets:
     platform: iOS
     sources:
       - path: sim-source
-        excludes: ["Info.plist", "*.png"]
+        excludes: ["Info.plist", "*.png", "*.entitlements", "Widgets"]
       - path: SceneIcons
         buildPhase: resources
       - path: HomeScene
         type: folder
         buildPhase: resources
+    dependencies:
+      - target: HeartNoteWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote
@@ -21,6 +24,23 @@ targets:
         PRODUCT_NAME: HeartNote
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGNING_ALLOWED: YES
+        CODE_SIGN_ENTITLEMENTS: sim-source/HeartNote.entitlements
+  HeartNoteWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: sim-source/HeartWidgetSnapshot.swift
+      - path: sim-source/Widgets
+        excludes: ["Info.plist", "*.entitlements"]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote.widgets
+        INFOPLIST_FILE: sim-source/Widgets/Info.plist
+        PRODUCT_NAME: HeartNoteWidgets
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_ENTITLEMENTS: sim-source/Widgets/HeartNoteWidgets.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
   Controls:
     type: bundle.ui-testing
     platform: iOS

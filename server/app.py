@@ -672,6 +672,25 @@ class Store:
             "nextBefore": dates[-1] if has_older else None,
         }
 
+    def widget_snapshot(self, member):
+        room, sender = member["room_id"], member["id"]
+        today = shanghai_day(meal_now())
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            if not self.has_partner(db, room):
+                raise ApiError(403, "not_paired")
+            anniversary = db.execute("SELECT anniversary FROM rooms WHERE id=?", (room,)).fetchone()[0]
+            meals = db.execute(
+                "SELECT sender_id, slot FROM meal_entries WHERE room_id=? AND meal_day=? AND removed=0",
+                (room, today),
+            ).fetchall()
+            return {
+                "anniversary": anniversary, "today": today,
+                "myMeals": [row["slot"] for row in meals if row["sender_id"] == sender],
+                "peerMeals": [row["slot"] for row in meals if row["sender_id"] != sender],
+                **self.home.widget_status(db, room, str(member["role"])),
+            }
+
     def post_meal(self, member, body):
         client_id, slot, mime, data, replaced_id = meal_fields(body)
         expected_day = body.get("expectedDay")
@@ -1020,6 +1039,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path == "/widget":
+            if self.command == "GET":
+                return store.widget_snapshot(self.member())
+            raise ApiError(405, "method_not_allowed")
         if path == "/location":
             member = self.member()
             if self.command == "GET":

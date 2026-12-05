@@ -76,16 +76,17 @@ final class LocationPage extends ScrollView implements LocationListener {
         setBackgroundColor(HeartStyle.PAPER);
         LinearLayout page = style.column();
         int margin = style.dp(16);
-        page.setPadding(margin, margin, margin, margin);
+        page.setPadding(margin, style.dp(9), margin, margin);
         addView(page);
         LinearLayout heading = new LinearLayout(activity);
         heading.setGravity(android.view.Gravity.CENTER_VERTICAL);
         TextView title = style.pageTitle(MainActivity.PEER_NAME + "的位置");
-        title.setTextSize(22);
-        title.setCompoundDrawables(style.icon(R.drawable.hn_location, 24, HeartStyle.WINE), null, null, null);
-        title.setCompoundDrawablePadding(style.dp(8));
+        title.setCompoundDrawables(style.icon(R.drawable.hn_location, 18, HeartStyle.WINE), null, null, null);
+        title.setCompoundDrawablePadding(style.dp(6));
         heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        heading.addView(style.button("刷新", false, () -> { if (!session.isEmpty() && !fetching) fetch(); }));
+        TextView refresh = style.compactButton("刷新", false, () -> { if (!session.isEmpty() && !fetching) fetch(); });
+        refresh.setMinWidth(style.dp(48));
+        heading.addView(refresh);
         style.add(page, heading, 0);
         LinearLayout card = card();
         position = style.label("", 17, HeartStyle.INK);
@@ -99,7 +100,7 @@ final class LocationPage extends ScrollView implements LocationListener {
         style.add(card, preview, 12);
         openMap = style.button("用手机地图打开", false, this::map);
         style.add(card, openMap, 8);
-        style.add(page, card, 14);
+        style.add(page, card, 8);
         clearPeer("对方还没有位置记录");
         settings = card();
         style.add(settings, style.sectionTitle("位置"), 0);
@@ -136,7 +137,7 @@ final class LocationPage extends ScrollView implements LocationListener {
         }
         foreground = active;
         viewing = pageShown;
-        if (!viewing) preview.close();
+        if (!viewing) preview.clearPoint();
         preview.setActive(active && pageShown);
         if (!active) stopListening();
         else if (allowed() && !granted()) disable();

@@ -103,7 +103,6 @@ final class AlbumsPage extends LinearLayout {
         setBackgroundColor(PAPER);
 
         TextView title = style.pageTitle("照片");
-        title.setTextSize(21);
         title.setPadding(dp(16), dp(9), dp(16), dp(3));
         addView(title, new LayoutParams(-1, -2));
         LinearLayout choices = new LinearLayout(context);
@@ -112,7 +111,7 @@ final class AlbumsPage extends LinearLayout {
         int[] tabOrder = {MEALS, PRIVATE};
         for (int index = 0; index < tabOrder.length; index++) {
             int tab = tabOrder[index];
-            tabs[tab] = compactButton(labels[tab], false, () -> select(tab, true));
+            tabs[tab] = style.compactButton(labels[tab], false, () -> select(tab, true));
             choices.addView(tabs[tab], half(index > 0));
         }
         addView(choices);
@@ -125,9 +124,9 @@ final class AlbumsPage extends LinearLayout {
         privateStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         add(vault, privateStatus, 0);
         LinearLayout vaultActions = new LinearLayout(context);
-        vaultActions.addView(compactButton("添加照片", true, actions::pickPrivatePhoto), half(false));
-        vaultActions.addView(compactButton("刷新云端", false, actions::listPrivatePhotos), half(true));
-        vaultActions.addView(compactButton("备份本机照片", false, actions::backUpLocalPhotos), half(true));
+        vaultActions.addView(style.compactButton("添加照片", true, actions::pickPrivatePhoto), half(false));
+        vaultActions.addView(style.compactButton("刷新云端", false, actions::listPrivatePhotos), half(true));
+        vaultActions.addView(style.compactButton("备份本机照片", false, actions::backUpLocalPhotos), half(true));
         add(vault, vaultActions, 5);
         FrameLayout listing = new FrameLayout(context);
         GridView grid = new GridView(context);
@@ -144,7 +143,7 @@ final class AlbumsPage extends LinearLayout {
         LayoutParams listParams = new LayoutParams(-1, 0, 1);
         listParams.topMargin = dp(10);
         vault.addView(listing, listParams);
-        privateOlder = compactButton("加载更早的照片", false, actions::olderPrivatePhotos);
+        privateOlder = style.compactButton("加载更早的照片", false, actions::olderPrivatePhotos);
         privateOlder.setVisibility(GONE);
         add(vault, privateOlder, 5);
         body.addView(vault, new FrameLayout.LayoutParams(-1, -1));
@@ -153,7 +152,7 @@ final class AlbumsPage extends LinearLayout {
         meals.setPadding(dp(16), dp(6), dp(16), dp(10));
         LinearLayout calendar = new LinearLayout(context);
         calendar.setGravity(Gravity.CENTER_VERTICAL);
-        yesterday = compactButton("‹", false, () -> setDate(selectedDate.minusDays(1)));
+        yesterday = style.compactButton("‹", false, () -> setDate(selectedDate.minusDays(1)));
         yesterday.setContentDescription("前一天");
         calendar.addView(yesterday, new LayoutParams(dp(42), -2));
         dateLabel = style.label("", 13, INK);
@@ -162,10 +161,10 @@ final class AlbumsPage extends LinearLayout {
         LayoutParams dateParams = new LayoutParams(0, -2, 1);
         dateParams.setMargins(dp(6), 0, dp(6), 0);
         calendar.addView(dateLabel, dateParams);
-        tomorrow = compactButton("›", false, () -> setDate(selectedDate.plusDays(1)));
+        tomorrow = style.compactButton("›", false, () -> setDate(selectedDate.plusDays(1)));
         tomorrow.setContentDescription("后一天");
         calendar.addView(tomorrow, new LayoutParams(dp(42), -2));
-        backToday = compactButton("回今天", false, () -> setDate(today));
+        backToday = style.compactButton("回今天", false, () -> setDate(today));
         LayoutParams todayParams = new LayoutParams(-2, -2);
         todayParams.leftMargin = dp(6);
         calendar.addView(backToday, todayParams);
@@ -319,13 +318,13 @@ final class AlbumsPage extends LinearLayout {
         heading.addView(style.label(slot, 13, MUTED), new LayoutParams(0, -2, 1));
         boolean canEdit = selectedDate.equals(today) && mine;
         if (canEdit && meal != null) {
-            TextView manage = compactButton("管理", false, () -> actions.manageMeal(kind, meal));
+            TextView manage = style.compactButton("管理", false, () -> actions.manageMeal(kind, meal));
             manage.setContentDescription("管理" + slot + "打卡");
             heading.addView(manage, new LayoutParams(-2, dp(36)));
         }
         card.addView(heading, new LayoutParams(-1, dp(36)));
         if (meal == null) {
-            TextView placeholder = canEdit ? compactButton("＋", false, () -> actions.manageMeal(kind, null))
+            TextView placeholder = canEdit ? style.compactButton("＋", false, () -> actions.manageMeal(kind, null))
                     : style.label("还没有打卡", 12, MUTED);
             placeholder.setGravity(Gravity.CENTER);
             if (canEdit) {
@@ -376,14 +375,6 @@ final class AlbumsPage extends LinearLayout {
 
     private void add(LinearLayout parent, View child, int margin) { style.add(parent, child, margin); }
     private int dp(int units) { return style.dp(units); }
-
-    private TextView compactButton(String text, boolean primary, Runnable action) {
-        TextView button = style.button(text, primary, action);
-        button.setTextSize(13);
-        button.setMinHeight(dp(40));
-        button.setPadding(dp(5), dp(3), dp(5), dp(3));
-        return button;
-    }
 
     private final class FileAdapter extends BaseAdapter {
         private List<VaultPhoto> photos = Collections.emptyList();

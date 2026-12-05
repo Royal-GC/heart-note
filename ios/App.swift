@@ -111,6 +111,12 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
 
 @MainActor final class HeartSceneLifecycle: ObservableObject {
     @Published var phase: ScenePhase = .inactive
+    @Published var widgetLink: HeartWidgetLink?
+}
+
+struct HeartWidgetLink: Equatable {
+    let id = UUID()
+    let destination: HeartWidgetDestination
 }
 
 @objc(HeartNoteSceneDelegate)
@@ -134,12 +140,20 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
             options.urlContexts.contains(where: { $0.url.scheme == "heartnote" && $0.url.host == "inbox" }) {
             openChat()
         }
+        openWidget(options.urlContexts)
         migration = LegacyInboxMigration()
         migration?.start()
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
         if contexts.contains(where: { $0.url.scheme == "heartnote" && $0.url.host == "inbox" }) { openChat() }
+        openWidget(contexts)
+    }
+
+    private func openWidget(_ contexts: Set<UIOpenURLContext>) {
+        if let destination = contexts.lazy.compactMap({ HeartWidgetDestination(url: $0.url) }).first {
+            lifecycle.widgetLink = HeartWidgetLink(destination: destination)
+        }
     }
 
     private func openChat() {

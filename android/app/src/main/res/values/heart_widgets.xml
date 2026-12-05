@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_app_title">心上铃</string>
+    <string name="widget_anniversary_description">查看在一起的天数和开始日期</string>
+    <string name="widget_meals_description">查看两个人今天的吃饭打卡</string>
+    <string name="widget_home_description">从桌面直接回到情侣小家</string>
+</resources>

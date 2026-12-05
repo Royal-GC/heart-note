@@ -172,7 +172,48 @@
     const items=preview && draft?.place===place?draft.items:furnishings(place,state);
     return Object.entries(items).map(([key,[id,x,y,flip]])=>({key,id,slot:category(id),x:x/100,y:y/100,flip,radius:nav.footprint(id)}));
   }
-  function makeDraft(){return {place:currentRoom,items:JSON.parse(JSON.stringify(furnishings(currentRoom))),version:model.layoutVersions?.[currentRoom]||0,catalog:false,history:[]};}
+  const cloneLayout=items=>Object.fromEntries(Object.entries(items).map(([key,item])=>[key,[...item]]));
+  const sameItem=(a,b)=>a===b || !!(a && b && a.every((value,index)=>value===b[index]));
+  const sameFootprint=(a,b)=>a && b && a[0]===b[0] && a[1]===b[1] && a[2]===b[2];
+  const furnitureName=id=>categories[category(id)].items.find(p=>p[0]===id)[1];
+  const doorClearance=.34;
+  function makeDraft(){
+    const base=cloneLayout(furnishings(currentRoom));
+    return {place:currentRoom,base,items:cloneLayout(base),version:model.layoutVersions?.[currentRoom]||0,
+      catalog:false,history:[],conflicts:{}};
+  }
+  function placementProblem(key,item) {
+    const [id,cx,cy]=item, x=cx/100,y=cy/100;
+    const [rx,ry]=nav.footprint(id);
+    if(x-rx<0 || y-ry<0 || x+rx>4 || y+ry>4)return '家具得摆在地板以内。';
+    if(rooms[draft.place].exits.some(([, , [dx,dy]])=>Math.abs(x-dx)<rx+doorClearance && Math.abs(y-dy)<ry+doorClearance))
+      return '这里是出入口，给走路留一点位置。';
+    for(const [other,[kind,ox,oy]] of Object.entries(draft.items)){
+      if(other===key)continue;
+      const [sx,sy]=nav.footprint(kind);
+      if(Math.abs(x-ox/100)<rx+sx && Math.abs(y-oy/100)<ry+sy)return '这里会和'+furnitureName(kind)+'重叠。';
+    }
+    return '';
+  }
+  function floorRectangle(place,x,y,rx,ry){
+    return [[x-rx,y-ry],[x+rx,y-ry],[x+rx,y+ry],[x-rx,y+ry]].map(([a,b])=>floorPixel(place,a,b));
+  }
+  function drawPlacement(place) {
+    if(panel!=='decorate' || draft?.place!==place)return;
+    ctx.save();
+    ctx.setLineDash([3,2]);
+    polygon(floorRectangle(place,2,2,2,2),'#fff3d316','#fff1bfbd');
+    for(const [,,[x,y]] of rooms[place].exits)
+      polygon(floorRectangle(place,x,y,doorClearance,doorClearance),'#d7a05a5c','#ffe2a7');
+    ctx.setLineDash([]);
+    const item=draft.items[selected];
+    if(item){
+      const [id,x,y]=item, invalid=!sameFootprint(item,draft.base[selected]) && placementProblem(selected,item);
+      polygon(floorRectangle(place,x/100,y/100,...nav.footprint(id)),
+        invalid?'#bf433667':'#4878595e',invalid?'#ffe2d1':'#e2f1c0');
+    }
+    ctx.restore();
+  }
   function anchor(role, state=model) {
     const actor=state.actors?.[role];
     return actor ? [nav.center(actor.x),nav.center(actor.y)] : role==='1'?[2.875,3.375]:[3.375,3.125];
@@ -195,7 +236,10 @@
     const bottom=Math.min(h*.48,target.querySelector('.house-controls').offsetHeight+10);
     const top=target.querySelector('.house-head').offsetHeight;
     const sceneHeight=Math.max(h*.35,h-top-bottom);
-    const scale=(overview?Math.min(w/500,sceneHeight/750):Math.max(w/500,h/750,w/span))*zoom;
+    // On a phone, take the artwork to the viewport edges while keeping the room centers in view.
+    // Wider screens keep the whole house centered on the garden.
+    const overviewScale=w/h<=2/3?Math.max(w/500,Math.min(h/750,w/430)):Math.min(w/500,sceneHeight/750);
+    const scale=(overview?overviewScale:Math.max(w/500,h/750,w/span))*zoom;
     const bx=w/2-cx*scale,by=top+sceneHeight/2-cy*scale;
     const leftEdge=w-500*scale, upper=overview?top:0, lower=(overview?h-bottom:h)-750*scale;
     const x=leftEdge>=0?leftEdge/2:clamp(bx+panX,leftEdge,0);
@@ -246,6 +290,7 @@
   function drawRoom(place,now) {
     const local=(x,y,z=0)=>floorPixel(place,x,y,z);
     wallObject(place);
+    drawPlacement(place);
     const objects=pieces(place).map(p=>({...p,type:'piece',depth:local(p.x,p.y)[1]}));
     const seats=objects.filter(p=>p.slot==='seat');
     if(model) for(const [role,roomId] of Object.entries(model.positions)) {
@@ -270,9 +315,11 @@
         const size=pieceSize(obj.id)*(1+growth*.26);
         const flip=obj.flip;
         ctx.save();ctx.translate(x,y);ctx.fillStyle='#62422932';ctx.beginPath();ctx.ellipse(0,0,size*.32,size*.08,-.12,0,Math.PI*2);ctx.fill();
-        if((panel==='decorate'||drag) && draft?.place===place && obj.key===selected){
+        if(panel==='decorate' && draft?.place===place && obj.key===selected){
+          const item=draft.items[obj.key];
+          const invalid=!sameFootprint(item,draft.base[obj.key]) && placementProblem(obj.key,item);
           ctx.strokeStyle='#fff7cf';ctx.lineWidth=3;ctx.stroke();
-          ctx.strokeStyle='#597f70';ctx.lineWidth=1.2;ctx.stroke();
+          ctx.strokeStyle=invalid?'#b44637':'#597f70';ctx.lineWidth=1.2;ctx.stroke();
         }
         ctx.restore();
         ctx.save();ctx.translate(x,y);if(flip)ctx.scale(-1,1);if(plant && !reduced.matches)ctx.rotate(Math.sin(now/870+x)*.023);
@@ -491,7 +538,7 @@
       if(poll===controller){poll=null;schedule(delay);}
     }
   }
-  const errors={house_layout_changed:'对方刚刚改过布置。重新打开布置就能看到最新布局。',
+  const errors={house_layout_changed:'对方刚刚保存了布置，你的草稿还在。',
     house_seat_taken:'这把单人椅已经有人坐啦。',
     house_seat_changed:'座位的布置有了变化，请重新点选。',
     house_cell_occupied:'这一格已经有家具了。',house_photo_missing:'这张照片已经从相册移除。',
@@ -507,7 +554,16 @@
       if(stamp!==generation)return false;
       notice='';view(next);return true;
     } catch(error) {
-      if(stamp===generation){notice=errors[error.message] || '没能同步，可以再试一次。';render();}
+      if(stamp===generation && action.action==='arrange' && error.message==='house_layout_changed' && draft){
+        try {
+          const latest=await fetchAPI('home',null,controller.signal);
+          if(stamp===generation){view(latest);mergeLayout();}
+        }catch{}
+      }
+      if(stamp===generation){
+        if(error.message!=='house_layout_changed' || !notice)notice=errors[error.message] || '没能同步，可以再试一次。';
+        render();draw();
+      }
       return false;
     } finally {clearTimeout(timeout);if(stamp===generation){writing=false;target.querySelector(".house-controls").disabled=false;}}
   }
@@ -596,7 +652,7 @@
     const recent=model.invite && Date.now()-Date.parse(model.invite.at)<900000;
     status.textContent=notice || (panel?({decorate:'按住家具拖动，松手放下',wardrobe:'选择你的造型',notes:'茶几上的纸条',frame:'从双人相册选一张照片',cook:'两个人的厨房'}[panel]):
       unread?'茶几上有新的纸条':recent?(model.invite.by===model.role?'已邀请对方去':'对方请你去')+places[model.invite.place].name+'坐坐':
-      overview?'点一个房间，进去看看':currentRoom==='balcony'?plantLabel():'点地板走动 · 点家具使用，拖动可搬家');
+      overview?'点一个房间，进去看看':currentRoom==='balcony'?plantLabel():'点地板走动 · 点家具使用');
     roomBar.hidden=!!panel;
     for(const btn of roomBar.children)btn.setAttribute('aria-pressed',String(!overview && currentRoom===btn.dataset.room));
     tools.replaceChildren();
@@ -676,18 +732,26 @@
   function renderLayout() {
     const placed=el('div',undefined,'house-strip');
     for(const [key,[id]] of Object.entries(draft.items)){
-      const name=categories[category(id)].items.find(p=>p[0]===id)[1];
-      addButton(placed,name,selected===key,{placed:key});
+      addButton(placed,furnitureName(id),selected===key,{placed:key});
     }
     if(placed.children.length)drawer.append(placed);
+    for(const [key,id] of Object.entries(draft.conflicts)){
+      const conflict=el('div',undefined,'house-layout-conflict');
+      conflict.append(el('p',furnitureName(id)+'被两个人同时改动了。'));
+      const options=el('div',undefined,'house-options');
+      addButton(options,'用我的摆法',false,{layoutChoice:'mine',piece:key});
+      addButton(options,'用对方的摆法',false,{layoutChoice:'peer',piece:key});
+      conflict.append(options);drawer.append(conflict);
+    }
     const row=el('div',undefined,'house-options house-layout-actions');
     const entry=draft.items[selected];
     command(row,draft.catalog?'收起家具册':'家具册','catalog',draft.catalog);
     if(entry)command(row,'换朝向','flip');
     command(row,'撤销','undo').disabled=!draft.history.length;
-    command(row,'保存布置','save');drawer.append(row);
+    command(row,'保存布置','save').disabled=Object.keys(draft.conflicts).length>0;
+    drawer.append(row);
     if(!draft.catalog && placed.children.length){
-      drawer.append(el('p','拖动家具，或轻点地板放置选中家具。','house-placement-hint'));
+      drawer.append(el('p','拖动家具，或选中后点地板。橙色虚线处留作出入口。','house-placement-hint'));
       return;
     }
     const tabs=el('div',undefined,'house-slots');
@@ -702,23 +766,50 @@
     }
   }
   function rememberLayout(items=draft.items){
-    draft.history.push({items:JSON.parse(JSON.stringify(items)),selected});
+    draft.history.push({items:cloneLayout(items),selected});
     if(draft.history.length>24)draft.history.shift();
   }
   function selectPiece(key){
     selected=key||'';if(draft?.items[key])slot=category(draft.items[key][0]);
   }
+  function positionPiece(key,item) {
+    const problem=placementProblem(key,item);
+    if(problem){notice=problem;return false;}
+    if(!sameItem(draft.items[key],item)){
+      rememberLayout();draft.items[key]=item;notice='';
+    }
+    return true;
+  }
   function addPiece(id){
     const group=category(id);
-    const key=!draft.items[group]?group:Array.from({length:16},(_,n)=>'extra'+n).find(k=>!draft.items[k]);
+    const available=key=>!draft.items[key] && !draft.conflicts[key];
+    const key=[group,...Array.from({length:16},(_,n)=>'extra'+n)].find(available);
     if(!key){notice='房间已摆满，可以先收起一件。';return;}
-    const old=draft.items[selected];
-    const occupied=Object.values(draft.items),candidates=[];
-    for(const dx of [0,44,-44,88,-88,132,-132,176,-176])for(const dy of [0,44,-44,88,-88,132,-132,176,-176]){
-      const x=clamp((old?.[1]||180)+dx,22,378),y=clamp((old?.[2]||180)+dy,22,378);
-      if(occupied.every(v=>Math.hypot(x-v[1],y-v[2])>=42))candidates.push([x,y]);
+    const [,cx,cy]=draft.items[selected] || [id,200,200];
+    const candidates=[];
+    for(let x=34;x<=366;x+=16)for(let y=34;y<=366;y+=16)candidates.push([x,y]);
+    const distance=([x,y])=>(x-cx)**2+(y-cy)**2;
+    candidates.sort((a,b)=>distance(a)-distance(b));
+    const spot=candidates.find(point=>!placementProblem(key,[id,...point,false]));
+    if(!spot){notice='没有足够的现成空位，可以先挪一挪其他家具。';return;}
+    positionPiece(key,[id,...spot,false]);selectPiece(key);
+  }
+  function mergeLayout() {
+    const version=model.layoutVersions?.[draft.place]||0;
+    if(version===draft.version)return false;
+    const latest=cloneLayout(furnishings(draft.place));
+    const merged=cloneLayout(latest), conflicts={};
+    for(const key of new Set([...Object.keys(draft.base),...Object.keys(draft.items)])){
+      const common=draft.base[key], mine=draft.items[key], theirs=latest[key];
+      if(sameItem(mine,common) || sameItem(mine,theirs))continue;
+      if(!sameItem(common,theirs))conflicts[key]=(mine||theirs||common)[0];
+      if(mine)merged[key]=mine;
+      else delete merged[key];
     }
-    draft.items[key]=[id,...(candidates[0]||[200,200]),false];selectPiece(key);
+    draft.base=latest;draft.items=merged;draft.version=version;draft.conflicts=conflicts;draft.history=[];
+    if(!draft.items[selected])selectPiece(Object.keys(merged)[0]);
+    notice=Object.keys(conflicts).length?'你的草稿已保留，请选定冲突家具的摆法。':'已合并对方的更新，可以检查后保存。';
+    return true;
   }
   function plantLabel() {
     const growth=model.careTotal;
@@ -818,8 +909,10 @@
     drawer.append(row);
   }
   function pickFurniture(id) {
-    rememberLayout();
-    if(draft.items[selected] && category(draft.items[selected][0])===slot)draft.items[selected][0]=id;
+    const existing=draft.items[selected];
+    if(existing && category(existing[0])===slot){
+      if(existing[0]!==id)positionPiece(selected,[id,...existing.slice(1)]);
+    }
     else addPiece(id);
     render();draw();
   }
@@ -834,6 +927,17 @@
     if(writing)return;
     if(data.room){await visit(data.room);return;}
     if(data.placed && draft){selectPiece(data.placed);render();draw();return;}
+    if(data.layoutChoice && draft?.conflicts[data.piece]){
+      const key=data.piece;
+      if(data.layoutChoice==='peer'){
+        if(draft.base[key])draft.items[key]=[...draft.base[key]];
+        else delete draft.items[key];
+      }
+      delete draft.conflicts[key];
+      if(!draft.items[selected])selectPiece(Object.keys(draft.items)[0]);
+      notice=Object.keys(draft.conflicts).length?'请选定剩余家具的摆法。':'可以检查布置后保存。';
+      render();draw();return;
+    }
     if(data.slot && draft){slot=data.slot;selectPiece(Object.keys(draft.items).find(k=>category(draft.items[k][0])===slot));render();draw();return;}
     if(data.item && draft){pickFurniture(data.item);return;}
     if(data.avatar!==undefined){await update({action:'avatar',avatar:Number(data.avatar)});return;}
@@ -867,10 +971,17 @@
     if(cmd==='undo' && draft?.history.length){
       const old=draft.history.pop();draft.items=old.items;selectPiece(old.selected);render();draw();return;
     }
-    if(cmd==='copy' && draft?.items[selected]){rememberLayout();addPiece(draft.items[selected][0]);render();draw();return;}
+    if(cmd==='copy' && draft?.items[selected]){addPiece(draft.items[selected][0]);render();draw();return;}
     if(cmd==='flip' && draft?.items[selected]){rememberLayout();draft.items[selected][3]=!draft.items[selected][3];render();draw();return;}
     if(cmd==='remove' && draft){rememberLayout();delete draft.items[selected];selectPiece(Object.keys(draft.items)[0]);render();draw();return;}
     if(cmd==='save' && draft){
+      if(mergeLayout()){render();draw();return;}
+      if(Object.keys(draft.conflicts).length)return;
+      for(const [key,item] of Object.entries(draft.items)){
+        if(sameFootprint(draft.base[key],item))continue;
+        const problem=placementProblem(key,item);
+        if(problem){selectPiece(key);notice=furnitureName(item[0])+'：'+problem;render();draw();return;}
+      }
       if(await update({action:'arrange',place:currentRoom,pieces:draft.items,version:draft.version})){
         closePanel();notice='布置已保存。';render();draw();
       }return;
@@ -915,7 +1026,7 @@
     const [a,b]=Array.from(pointers.values());return Math.hypot(a.x-b.x,a.y-b.y);
   }
   function cancelDrag(){
-    if(drag && draft){draft.items[drag.key]=drag.original;if(!panel)draft=null;}
+    if(drag && draft)draft.items[drag.key]=drag.original;
     drag=null;
   }
   function zoomAt(next,x,y){
@@ -935,11 +1046,10 @@
     if(pointers.size!==1)return;
     const p=worldPoint(e),hit=overview?null:hitAt(p);
     gesture={x:e.clientX,y:e.clientY,panX,panY,moved:false,hit};
-    if(hit?.slot && (!panel || panel==='decorate')){
-      if(!draft)draft=makeDraft();
+    if(hit?.slot && panel==='decorate' && draft.items[hit.slot]){
       selectPiece(hit.slot);
       drag={key:hit.slot,original:[...draft.items[hit.slot]],x:p.x,y:p.y};
-      if(panel)render();draw();
+      notice='';render();draw();
     }
   });
   canvas.addEventListener('pointermove',e=>{
@@ -959,27 +1069,23 @@
       item[2]=clamp(Math.round(drag.original[2]+(p.y-drag.y)*100),22,378);draw();
     }else{panX=gesture.panX+dx;panY=gesture.panY+dy;draw();}
   });
-  canvas.addEventListener('pointerup',async e=>{
+  canvas.addEventListener('pointerup',e=>{
     if(!pointers.delete(e.pointerId))return;
     const last=gesture,placed=drag && last?.moved,finishedDrag=drag;
     if(!pointers.size)gesture=null;
     drag=null;
     if(!active || writing || !last)return;
     if(placed && panel==='decorate' && draft){
-      rememberLayout({...draft.items,[finishedDrag.key]:finishedDrag.original});render();draw();return;
+      const item=draft.items[finishedDrag.key];
+      draft.items[finishedDrag.key]=finishedDrag.original;
+      if(!sameItem(item,finishedDrag.original))positionPiece(finishedDrag.key,item);
+      render();draw();return;
     }
-    if(placed && !panel && draft){
-      const pending=draft,stamp=generation;
-      const ok=await update({action:'arrange',place:pending.place,pieces:pending.items,version:pending.version});
-      if(stamp===generation && draft===pending){draft=null;if(ok)notice='家具已放好。';render();draw();}
-      return;
-    }
-    if(!panel)draft=null;
     if(last.moved)return;
     if(panel==='decorate'){
       const p=worldPoint(e),item=draft?.items[selected];
       if(item && !last.hit?.slot && p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4){
-        rememberLayout();item[1]=clamp(Math.round(p.x*100),22,378);item[2]=clamp(Math.round(p.y*100),22,378);
+        positionPiece(selected,[item[0],clamp(Math.round(p.x*100),22,378),clamp(Math.round(p.y*100),22,378),item[3]]);
         render();draw();
       }
       return;

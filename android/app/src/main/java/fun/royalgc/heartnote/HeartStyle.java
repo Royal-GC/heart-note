@@ -44,7 +44,7 @@ final class HeartStyle {
     }
 
     TextView pageTitle(String text) {
-        TextView title = label(text, 28, INK);
+        TextView title = label(text, 21, INK);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         if (Build.VERSION.SDK_INT >= 28) title.setAccessibilityHeading(true);
         return title;
@@ -95,6 +95,14 @@ final class HeartStyle {
                 info.setClassName(Button.class.getName());
             }
         });
+        return button;
+    }
+
+    TextView compactButton(String text, boolean primary, Runnable action) {
+        TextView button = button(text, primary, action);
+        button.setTextSize(13);
+        button.setMinHeight(dp(40));
+        button.setPadding(dp(5), dp(3), dp(5), dp(3));
         return button;
     }
 

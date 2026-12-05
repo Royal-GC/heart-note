@@ -186,10 +186,10 @@ struct HeartLocationScreen: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                HeartGlyph(name: "location").foregroundColor(Color(red: 142/255, green: 52/255, blue: 86/255))
-                Text("萱萱的位置").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                Spacer()
+                HeartPageTitle(title: "萱萱的位置", symbol: "location")
                 Button("刷新") { Task { await model.readPeer() } }
+                    .font(.system(size: 13, weight: .semibold)).buttonStyle(.bordered).controlSize(.small)
+                    .frame(minHeight: 34)
             }
             if let point = model.peer {
                 PeerMap(point: point).clipShape(RoundedRectangle(cornerRadius: 16))
@@ -206,7 +206,7 @@ struct HeartLocationScreen: View {
                     .foregroundColor(.secondary).frame(maxWidth: .infinity)
                 Spacer()
             }
-        }.padding(16).task(id: model.active) {
+        }.padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 12).task(id: model.active) {
             guard model.active else { return }
             while !Task.isCancelled {
                 await model.readPeer()

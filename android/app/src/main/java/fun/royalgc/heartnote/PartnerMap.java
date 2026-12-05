@@ -18,18 +18,19 @@ import android.widget.TextView;
 import java.io.ByteArrayInputStream;
 import java.util.Locale;
 
-/** Displays the provider's interactive map only after the viewer chooses to load it. */
+/** Loads the interactive map while the paired location page is open. */
 final class PartnerMap extends FrameLayout {
-    private static final String DISCLOSURE = "加载时会将该点坐标提供给高德地图，用于显示标记。";
+    private static final String LOADING = "正在加载高德地图…";
     private final HeartStyle style;
     private final LinearLayout prompt;
     private final TextView hint;
-    private final TextView loadButton;
+    private final TextView retry;
     private final Runnable loadTimeout = this::fail;
     private WebView browser;
     private Uri point;
     private Uri loadedPoint;
     private boolean active;
+    private boolean failed;
 
     PartnerMap(Context context, HeartStyle style) {
         super(context);
@@ -39,10 +40,12 @@ final class PartnerMap extends FrameLayout {
         prompt = style.column();
         int inset = style.dp(12);
         prompt.setPadding(inset, inset, inset, inset);
-        hint = style.label(DISCLOSURE, 12, HeartStyle.MUTED);
-        loadButton = style.button("加载高德地图", true, this::open);
-        style.add(prompt, loadButton, 0);
-        style.add(prompt, hint, 7);
+        hint = style.label(LOADING, 13, HeartStyle.MUTED);
+        hint.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        retry = style.compactButton("重试加载地图", true, this::open);
+        retry.setVisibility(GONE);
+        style.add(prompt, hint, 0);
+        style.add(prompt, retry, 7);
         addView(prompt, new FrameLayout.LayoutParams(-1, -2));
         setVisibility(GONE);
     }
@@ -57,7 +60,9 @@ final class PartnerMap extends FrameLayout {
                 .appendQueryParameter("callnative", "0")
                 .build();
         setVisibility(VISIBLE);
+        if (!active) return;
         if (browser != null && !point.equals(loadedPoint)) loadPoint();
+        else if (browser == null && !failed) open();
     }
 
     void setActive(boolean active) {
@@ -73,7 +78,7 @@ final class PartnerMap extends FrameLayout {
         setVisibility(GONE);
     }
 
-    void close() {
+    private void close() {
         removeCallbacks(loadTimeout);
         WebView old = browser;
         browser = null;
@@ -82,14 +87,17 @@ final class PartnerMap extends FrameLayout {
             removeView(old);
             old.destroy();
         }
-        loadButton.setEnabled(true);
-        loadButton.setText("加载高德地图");
-        hint.setText(DISCLOSURE);
+        failed = false;
+        retry.setVisibility(GONE);
+        hint.setText(LOADING);
         prompt.setVisibility(VISIBLE);
     }
 
     private void open() {
         if (!active || point == null || browser != null) return;
+        failed = false;
+        retry.setVisibility(GONE);
+        hint.setText(LOADING);
         try {
             browser = new WebView(getContext());
             browser.setSaveEnabled(false);
@@ -115,7 +123,6 @@ final class PartnerMap extends FrameLayout {
                 @Override public void onPageCommitVisible(WebView view, String url) {
                     if (browser != view || !markerPage(Uri.parse(url))) return;
                     removeCallbacks(loadTimeout);
-                    loadButton.setEnabled(true);
                     prompt.setVisibility(GONE);
                     view.setVisibility(VISIBLE);
                     view.clearHistory();
@@ -144,8 +151,6 @@ final class PartnerMap extends FrameLayout {
             });
             browser.setVisibility(INVISIBLE);
             addView(browser, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, style.dp(400)));
-            loadButton.setEnabled(false);
-            loadButton.setText("正在加载地图…");
             loadPoint();
         } catch (RuntimeException unavailable) {
             fail();
@@ -161,8 +166,9 @@ final class PartnerMap extends FrameLayout {
 
     private void fail() {
         close();
-        loadButton.setText("重试加载地图");
-        hint.setText("高德地图暂时无法载入。" + DISCLOSURE);
+        failed = true;
+        retry.setVisibility(VISIBLE);
+        hint.setText("高德地图暂时无法载入。");
     }
 
     private static boolean markerPage(Uri uri) {

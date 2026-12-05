@@ -133,6 +133,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private boolean initialHistory = true;
     private int screenGeneration;
     private String pendingId;
+    private final HashMap<String, String> pendingQuickNotes = new HashMap<>();
     private String pendingKind;
     private String pendingText;
     private TextView status;
@@ -238,6 +239,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             } catch (JSONException ignored) {}
         }
         if (getIntent().getBooleanExtra(OPEN_CHAT, false)) selectedTab = TAB_CHAT;
+        String widget = HeartWidgets.destination(getIntent());
+        if (HeartWidgets.ANNIVERSARY.equals(widget)) selectedTab = TAB_SETTINGS;
+        else if (HeartWidgets.HOME.equals(widget)) selectedTab = TAB_HOME;
+        else if (HeartWidgets.MEALS.equals(widget)) {
+            selectedTab = TAB_PHOTOS;
+            albumSection = AlbumsPage.MEALS;
+        }
         ensureShell();
         render();
         if ("photo".equals(prefs.getString(HeartApi.WALLPAPER_MODE, ""))) loadWallpaper();
@@ -268,6 +276,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (retractionVersion > appliedRetractionVersion) reconcileRetractions();
         if (chat != null) chat.queueRead();
         refreshSettings();
+        HeartWidgets.requestRefresh(this);
         if (selectedTab == TAB_PHOTOS) albums.refresh();
         homePage.setOpen(paired && selectedTab == TAB_HOME);
         updateLocationActivity();
@@ -489,6 +498,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        String widget = HeartWidgets.destination(intent);
+        if (HeartWidgets.ANNIVERSARY.equals(widget)) selectTab(TAB_SETTINGS);
+        else if (HeartWidgets.HOME.equals(widget)) selectTab(TAB_HOME);
+        else if (HeartWidgets.MEALS.equals(widget)) {
+            albums.openMeals();
+            selectTab(TAB_PHOTOS);
+        }
         if (intent.getBooleanExtra(OPEN_CHAT, false)) selectTab(TAB_CHAT);
     }
 
@@ -656,7 +672,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         offerBackgroundReminders();
         refreshAnniversary();
         albums.setRole(memberRole);
-        if (albums.setPaired(paired) && paired && selectedTab == TAB_PHOTOS) albums.refresh();
+        if (albums.setPaired(paired) && paired) {
+            HeartWidgets.requestRefresh(this);
+            if (selectedTab == TAB_PHOTOS) albums.refresh();
+        }
         homePage.setOpen(paired && resumed && selectedTab == TAB_HOME);
         updateLocationActivity();
         if (chat == null) return;
@@ -671,6 +690,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         stopTypingNow();
         stopService(new Intent(this, BellService.class));
         prefs.edit().remove(HeartApi.TOKEN).remove(HeartApi.NOTIFIED).remove(DRAFT).remove(DRAFT_QUOTE).apply();
+        HeartWidgets.clear(this);
         String expired = token;
         token = "";
         photoCache.useSession(token);
@@ -679,6 +699,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         draft = "";
         quote = null;
         pendingId = null;
+        pendingQuickNotes.clear();
         paired = false;
         memberRole = 0;
         loading = true;
@@ -750,16 +771,25 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     @Override public void send(String kind) {
+        sendMessage(kind, null);
+    }
+
+    @Override public void sendQuickNote(String text) {
+        sendMessage("note", text);
+    }
+
+    private void sendMessage(String kind, String shortcut) {
         if (chat == null || sending || recorder != null) return;
         boolean note = "note".equals(kind);
-        String text = note ? chat.draft().trim() : "";
-        long replyTo = note && quote != null ? quote.optLong("seq") : 0;
+        boolean quick = shortcut != null;
+        String text = quick ? shortcut : note ? chat.draft().trim() : "";
+        long replyTo = note && !quick && quote != null ? quote.optLong("seq") : 0;
         if (note && text.isEmpty()) return;
         if (text.codePointCount(0, text.length()) > 1000) {
             chat.showFeedback("每条消息最多写 1000 个字");
             return;
         }
-        if (pendingId == null || !kind.equals(pendingKind) || !text.equals(pendingText) || pendingReply != replyTo) {
+        if (!quick && (pendingId == null || !kind.equals(pendingKind) || !text.equals(pendingText) || pendingReply != replyTo)) {
             pendingId = UUID.randomUUID().toString();
             pendingKind = kind;
             pendingText = text;
@@ -768,8 +798,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         sending = true;
         chat.setSending(true);
         if (!note) chat.sendingMiss();
-        chat.showFeedback(note ? "发送中…" : "");
-        String id = pendingId;
+        chat.showFeedback(note && !quick ? "发送中…" : "");
+        String id = quick ? pendingQuickNotes.computeIfAbsent(text, value -> UUID.randomUUID().toString()) : pendingId;
         String credential = token;
         writes.execute(() -> {
             try {
@@ -780,8 +810,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 main.post(() -> {
                     sending = false;
                     if (!activeSession(credential)) return;
-                    pendingId = null;
-                    if (note) {
+                    if (quick) pendingQuickNotes.remove(text);
+                    else pendingId = null;
+                    if (note && !quick) {
                         if (chat.draft().trim().equals(text)) {
                             chat.clearDraft();
                             draft = "";
@@ -880,12 +911,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private View makeSettingsPage() {
         ScrollView scroll = new ScrollView(this);
         LinearLayout options = column();
-        options.setPadding(dp(20), dp(17), dp(20), dp(18));
+        options.setPadding(dp(16), dp(9), dp(16), dp(16));
         scroll.addView(options);
 
-        add(options, style.pageTitle("设置"), 0);
-        add(options, label("当前身份 · " + SELF_NAME, 13, MUTED), 2);
-        add(options, makeAnniversaryCard(), 14);
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        heading.addView(style.pageTitle("设置"));
+        LinearLayout.LayoutParams identity = new LinearLayout.LayoutParams(-2, -2);
+        identity.leftMargin = dp(8);
+        heading.addView(label("当前身份 · " + SELF_NAME, 12, MUTED), identity);
+        add(options, heading, 0);
+        add(options, makeAnniversaryCard(), 9);
 
         LinearLayout appearance = settingsGroup("聊天外观");
         add(appearance, settingSlider("聊天字号", HeartApi.CHAT_FONT, 12, 18, chatFont(), ""), 4);
@@ -1637,6 +1673,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                                 if (activeSession(credential)) {
                                     JSONObject photo = meal.optJSONObject("photo");
                                     if (photo != null) forgetPhoto("meal:" + photo.optString("url"), photo);
+                                    HeartWidgets.requestRefresh(this);
                                     refreshMeals();
                                 }
                             });
@@ -1730,6 +1767,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             main.post(() -> {
                 mealSaving = false;
                 if (!activeSession(credential)) return;
+                HeartWidgets.requestRefresh(this);
                 refreshMeals();
                 Toast.makeText(this, "打卡已保存", Toast.LENGTH_SHORT).show();
             });
@@ -2460,7 +2498,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             try {
                 JSONObject state = HeartApi.request("/state", credential, body);
                 main.post(() -> {
-                    if (activeSession(credential)) receiveState(state);
+                    if (!activeSession(credential)) return;
+                    receiveState(state);
+                    if (body.has("anniversary")) HeartWidgets.requestRefresh(this);
                 });
             } catch (Exception error) {
                 if (showFailure) main.post(() -> {

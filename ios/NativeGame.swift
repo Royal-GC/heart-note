@@ -5,8 +5,10 @@ import WebKit
 struct NativeGame: UIViewRepresentable {
     let token: String
     let openMeals: () -> Void
+    let didWrite: () -> Void
     let didLoad: (Bool) -> Void
     private static let handler = "heartHomeAPI"
+    private static let widgetActions: Set<String> = ["note", "read", "cook", "enjoy"]
     fileprivate static var page: URL? {
         Bundle.main.url(forResource: "home", withExtension: "html", subdirectory: "HomeScene")
     }
@@ -109,12 +111,18 @@ struct NativeGame: UIViewRepresentable {
             var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
             request.httpMethod = method
             request.setValue("Bearer " + owner.token, forHTTPHeaderField: "Authorization")
-            if write { request.setValue("application/json", forHTTPHeaderField: "Content-Type"); request.httpBody = Data(body.utf8) }
+            if write {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = Data(body.utf8)
+            }
+            let action = request.httpBody.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }?["action"] as? String
+            let refreshWidget = action.map(NativeGame.widgetActions.contains) ?? false
             pending[id] = Task {
                 defer { pending.removeValue(forKey: id) }
                 do {
                     let (data, response) = try await session.data(for: request)
                     guard !Task.isCancelled, let http = response as? HTTPURLResponse else { throw URLError(.cancelled) }
+                    if refreshWidget && (200..<300).contains(http.statusCode) { owner.didWrite() }
                     let image = photo && http.statusCode == 200
                     replyHandler(["status": http.statusCode, "image": image, "mime": http.mimeType ?? "application/json",
                                   "data": image ? data.base64EncodedString() : String(decoding: data, as: UTF8.self)], nil)
