@@ -5,9 +5,26 @@ final class ChatControls: XCTestCase {
         let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
         XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed)
     }
-    func testComposerAndMissButton() {
+    /// Count dark strokes inside the actual rendered icon area, excluding the text and surrounding border.
+    private func assertInk(_ element: XCUIElement, area: CGRect, name: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let image = try XCTUnwrap(element.screenshot().image.cgImage, file: file, line: line)
+        let crop = CGRect(x: area.minX * CGFloat(image.width), y: area.minY * CGFloat(image.height),
+                          width: area.width * CGFloat(image.width), height: area.height * CGFloat(image.height)).integral
+        let glyph = try XCTUnwrap(image.cropping(to: crop), file: file, line: line)
+        var rgba = [UInt8](repeating: 0, count: 32 * 32 * 4)
+        rgba.withUnsafeMutableBytes { bytes in
+            let context = CGContext(data: bytes.baseAddress, width: 32, height: 32, bitsPerComponent: 8, bytesPerRow: 32 * 4,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            context.draw(glyph, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+        }
+        let count = stride(from: 0, to: rgba.count, by: 4).filter { rgba[$0] < 185 && rgba[$0 + 1] < 140 && rgba[$0 + 2] < 170 && rgba[$0 + 3] > 180 }.count
+        XCTAssertGreaterThan(count, 12, "\(name) must visibly draw its strokes", file: file, line: line)
+    }
+
+    func testComposerAndMissButton() throws {
         let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
-        app.launchArguments = ["-heart-note-native-token", fixtureSession, "-heart-note-native-migration-v24", "YES"]
+        continueAfterFailure = false
+        app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
         app.launchEnvironment["TZ"] = "UTC"
         app.launch()
         app.activate()
@@ -19,6 +36,13 @@ final class ChatControls: XCTestCase {
         screenshot.name = "chat-times"
         screenshot.lifetime = .keepAlways
         add(screenshot)
+        for name in ["chat", "photos", "home", "location", "settings"] {
+            try assertInk(app.buttons["tab." + name], area: CGRect(x: 0.25, y: 0.09, width: 0.50, height: 0.48), name: name)
+        }
+        for name in ["发送照片", "录制语音"] {
+            try assertInk(app.buttons[name], area: CGRect(x: 0.21, y: 0.21, width: 0.58, height: 0.58), name: name)
+        }
+        try assertInk(miss, area: CGRect(x: 0.12, y: 0.24, width: 0.22, height: 0.52), name: "想你了")
         let input = app.textViews["chat.draft"]
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
@@ -42,6 +66,80 @@ final class ChatControls: XCTestCase {
         app.buttons["tab.photos"].tap()
         XCTAssertTrue(app.buttons["私密相册"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.webViews.firstMatch.exists)
+        let previous = app.buttons["meal.previous"]
+        let next = app.buttons["meal.next"]
+        let date = app.buttons["meal.date"]
+        let addLunch = app.buttons["添加超超 · 午餐打卡"]
+        XCTAssertTrue(addLunch.waitForExistence(timeout: 8))
+        XCTAssertFalse(next.isEnabled)
+        let today = date.label
+        previous.tap()
+        let yesterday = date.label
+        XCTAssertNotEqual(today, yesterday)
+        XCTAssertFalse(addLunch.exists)
+        let manage = app.buttons["管理超超 · 早餐打卡"]
+        XCTAssertTrue(manage.waitForExistence(timeout: 8))
+        manage.tap()
+        XCTAssertFalse(app.buttons["重新拍照"].exists)
+        app.buttons["删除打卡"].tap()
+        let deletePrompt = app.alerts["删除这条打卡？"]
+        XCTAssertTrue(deletePrompt.waitForExistence(timeout: 5))
+        deletePrompt.buttons["取消"].tap()
+        let photo = app.buttons["萱萱 · 午餐照片"]
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        // Wait for actual bytes. Opening the preview also verifies the authenticated photo URL.
+        let preview = app.buttons["关闭"]
+        for _ in 0..<3 {
+            photo.tap()
+            if preview.waitForExistence(timeout: 3) { break }
+        }
+        XCTAssertTrue(preview.exists)
+        preview.tap()
+        let meals = XCTAttachment(screenshot: app.screenshot())
+        meals.name = "meal-history"
+        meals.lifetime = .keepAlways
+        add(meals)
+        previous.tap()
+        XCTAssertNotEqual(yesterday, date.label)
+        XCTAssertFalse(photo.exists)
+        XCTAssertFalse(addLunch.exists)
+        next.tap()
+        XCTAssertTrue(photo.waitForExistence(timeout: 8))
+        XCTAssertEqual(date.label, yesterday)
+        date.tap()
+        let confirm = app.buttons["meal.confirmDate"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5))
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let shown = calendar.date(byAdding: .day, value: -1, to: Date())!
+        let n = calendar.component(.day, from: shown)
+        let target = n > 1 ? n - 1 : 2
+        let targetDate = calendar.date(byAdding: .day, value: target - n, to: shown)!
+        let format = DateFormatter()
+        format.locale = Locale(identifier: "en_US_POSIX")
+        format.timeZone = calendar.timeZone
+        format.dateFormat = "MMMM d"
+        let month = calendar.component(.month, from: shown)
+        let alternatives = ["\(month)月\(target)日", format.string(from: targetDate)]
+        let matcher = NSCompoundPredicate(orPredicateWithSubpredicates: alternatives.map {
+            NSPredicate(format: "label CONTAINS[c] %@", $0)
+        } + [NSPredicate(format: "label == %@", "\(target)")])
+        let picker = app.datePickers.firstMatch
+        let cell = picker.descendants(matching: .any).matching(matcher).firstMatch
+        if cell.exists {
+            cell.tap()
+        } else {
+            let dayButton = app.buttons.matching(matcher).firstMatch
+            XCTAssertTrue(dayButton.exists, app.debugDescription)
+            dayButton.tap()
+        }
+        confirm.tap()
+        XCTAssertTrue(date.label.contains("\(month)月\(target)日"), date.label)
+        date.tap()
+        app.buttons["回到今天"].tap()
+        XCTAssertTrue(addLunch.waitForExistence(timeout: 8))
+        XCTAssertEqual(date.label, today)
+        XCTAssertFalse(next.isEnabled)
         app.buttons["tab.location"].tap()
         XCTAssertTrue(app.staticTexts["萱萱的位置"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["在地图中查看"].waitForExistence(timeout: 12), "Reading a peer location requires no local location permission")
@@ -55,6 +153,7 @@ final class ChatControls: XCTestCase {
         app.buttons["tab.chat"].tap()
         XCTAssertEqual(input.value as? String, "12345\n67890")
         app.terminate()
+        app.launchEnvironment.removeValue(forKey: "HEARTNOTE_TEST_SESSION")
         app.launch()
         XCTAssertTrue(input.waitForExistence(timeout: 12))
         XCTAssertEqual(input.value as? String, "12345\n67890")

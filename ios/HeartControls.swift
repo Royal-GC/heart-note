@@ -6,7 +6,9 @@ struct HeartGlyph: View {
     var size: CGFloat = 22
 
     var body: some View {
-        Image("hn_" + name).renderingMode(.template).resizable().scaledToFit()
+        HeartIconPaths.path(name)
+            .applying(CGAffineTransform(scaleX: size / 24, y: size / 24))
+            .stroke(style: StrokeStyle(lineWidth: size * (name == "more" ? 3 : 1.85) / 24, lineCap: .round, lineJoin: .round))
             .frame(width: size, height: size).accessibilityHidden(true)
     }
 }

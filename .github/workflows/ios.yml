@@ -77,6 +77,21 @@ jobs:
           cp server/web/home.html server/web/home*.js server/web/home.css server/web/home-*.webp "$RUNNER_TEMP/HomeScene/"
           sed -i '' 's@https://royalgc.fun/heart-note/api@http://127.0.0.1:18317/heart-note/api@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Info.plist"
+          # Seed the simulator's app preferences before its first scene opens, including tokens beginning with a dash.
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          app = Path(os.environ['RUNNER_TEMP']) / 'sim-source/App.swift'
+          source = app.read_text()
+          anchor = '        let notifications = UNUserNotificationCenter.current()'
+          assert anchor in source
+          seed = """        if let fixture = ProcessInfo.processInfo.environment["HEARTNOTE_TEST_SESSION"] {
+                      UserDefaults.standard.set(fixture, forKey: HeartNativeSession.tokenKey)
+                      UserDefaults.standard.set(true, forKey: "heart-note-native-migration-v24")
+                  }
+          """
+          app.write_text(source.replace(anchor, seed + anchor, 1))
+          PY
           export HEART_SMOKE_DB="$RUNNER_TEMP/smoke.sqlite3"
           session=$(PYTHONPATH=server python3 - <<'PY'
           from app import Store
@@ -87,6 +102,15 @@ jobs:
           room = store.create_room()
           peer = store.join_room(room['invite'])
           store.update_location(store.authenticate(peer['token']), {'lat': 30.0, 'lon': 120.0, 'accuracy': 75})
+          from unittest.mock import patch
+          from datetime import timedelta
+          from base64 import b64encode
+          from app import meal_now
+          with patch("app.meal_now", return_value=meal_now() - timedelta(days=1)):
+              for who, slot in ((peer, 'lunch'), (room, 'breakfast')):
+                  store.post_meal(store.authenticate(who['token']), {
+                      'id': str(uuid4()), 'meal': slot, 'mime': 'image/png',
+                      'data': b64encode(Path('ops/ios-ui/meal-fixture.png').read_bytes()).decode('ascii')})
           for who, at in [(room, '2021-03-06T12:34:00.123Z'), (peer, '2021-03-06T14:56:00Z')]:
               member = store.authenticate(who['token'])
               msg = store.post_message(member, {'id': str(uuid4()), 'kind': 'note', 'text': 'Timestamp check'})
@@ -119,6 +143,9 @@ jobs:
           matches = [a for record in manifest for a in record.get('attachments', []) if 'chat-times' in a.get('suggestedHumanReadableName', '')]
           assert len(matches) == 1, sorted(p.name for p in directory.iterdir())
           shutil.copyfile(directory/matches[0]['exportedFileName'], tmp/'ios-smoke'/'heart-note.png')
+          meals = [a for record in manifest for a in record.get('attachments', []) if 'meal-history' in a.get('suggestedHumanReadableName', '')]
+          assert len(meals) == 1
+          shutil.copyfile(directory/meals[0]['exportedFileName'], tmp/'ios-smoke'/'meal-history.png')
           PY
           cat > "$RUNNER_TEMP/verify-times.swift" <<'SWIFT'
           import Foundation

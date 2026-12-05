@@ -38,7 +38,7 @@ private enum NativeMember {
     static func name(mine: Bool) -> String { mine ? own : peer }
 }
 
-private enum NativeAnniversary {
+private enum ShanghaiDay {
     static var calendar: Calendar {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
@@ -57,6 +57,12 @@ private enum NativeAnniversary {
     static func parse(_ value: String?) -> Date? { value.flatMap { formatter("yyyy-MM-dd").date(from: $0) } }
     static func encode(_ date: Date) -> String { formatter("yyyy-MM-dd").string(from: date) }
     static func display(_ date: Date) -> String { formatter("yyyy年M月d日").string(from: date) }
+    static func label(_ date: Date, today: Date) -> String {
+        let format = formatter(calendar.isDate(date, equalTo: today, toGranularity: .year) ? "M月d日 EEEE" : "yyyy年 M月d日 EEEE")
+        format.locale = Locale(identifier: "zh_CN")
+        return (calendar.isDate(date, inSameDayAs: today) ? "今天 · " : "") + format.string(from: date)
+    }
+
     static func days(since date: Date, today: Date = Date()) -> Int {
         let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: today)).day ?? 0
         return max(1, days + 1)
@@ -140,7 +146,7 @@ struct NativeAPI: Sendable {
         guard path.range(of: "^/heart-note/api/(photos|voices|meals/photos|vault/photos)/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil else {
             throw URLError(.badURL)
         }
-        return try await data("https://royalgc.fun" + path, nil)
+        return try await data(Self.base + path.dropFirst("/heart-note/api".count), nil)
     }
 
     private func data(_ address: String, _ payload: [String: Any]?) async throws -> Data {
@@ -209,7 +215,7 @@ private struct NativeMeal: Decodable, Identifiable {
     let mine: Bool
     let photo: NativeFile
 }
-private struct NativeMeals: Decodable { let meals: [NativeMeal]; let today: String; let nextBefore: String? }
+private struct NativeMeals: Decodable { let meals: [NativeMeal]; let today: String }
 private struct NativeMealWrite: Decodable { let meal: NativeMeal }
 private struct NativeVaultPhoto: Decodable, Identifiable {
     let id: String, at: String, mime: String, url: String
@@ -375,7 +381,7 @@ private func caption(_ kind: String, _ text: String) -> String {
 
     func saveAnniversary(_ date: Date) async -> Bool {
         do {
-            let state: NativeState = try await api.json("/state", ["anniversary": NativeAnniversary.encode(date)])
+            let state: NativeState = try await api.json("/state", ["anniversary": ShanghaiDay.encode(date)])
             merge(state)
             return true
         } catch {
@@ -491,7 +497,7 @@ struct HeartNativeRoot: View {
         }
     }
     private enum PhotoTab { case meals, vault }
-    private enum Destination { case chat, wallpaper, vault, meal(String, String?) }
+    private enum Destination { case chat, wallpaper, vault, meal(String, String?, String) }
     private struct PickRequest: Identifiable {
         let id = UUID()
         let destination: Destination
@@ -863,7 +869,7 @@ struct HeartNativeRoot: View {
             }.padding(.horizontal, 16)
             if photoTab == .meals {
                 NativeMealScreen(api: model.api, refresh: photoRefresh, choose: { slot, prior, camera in
-                    openPicker(.meal(slot, prior), camera: camera)
+                    openPicker(.meal(slot, prior, ShanghaiDay.encode(Date())), camera: camera)
                 }, open: { preview = NativeImage(image: $0) })
             } else {
                 NativeVaultScreen(api: model.api, refresh: photoRefresh,
@@ -916,15 +922,15 @@ struct HeartNativeRoot: View {
     }
 
     private var anniversaryCard: some View {
-        let current = NativeAnniversary.parse(model.roomState?.anniversary)
+        let current = ShanghaiDay.parse(model.roomState?.anniversary)
         return VStack(alignment: .leading, spacing: 12) {
             Label("纪念日", systemImage: "heart.fill").font(.headline).foregroundColor(berry)
                 .accessibilityAddTraits(.isHeader)
             if let current = current {
-                Text("在一起的第 \(NativeAnniversary.days(since: current)) 天")
+                Text("在一起的第 \(ShanghaiDay.days(since: current)) 天")
                     .font(.title.weight(.bold).monospacedDigit())
                     .fixedSize(horizontal: false, vertical: true)
-                Text(NativeAnniversary.display(current)).font(.subheadline).foregroundColor(ink.opacity(0.76))
+                Text(ShanghaiDay.display(current)).font(.subheadline).foregroundColor(ink.opacity(0.76))
             } else if model.roomState == nil {
                 Text("正在读取纪念日…").font(.subheadline).foregroundColor(ink.opacity(0.76))
             } else {
@@ -932,8 +938,8 @@ struct HeartNativeRoot: View {
             }
             if editingAnniversary {
                 DatePicker("纪念日日期", selection: $anniversary, in: ...Date(), displayedComponents: .date)
-                    .environment(\.calendar, NativeAnniversary.calendar)
-                    .environment(\.timeZone, NativeAnniversary.calendar.timeZone)
+                    .environment(\.calendar, ShanghaiDay.calendar)
+                    .environment(\.timeZone, ShanghaiDay.calendar.timeZone)
                 HStack {
                     Button {
                         savingAnniversary = true
@@ -1034,7 +1040,11 @@ struct HeartNativeRoot: View {
                     }
                     catch { model.status = "照片已存在本机，云备份可以稍后再试。" }
                     photoRefresh += 1
-                case let .meal(slot, replace):
+                case let .meal(slot, replace, chosenDay):
+                    guard chosenDay == ShanghaiDay.encode(Date()) else {
+                        model.status = "已跨天，请回到今天重新选择打卡照片。"
+                        return
+                    }
                     let connection = model.api
                     var payload = ["id": UUID().uuidString.lowercased(), "meal": slot, "mime": "image/jpeg", "data": bytes.base64EncodedString()]
                     if let replace = replace { payload["replaceId"] = replace }
@@ -1328,82 +1338,149 @@ private struct NativeMealScreen: View {
     let refresh: Int
     let choose: (String, String?, Bool) -> Void
     let open: (UIImage) -> Void
-    @State private var today = ""
+    @State private var today = ShanghaiDay.calendar.startOfDay(for: Date())
+    @State private var historyDay: Date?
     @State private var entries: [NativeMeal] = []
+    @State private var loadedDay: String?
     @State private var message = ""
-    @State private var before: String?
+    @State private var request = UUID()
+    @State private var deleteCandidate: NativeMeal?
+    @State private var picking = false
+    @State private var pickerDay = Date()
+    @EnvironmentObject private var lifecycle: HeartSceneLifecycle
     private let slots = [("breakfast", "早餐"), ("lunch", "午餐"), ("dinner", "晚餐")]
+    private static let earliest = ShanghaiDay.parse("1970-01-01")!
+    private var date: Date { historyDay ?? today }
+    private var day: String { ShanghaiDay.encode(date) }
 
     var body: some View {
         GeometryReader { viewport in
-        let cellHeight = max(104, (viewport.size.height - 177 - (message.isEmpty ? 0 : 30)) / 3)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Text("今日打卡").font(.headline).accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Text(today).font(.caption).foregroundColor(ink.opacity(0.72))
-                }
-                if !message.isEmpty { Text(message).font(.caption) }
-                HStack(alignment: .top, spacing: 9) {
-                    memberCard(mine: true, day: today, editable: true, height: cellHeight)
-                    memberCard(mine: false, day: today, editable: true, height: cellHeight)
-                }
-                ForEach(Array(Set(entries.filter { $0.date != today }.map(\.date))).sorted(by: >), id: \.self) { day in
-                    Text(day).font(.headline).padding(.top, 5).accessibilityAddTraits(.isHeader)
-                    HStack(alignment: .top, spacing: 9) {
-                        memberCard(mine: true, day: day, editable: false)
-                        memberCard(mine: false, day: day, editable: false)
+            let cellHeight = max(84, (viewport.size.height - 205 - (message.isEmpty ? 0 : 35)) / 3)
+            ScrollView {
+                VStack(spacing: 9) {
+                    HStack(spacing: 7) {
+                        dateArrow("‹", label: "前一天", offset: -1, enabled: date > Self.earliest)
+                        Button {
+                            pickerDay = date
+                            picking = true
+                        } label: {
+                            Text(ShanghaiDay.label(date, today: today)).font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        }.accessibilityIdentifier("meal.date")
+                        dateArrow("›", label: "后一天", offset: 1, enabled: date < today)
+                    }.buttonStyle(MealDateStyle())
+                    if !message.isEmpty {
+                        HStack {
+                            Text(message).font(.caption)
+                            Button("重试") { Task { await load() } }
+                        }
                     }
-                }
-                if let before = before { Button("查看更早记录") { Task { await load(before) } }.buttonStyle(.bordered) }
-            }.padding(14)
+                    HStack(alignment: .top, spacing: 9) {
+                        memberCard(mine: true, day: day, editable: historyDay == nil && loadedDay == day, height: cellHeight)
+                        memberCard(mine: false, day: day, editable: false, height: cellHeight)
+                    }
+                }.padding(.horizontal, 12).padding(.vertical, 5)
+            }.refreshable { await load() }
         }
-        }.task(id: refresh) { await load(nil) }.refreshable { await load(nil) }
+        .task(id: "\(historyDay.map(ShanghaiDay.encode) ?? "today")-\(refresh)-\(lifecycle.phase == .active)") {
+            guard lifecycle.phase == .active else { return }
+            repeat {
+                await load()
+                guard historyDay == nil, !Task.isCancelled else { return }
+                do { try await Task.sleep(nanoseconds: 6_000_000_000) } catch { return }
+            } while !Task.isCancelled
+        }
+        .alert("删除这条打卡？", isPresented: Binding(get: { deleteCandidate != nil }, set: { if !$0 { deleteCandidate = nil } }),
+               presenting: deleteCandidate) { entry in
+            Button("取消", role: .cancel) {}
+            Button("删除", role: .destructive) { Task { await remove(entry.id) } }
+        }
+        .sheet(isPresented: $picking) {
+            VStack(spacing: 12) {
+                HStack {
+                    Button("取消") { picking = false }
+                    Spacer()
+                    Text("选择打卡日期").font(.headline)
+                    Spacer()
+                    Button("确定") { select(pickerDay); picking = false }
+                        .accessibilityIdentifier("meal.confirmDate")
+                }
+                DatePicker("选择打卡日期", selection: $pickerDay, in: Self.earliest...today, displayedComponents: .date)
+                    .datePickerStyle(.graphical)
+                Button("回到今天") { select(today); picking = false }
+            }
+            .environment(\.calendar, ShanghaiDay.calendar).environment(\.timeZone, ShanghaiDay.calendar.timeZone)
+            .environment(\.locale, Locale(identifier: "zh_CN"))
+            .padding().accentColor(berry)
+        }
+    }
+
+    private func dateArrow(_ symbol: String, label: String, offset: Int, enabled: Bool) -> some View {
+        Button {
+            if let target = ShanghaiDay.calendar.date(byAdding: .day, value: offset, to: date) { select(target) }
+        } label: {
+            Text(symbol).font(.system(size: 25, weight: .semibold)).frame(width: 47, height: 44)
+        }.accessibilityLabel(label).accessibilityIdentifier(offset < 0 ? "meal.previous" : "meal.next")
+            .disabled(!enabled).opacity(enabled ? 1 : 0.5)
+    }
+
+    private struct MealDateStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label.foregroundColor(berry)
+                .background(configuration.isPressed ? blush : card, in: RoundedRectangle(cornerRadius: 14))
+                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(outlineColor).allowsHitTesting(false) }
+        }
+    }
+
+    private func select(_ target: Date) {
+        let normalized = ShanghaiDay.calendar.startOfDay(for: target)
+        guard normalized >= Self.earliest, normalized <= today, normalized != date else { return }
+        entries = []
+        loadedDay = nil
+        message = ""
+        historyDay = normalized == today ? nil : normalized
     }
 
     private func memberCard(mine: Bool, day: String, editable: Bool, height: CGFloat = 104) -> some View {
         let name = NativeMember.name(mine: mine)
         let canEdit = mine && editable && !day.isEmpty
-        let backgroundColor: Color = mine ? blush.opacity(0.34) : lavender.opacity(0.44)
-        let cardOutline: Color = mine ? berry.opacity(0.19) : outlineColor
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(name).font(.subheadline.weight(.semibold))
-                Spacer()
-                if mine { Text("我").font(.caption2.weight(.semibold)).foregroundColor(berry)
-                    .padding(.horizontal, 7).padding(.vertical, 3).background(blush, in: Capsule()) }
-            }
+            Text(name).font(.subheadline.weight(.semibold)).foregroundColor(mine ? berry : ink)
+                .padding(.horizontal, 9).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+                .background(mine ? blush : lavender, in: RoundedRectangle(cornerRadius: 10))
             ForEach(slots, id: \.0) { slot in
                 VStack(alignment: .leading, spacing: 4) {
                     let entry = entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine }
-                    Text(slot.1).font(.caption.weight(.semibold))
+                    HStack {
+                        Text(slot.1).font(.caption.weight(.semibold))
+                        Spacer()
+                        if mine, let entry = entry {
+                            Menu {
+                                if canEdit {
+                                    Button("重新拍照") { choose(slot.0, entry.id, true) }
+                                    Button("从相册选照片") { choose(slot.0, entry.id, false) }
+                                }
+                                Button("删除打卡", role: .destructive) { deleteCandidate = entry }
+                            } label: {
+                                Text("管理").font(.caption.bold()).padding(.horizontal, 7).frame(minHeight: 32)
+                                    .background(card, in: Capsule()).overlay { Capsule().strokeBorder(outlineColor) }
+                            }.accessibilityLabel("管理" + name + " · " + slot.1 + "打卡")
+                        }
+                    }.frame(minHeight: entries.contains(where: { $0.date == day && $0.meal == slot.0 && $0.mine }) ? 32 : 20)
                     mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit, height: height)
                 }
             }
         }
         .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(backgroundColor, in: RoundedRectangle(cornerRadius: 17))
-        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(cardOutline) }
+        .background(card, in: RoundedRectangle(cornerRadius: 17))
+        .overlay { RoundedRectangle(cornerRadius: 17).strokeBorder(outlineColor) }
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 
     @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool, height: CGFloat) -> some View {
         if let entry = entry {
-            ZStack(alignment: .bottomTrailing) {
-                NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, show: open)
-                    .frame(maxWidth: .infinity).frame(height: height).accessibilityLabel(label + "照片")
-                if canEdit {
-                    Menu {
-                        Button("拍照") { choose(slot, entry.id, true) }
-                        Button("从相册选") { choose(slot, entry.id, false) }
-                        Button("删除今天的记录", role: .destructive) { Task { await remove(entry.id) } }
-                    } label: {
-                        Image(systemName: "ellipsis").font(.caption.weight(.bold))
-                            .frame(width: 37, height: 31).background(card, in: Capsule())
-                    }.accessibilityLabel("管理" + label + "打卡").padding(4)
-                }
-            }
+            NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, show: open)
+                .frame(maxWidth: .infinity).frame(height: height).accessibilityLabel(label + "照片")
         } else if canEdit {
             Menu {
                 Button("拍照") { choose(slot, nil, true) }
@@ -1411,11 +1488,11 @@ private struct NativeMealScreen: View {
             } label: {
                 ZStack {
                     RoundedRectangle(cornerRadius: 11).strokeBorder(berry.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4]))
-                    Image(systemName: "plus").font(.system(size: 25, weight: .light))
+                    HeartGlyph(name: "plus", size: 26)
                 }.frame(height: height)
             }.accessibilityLabel("添加" + label + "打卡").frame(maxWidth: .infinity)
         } else {
-            Text("还没打卡").font(.caption).foregroundColor(ink.opacity(0.55))
+            Text(loadedDay == day ? "还没有打卡" : (message.isEmpty ? "正在读取…" : "未能读取")).font(.caption).foregroundColor(ink.opacity(0.55))
                 .frame(maxWidth: .infinity, minHeight: height).background(card, in: RoundedRectangle(cornerRadius: 11))
         }
     }
@@ -1425,19 +1502,34 @@ private struct NativeMealScreen: View {
             let result: NativeRemove = try await api.json("/meals/remove", ["id": id])
             if result.removed == true {
                 forgetNativePhoto("/heart-note/api/meals/photos/\(id)", token: api.token)
-                await load(nil)
+                await load()
             }
         } catch { message = error.localizedDescription }
     }
 
-    private func load(_ prior: String?) async {
+    @MainActor private func load() async {
+        let requestedDay = historyDay
+        let ticket = UUID()
+        request = ticket
+        var query = "/meals?limit=1"
+        if let requestedDay = requestedDay,
+           let next = ShanghaiDay.calendar.date(byAdding: .day, value: 1, to: requestedDay) {
+            query += "&before=" + ShanghaiDay.encode(next)
+        }
         do {
-            let body: NativeMeals = try await api.json(prior.map { "/meals?limit=10&before=\($0)" } ?? "/meals?limit=10")
-            today = body.today; before = body.nextBefore
-            if prior != nil { entries.append(contentsOf: body.meals.filter { fresh in !entries.contains(where: { $0.id == fresh.id }) }) }
-            else { entries = body.meals }
+            let body: NativeMeals = try await api.json(query)
+            guard !Task.isCancelled, request == ticket, requestedDay == historyDay else { return }
+            guard let serverDay = ShanghaiDay.parse(body.today) else { throw URLError(.cannotParseResponse) }
+            today = serverDay
+            let key = requestedDay.map(ShanghaiDay.encode) ?? body.today
+            entries = body.meals.filter { $0.date == key }
+            loadedDay = key
             message = ""
-        } catch { if !Task.isCancelled { message = error.localizedDescription } }
+        } catch {
+            if !Task.isCancelled && request == ticket && requestedDay == historyDay {
+                message = "这一天的打卡未能加载。"
+            }
+        }
     }
 }
 
