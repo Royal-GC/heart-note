@@ -74,7 +74,8 @@ for asset in index.html app.js style.css push.js push.css sw.js notifications.ht
     heart-note.webmanifest push-icon.png push-icon-large.png home.css home.js home.html home-furniture.webp \
     home-people.webp home-path.js home-garden.webp home-seated.webp home-cottage.webp home-rooms.webp \
     home-shell.webp home-props.webp home-cook.webp home-room-living.webp home-room-kitchen.webp \
-    home-room-bedroom.webp home-room-balcony.webp home-travel.webp; do
+    home-room-bedroom.webp home-room-balcony.webp home-wide-overview.webp \
+    home-wide-living.webp home-wide-kitchen.webp home-wide-bedroom.webp home-wide-balcony.webp; do
     install -m 0644 "$stage/server/web/$asset" "$target/web/$asset"
 done
 /usr/bin/python3 -I -B -c 'import sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/app.py"

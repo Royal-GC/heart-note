@@ -10,6 +10,10 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   --house-paper: #fffaf0;
   --house-cream: #f4e9d2;
   --house-green: #355844;
+  --house-button-light: #fffaf0;
+  --house-button-shade: #f1d9ac;
+  --house-button-rim: #aa865e;
+  --house-button-edge: #956b48;
   --house-left: max(11px, env(safe-area-inset-left));
   --house-right: max(11px, env(safe-area-inset-right));
   --house-bottom: max(9px, env(safe-area-inset-bottom));
@@ -19,24 +23,60 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 [data-heart-home] *, [data-heart-home] *::before, [data-heart-home] *::after { box-sizing: border-box; }
 [data-heart-home] [hidden] { display: none !important; }
 [data-heart-home] button {
+  --button-light: var(--house-button-light);
+  --button-shade: var(--house-button-shade);
+  --button-rim: var(--house-button-rim);
+  --button-edge: var(--house-button-edge);
+  --button-shine: #ffffff9c;
   appearance: none;
+  min-width: 44px;
   min-height: 44px;
-  padding: 5px 9px;
-  border: 1px solid var(--house-border);
-  border-radius: 16px;
-  background: linear-gradient(#fffdf3, #f4e5c7);
+  padding: 6px 10px;
+  border: 1px solid var(--button-rim);
+  border-radius: 15px;
+  background: linear-gradient(var(--button-light), var(--button-shade));
+  box-shadow: inset 0 1px 0 var(--button-shine), 0 2px 0 var(--button-edge);
   color: var(--house-ink);
-  font: 650 13px system-ui, sans-serif;
+  font: 680 13px/1.25 system-ui, sans-serif;
   touch-action: manipulation;
+  transition: transform .11s ease-out, box-shadow .11s ease-out;
 }
-[data-heart-home] button:focus-visible { outline: 2px solid var(--house-green); outline-offset: 2px; }
-[data-heart-home] button:disabled { opacity: .6; }
+[data-heart-home] button:focus-visible { outline: 2px solid #355b48; outline-offset: 3px; }
+[data-heart-home] button:disabled {
+  --button-light: #f5efe4;
+  --button-shade: #e7ddca;
+  --button-rim: #c9bca2;
+  --button-edge: #bead92;
+  color: #6f6656;
+}
 [data-heart-home] button[aria-pressed="true"] {
-  background: #e8efdf;
-  border-color: #a5b296;
-  color: var(--house-green);
+  --button-light: #edf3d5;
+  --button-shade: #ccdbaa;
+  --button-rim: #829568;
+  --button-edge: #65784f;
+  color: #334f39;
+  box-shadow: inset 0 0 0 1px #fbffe2, 0 2px 0 var(--button-edge);
 }
-[data-heart-home] button:not(:disabled):active { transform: translateY(2px); }
+[data-heart-home] button:not(:disabled):active {
+  box-shadow: inset 0 1px 3px #65452f4d;
+  transform: translateY(2px);
+}
+[data-heart-home] button:is([data-command="save"], [data-command="send-note"], [data-command="leave-flowers"],
+                          [data-command="keep"], [data-command="retry"], .cook-primary):not(:disabled) {
+  --button-light: #59774d;
+  --button-shade: #3a5837;
+  --button-rim: #344e33;
+  --button-edge: #263f28;
+  --button-shine: #c6dda67a;
+  color: #fffaf0;
+}
+[data-heart-home] button:is([data-command="close"], [data-command="remove"], [data-command="unframe"]):not(:disabled) {
+  --button-light: #fff0e2;
+  --button-shade: #efc6ac;
+  --button-rim: #bd896c;
+  --button-edge: #a2715b;
+  color: #70442f;
+}
 
 .little-house { position: relative; overflow: hidden; isolation: isolate; background: #514a39; }
 .house-stage {
@@ -73,13 +113,17 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-room-name h2 { margin: 0; font: 750 17px/1.2 system-ui, sans-serif; }
 .is-room .house-room-name { padding-left: 0; }
 .house-room-name button[data-command="overview"] {
-  width: 38px;
-  min-height: 42px;
+  --button-light: #fff7dd;
+  --button-shade: #ebce99;
+  --button-rim: #bc9569;
+  --button-edge: #9e7651;
+  width: 44px;
+  min-height: 44px;
+  margin: -1px 7px -1px -1px;
   padding: 0;
-  border: 0;
-  background: transparent;
+  border-radius: 16px 12px 12px 16px;
   color: var(--house-green);
-  font-size: 25px;
+  font-size: 27px;
   line-height: 1;
 }
 .house-view-actions {
@@ -91,20 +135,18 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   gap: 6px;
 }
 .house-view-actions button {
-  border-color: #a47d51;
-  border-radius: 15px;
-  background: linear-gradient(#fff9e1, #f8e4bd);
-  box-shadow: inset 0 1px 0 #fffdf0, 0 3px 0 #84593a, 0 6px 12px #43351c3c;
+  filter: drop-shadow(0 3px 4px #43351c46);
 }
 .house-view-actions .house-peer {
+  --button-light: #f8f3d1;
+  --button-shade: #dce0ad;
+  --button-rim: #879064;
+  --button-edge: #64724c;
   min-width: 0;
   max-width: 45vw;
   padding-inline: 8px;
   overflow: hidden;
   color: var(--house-green);
-  border-color: #879064;
-  background: linear-gradient(#f8f3d1, #dde0ad);
-  box-shadow: inset 0 1px 0 #fffbe6, 0 3px 0 #64724c, 0 6px 12px #43351c3c;
   text-overflow: ellipsis;
 }
 .house-peer::before {
@@ -117,6 +159,18 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   content: "";
 }
 .house-peer.is-online::before { background: #608d58; }
+.house-head button[data-command="wardrobe"] {
+  --button-light: #fbecf4;
+  --button-shade: #e8c9dc;
+  --button-rim: #a77d9b;
+  --button-edge: #8d6482;
+}
+.house-head button[data-command="decorate"] {
+  --button-light: #fff1d7;
+  --button-shade: #eec493;
+  --button-rim: #b7835b;
+  --button-edge: #986a49;
+}
 .house-head button[data-command="more"] { min-width: 44px; padding: 0; font-size: 22px; line-height: 1; }
 
 .house-controls {
@@ -151,11 +205,8 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-tools { display: flex; align-self: flex-end; justify-content: flex-end; flex-wrap: wrap; gap: 6px; }
 .house-tools button {
   position: relative;
-  min-height: 44px;
   padding-inline: 9px;
-  border-color: #af815b;
-  background: linear-gradient(#fff9df, #f4dfb5);
-  box-shadow: inset 0 1px 0 #fffdf0, 0 3px 0 #865b3d, 0 5px 11px #493b2655;
+  filter: drop-shadow(0 3px 4px #493b2655);
   white-space: nowrap;
 }
 .house-tools .house-art-button { display: flex; align-items: center; gap: 4px; padding-inline: 5px 9px; }
@@ -163,9 +214,24 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-tools button[data-command="cook"],
 .house-tools button[data-command="join-seat"],
 .house-tools button[data-command="accept-invite"] {
-  border-color: #b68042;
-  background: linear-gradient(#fff0b8, #f5ce89);
+  --button-light: #fff1bf;
+  --button-shade: #f5ce89;
+  --button-rim: #b68042;
+  --button-edge: #9c6a3c;
   color: #604820;
+}
+.house-tools button:is([data-command="water"], [data-command="flowers"]) {
+  --button-light: #f1f3d7;
+  --button-shade: #d2dfad;
+  --button-rim: #849769;
+  --button-edge: #6e8055;
+  color: #39533a;
+}
+.house-tools button:is([data-command="notes"], [data-command="journal"]) {
+  --button-light: #ffedda;
+  --button-shade: #f2c6a8;
+  --button-rim: #b8896e;
+  --button-edge: #a47558;
 }
 .house-controls button[data-unread]::after {
   position: absolute;
@@ -222,7 +288,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 .house-rooms .house-thumb { width: 31px; height: 31px; margin: -1px auto 0; }
 .house-rooms button[aria-pressed="true"] .house-thumb { transform: rotate(-6deg); }
-.house-rooms button:not(:disabled):active { box-shadow: inset 0 1px 3px #8055355e; }
 .house-controls button > span:not(.house-thumb) { min-width: 0; }
 
 .house-drawer {
@@ -258,26 +323,96 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   background: var(--house-paper);
 }
 .house-panel-head strong { color: #493a2c; font-size: 17px; line-height: 1.2; }
-.house-panel-head button { min-width: 44px; padding: 0; border-color: #d0a27f; background: #f7ddc8; font-size: 23px; }
+.house-panel-head button { padding: 0; border-radius: 50%; font-size: 23px; line-height: 1; }
 .house-options { margin-top: 7px; }
-.house-options button { flex: 1; min-width: max-content; }
+.house-options button { flex: 1 0 auto; }
 .house-slots, .house-picks { display: grid; gap: 6px; }
 .house-slots, .house-picks.wardrobe { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .house-slots { margin-bottom: 6px; }
 .house-picks.furnishings { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.house-picks button { width: 100%; min-width: 0; line-height: 1.25; }
+.house-picks button {
+  width: 100%;
+  min-width: 0;
+  padding: 4px;
+  overflow-wrap: anywhere;
+}
+.house-picks.wardrobe button:not([aria-pressed="true"]) {
+  --button-light: #fcf2f7;
+  --button-shade: #ead3e6;
+  --button-rim: #b398af;
+  --button-edge: #967b9a;
+}
+.house-slots button:not([aria-pressed="true"]), .house-picks.furnishings button:not([aria-pressed="true"]) {
+  --button-light: #fff5dc;
+  --button-shade: #eed7b2;
+}
+.house-picks .house-thumb { filter: drop-shadow(0 2px 2px #745b3c2e); }
 .house-thumb { display: block; width: 100%; max-width: 60px; aspect-ratio: 1; margin: 0 auto 3px; background-repeat: no-repeat; }
 .house-thumb.furniture { background-image: url('home-props.webp'); }
 .house-thumb.person { background-image: url('home-people.webp'); }
 .house-strip { display: flex; gap: 6px; overflow-x: auto; padding: 1px 0 4px; }
 .house-strip button { flex: none; }
-.house-layout-actions [data-command="save"] { border-color: var(--house-green); background: var(--house-green); color: #fffaf0; }
 .house-drawer .house-placement-hint { color: var(--house-muted); font-size: 12px; }
 .house-layout-conflict { margin: 5px 0; padding: 7px; border: 1px solid #d8bd91; border-radius: 10px; background: #fff1d5; }
+.house-fixture-list {
+  display: grid;
+  gap: 7px;
+  margin-top: 2px;
+}
+.house-fixture {
+  display: grid;
+  gap: 5px;
+  padding: 6px 8px 10px;
+  border: 1px solid #dbc5a8;
+  border-radius: 12px;
+  background: #f8ecd8;
+}
+.house-fixture strong { font-size: 12px; }
+.house-fixture-picks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+.house-fixture-picks button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  min-width: 0;
+  min-height: 50px;
+  padding: 3px 4px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.house-fixture-swatch {
+  width: 17px;
+  height: 19px;
+  border: 1px solid #50381f72;
+  border-radius: 6px 6px 3px 3px;
+  background: repeating-linear-gradient(90deg, #ffffff31 0 1px, #00000012 1px 2px, transparent 2px 5px),
+              linear-gradient(var(--fixture-light), var(--fixture-shade));
+  box-shadow: inset 0 1px 0 #fff6dc84;
+}
+[data-fixture-style="oak"] { --fixture-light: #d5a679; --fixture-shade: #956133; }
+[data-fixture-style="cream"] { --fixture-light: #fff2d8; --fixture-shade: #dec197; }
+[data-fixture-style="sage"] { --fixture-light: #a5b58a; --fixture-shade: #677951; }
 
 .house-gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.house-gallery button { overflow: hidden; padding: 3px; }
+.house-gallery button {
+  padding: 4px;
+  overflow: hidden;
+  border-radius: 11px;
+  font-size: 12px;
+}
 .house-gallery canvas { display: block; width: 100%; height: 66px; border-radius: 8px; object-fit: cover; }
+.house-frame-preview {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(34dvh, 280px);
+  margin: 4px auto 8px;
+  border-radius: 8px;
+}
 .house-note-list article {
   margin: 7px 0;
   padding: 9px 11px;
@@ -288,7 +423,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-drawer p, .house-note-list blockquote { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; line-height: 1.5; }
 .house-note-list blockquote { padding-left: 7px; border-left: 2px solid #b78365; color: var(--house-muted); }
 .house-note-head small, .house-quote { color: var(--house-muted); font-size: 11px; }
-.house-note-head button { margin-left: auto; min-height: 44px; }
+.house-note-head button { margin-left: auto; border-radius: 13px; }
 .house-note-actions { justify-content: flex-end; padding-block: 4px; }
 .house-quote { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .house-drawer textarea { width: 100%; padding: 9px; border: 1px solid #c9b99a; border-radius: 11px; resize: vertical; background: #fffdf7; color: var(--house-ink); font: 16px system-ui, sans-serif; }
@@ -335,6 +470,9 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   .house-view-actions { gap: 4px; }
   .house-head { gap: 5px; }
   .house-head .house-peer { max-width: 40vw; }
+  .house-room-name { padding-right: 9px; }
+  .house-room-name button[data-command="overview"] { margin-right: 5px; }
+  .house-picks.furnishings button { font-size: 12px; }
 }
 @media (max-height: 520px) {
   .house-drawer { max-height: min(68vh, 370px); max-height: min(68dvh, 370px); }
@@ -343,6 +481,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   .house-rooms .house-thumb { width: 25px; height: 25px; margin: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
+  [data-heart-home] button { transition: none; }
   .house-drawer { animation: none; }
   .house-opening, .opening-card progress::-webkit-progress-value { transition: none; }
 }
@@ -376,35 +515,33 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   min-width: 0;
   min-height: 62px;
   padding: 3px;
-  border: 1px solid #d6c6a8;
-  border-radius: 13px;
-  background: #fffaf1;
+  border-radius: 14px;
   color: #4b3d29;
   font-size: 13px;
 }
-.cook-grid .cook-tile[aria-pressed="true"] { border-color: #92a67c; background: #e5ecd8; color: #415b36; opacity: 1; }
+.cook-grid .cook-tile:not(:disabled) {
+  --button-light: #fff9e8;
+  --button-shade: #f3d8b6;
+  --button-rim: #b98c68;
+  --button-edge: #a07459;
+}
 .cook-grid .cook-art { width: 41px; }
-.cook-menu .cook-art { width: 62px; }
+.cook-menu .cook-art { width: min(100%, 62px); }
 .cook-station .cook-primary {
-  min-height: 42px;
-  border-color: #536c40;
-  border-radius: 13px;
-  background: #536c40;
-  color: #fffdf3;
   font-weight: 700;
   padding: 6px 12px;
 }
-.cook-station .cook-primary:disabled { background: #e1dfd0; border-color: #dad6c1; color: #676a55; opacity: 1; }
-.cook-station .cook-secondary { color: #526644; background: transparent; }
+.cook-station .cook-secondary { color: #526644; }
 .cook-station .cook-hint { margin: 1px 0; color: #6a5b45; }
 .cook-station .cook-pan {
+  --button-light: #fff1d2;
+  --button-shade: #e0b887;
+  --button-rim: #ad805a;
+  --button-edge: #946543;
   display: grid;
   justify-items: center;
   padding: 4px 10px 7px;
   min-height: 84px;
-  background: #efe5d0;
-  border: 1px solid #c7ae82;
-  border-radius: 16px;
   color: #544029;
   touch-action: none;
   user-select: none;

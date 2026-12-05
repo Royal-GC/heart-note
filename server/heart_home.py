@@ -6,6 +6,9 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 ROOMS = ("bedroom", "kitchen", "living", "balcony")
+FIXTURES = frozenset(("balcony-bedroom", "balcony-kitchen", "balcony-living", "bedroom-living", "kitchen-living"))
+FIXTURE_FINISHES = ("oak", "cream", "sage")
+FRAME_ROOMS = {"living": "客厅", "bedroom": "卧室", "balcony": "花园"}
 FURNITURE = {
     "seat": ("loveseat", "armchair", "bed", "daybed"),
     "table": ("coffee", "dining", "desk", "range"),
@@ -105,6 +108,9 @@ class LittleHomes:
         chosen = model.get("avatars", {})
         avatars = {key: chosen.get(key) if chosen.get(key) in options else options[0] for key, options in allowed.items()}
         journal = [event for event in model.get("journal", []) if event.get("text") not in DECOR_JOURNAL_TEXTS]
+        frames = {place: self._frame(model, place) for place in FRAME_ROOMS}
+        available_photos = {photo for photo in set(frames.values()) if self._photos(db, room, photo)}
+        frames = {place: photo if photo in available_photos else None for place, photo in frames.items()}
         return model, {
             "revision": row["revision"] if row is not None else 0, "role": role,
             "today": today, "wateredToday": model["care"].get(role) == today,
@@ -115,10 +121,16 @@ class LittleHomes:
             "decor": model.get("decor", {}),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
             "layoutVersions": model.get("layoutVersions", {}), "supper": model.get("supper"),
-            "frame": model.get("frame") if self._photos(db, room, model.get("frame")) else None,
+            "frame": frames["living"], "frames": frames,
+            "fixtures": model.get("fixtures", {}),
             "journal": journal, "bouquet": model.get("bouquet"),
             "readThrough": model.get("readThrough", {}), **self._notes(db, room, 2**63-1),
         }
+
+    @staticmethod
+    def _frame(model, place):
+        # Keep the original living-room value readable and writable by older releases.
+        return model.get("frame") if place == "living" else model.get("frames", {}).get(place)
 
     def _live(self, room):
         now = time.monotonic()
@@ -205,10 +217,18 @@ class LittleHomes:
     def change(self, member, body):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy"):
+        if kind not in ("move", "light", "furnish", "avatar", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture"):
             raise HomeError()
+        if kind == "fixture":
+            fixture, finish = body.get("fixture"), body.get("finish")
+            if not isinstance(fixture, str) or fixture not in FIXTURES or finish not in FIXTURE_FINISHES:
+                raise HomeError()
         if kind in ("move", "light", "furnish", "invite", "wave", "walk", "layout", "arrange") and place not in ROOMS:
             raise HomeError()
+        if kind == "frame":
+            place = body.get("place", "living")
+            if not isinstance(place, str) or place not in FRAME_ROOMS:
+                raise HomeError()
         if kind == "light" and type(body.get("on")) is not bool:
             raise HomeError()
         if kind == "furnish":
@@ -255,6 +275,9 @@ class LittleHomes:
                     actors.pop(role, None)
             elif kind == "arrange":
                 self._arrange(model, snapshot, body, place)
+            elif kind == "fixture":
+                if finish != model.get("fixtures", {}).get(fixture, "oak"):
+                    model.setdefault("fixtures", {})[fixture] = finish
             elif kind == "layout":
                 layout, flips = self._layout(body)
                 version = snapshot["layoutVersions"].get(place, 0)
@@ -284,7 +307,11 @@ class LittleHomes:
                 photo = body.get("photo")
                 if photo is not None and not self._photos(db, room, photo):
                     raise HomeError("house_photo_missing")
-                model["frame"] = photo
+                if self._frame(model, place) != photo:
+                    if place == "living":
+                        model["frame"] = photo
+                    else:
+                        model.setdefault("frames", {})[place] = photo
             elif kind == "cook":
                 dish = body.get("dish")
                 old = model.get("supper") or {}
@@ -381,7 +408,8 @@ class LittleHomes:
                         actor["pose"] = "idle"
             updated = json.dumps(model, sort_keys=True)
             if mutated or before != updated:
-                events = {"water": "给院子浇了水", "frame": "换了客厅相框" if model.get("frame") else "收起了相片",
+                events = {"water": "给院子浇了水",
+                          "frame": f"换了{FRAME_ROOMS[place]}相框" if kind == "frame" and body.get("photo") else "收起了相片",
                           "note": "在茶几上留了一张纸条",
                           "cook": "备好了食材" if body.get("step") == "prepare" else "把热菜端上了桌",
                           "enjoy": "尝了你们一起做的菜",

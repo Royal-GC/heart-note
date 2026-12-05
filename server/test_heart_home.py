@@ -183,16 +183,31 @@ class LittleHomeTests(unittest.TestCase):
         from heart_vault import PrivateVault
         from test_heart_vault import Storage
         vault = PrivateVault(self.store.connect, Storage(), bytes(32))
-        identifier = str(uuid4())
-        vault.put(self.first["id"], identifier, "image/jpeg", b"picture")
+        identifier, bedroom, balcony = (str(uuid4()) for _ in range(3))
+        for owner, photo in ((self.first, identifier), (self.second, bedroom), (self.first, balcony)):
+            vault.put(owner["id"], photo, "image/jpeg", b"picture")
         frame = {"action": "frame", "photo": identifier}
         home = self.store.home
         with self.assertRaises(HomeError):
             home.change(self.guest, frame)
+        with self.assertRaises(HomeError):
+            home.change(self.first, {**frame, "place": "kitchen"})
         home.change(self.second, frame)
-        self.assertEqual(home.get(self.first)["frame"], identifier)
-        vault.remove(self.first["id"], identifier)
-        self.assertIsNone(home.get(self.first)["frame"])
+        home.change(self.first, {**frame, "place": "bedroom", "photo": bedroom})
+        home.change(self.second, {**frame, "place": "balcony", "photo": balcony})
+        expected = {"living": identifier, "bedroom": bedroom, "balcony": balcony}
+        restarted = Store(self.path).home.get(self.second)
+        self.assertEqual(restarted["frame"], identifier)
+        self.assertEqual(restarted["frames"], expected)
+        self.assertEqual(home.get(self.first)["frames"], expected)
+        self.assertEqual(home.get(self.guest)["frames"], dict.fromkeys(expected))
+        self.assertEqual([event["text"] for event in restarted["journal"]],
+                         ["换了客厅相框", "换了卧室相框", "换了花园相框"])
+        legacy_clear = home.change(self.second, {**frame, "photo": None})
+        self.assertIsNone(legacy_clear["frame"])
+        self.assertEqual(legacy_clear["frames"], {**expected, "living": None})
+        vault.remove(self.second["id"], bedroom)
+        self.assertEqual(home.get(self.first)["frames"], {"living": None, "bedroom": None, "balcony": balcony})
 
     def test_live_presence_expires_and_legacy_reads_do_not_claim_presence(self):
         from unittest.mock import patch
@@ -202,6 +217,28 @@ class LittleHomeTests(unittest.TestCase):
             self.assertEqual(home.get(self.first, live=True)["online"], ["1"])
         with patch("heart_home.time.monotonic", return_value=126):
             self.assertEqual(home.get(self.second, live=True)["online"], ["2"])
+
+    def test_fixed_door_and_stair_finishes_are_shared_and_persistent(self):
+        home = self.store.home
+        styles = (
+            {"action": "fixture", "fixture": "bedroom-living", "finish": "sage"},
+            {"action": "fixture", "fixture": "kitchen-living", "finish": "cream"},
+        )
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            list(workers.map(lambda change: home.change(*change), zip((self.first, self.second), styles)))
+        saved = Store(self.path).home.get(self.second)
+        self.assertEqual(saved["fixtures"], {"bedroom-living": "sage", "kitchen-living": "cream"})
+        self.assertFalse(saved["journal"])
+        self.assertFalse(home.get(self.guest)["fixtures"])
+        self.assertEqual(home.change(self.first, styles[0])["revision"], saved["revision"])
+        invalid = (
+            dict(styles[0], fixture="kitchen-bedroom"),
+            dict(styles[0], finish="unknown"),
+            dict(styles[0], fixture=[]),
+        )
+        for body in invalid:
+            with self.assertRaises(HomeError):
+                home.change(self.second, body)
 
     def test_water_is_once_per_member_per_day_and_atomic(self):
         home = self.store.home

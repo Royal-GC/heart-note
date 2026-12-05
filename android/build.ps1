@@ -82,7 +82,8 @@ try {
         'home-furniture.webp', 'home-people.webp', 'home-garden.webp', 'home-seated.webp',
         'home-cottage.webp', 'home-rooms.webp', 'home-shell.webp', 'home-props.webp', 'home-cook.webp',
         'home-room-living.webp', 'home-room-kitchen.webp', 'home-room-bedroom.webp', 'home-room-balcony.webp',
-        'home-travel.webp')
+        'home-wide-overview.webp', 'home-wide-living.webp',
+        'home-wide-kitchen.webp', 'home-wide-bedroom.webp', 'home-wide-balcony.webp')
     foreach ($houseAsset in $houseFiles) {
         Copy-Item -LiteralPath (Join-Path $webSource $houseAsset) -Destination $houseAssets
     }
