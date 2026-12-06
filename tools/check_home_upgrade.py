@@ -68,21 +68,26 @@ def check(temp):
     photo = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPIiOkBAAKAAVERyUGTAAAAAElFTkSuQmCC")
     vault.put(first["id"], photo_id, "image/png", photo)
     home.change(first, {"action": "frame", "place": "bedroom", "photo": photo_id}, expanded=True)
+    home.change(first, {"action": "fixture", "fixture": "bedroom-living", "finish": "cream"}, expanded=True)
+    home.change(second, {"action": "fixture", "fixture": "kitchen-living", "finish": "sage"}, expanded=True)
     before = home.get(second, expanded=True)
     upgraded = load_server(ROOT / "server", database)
     new = upgraded.home
     assert upgraded.authenticate(a["token"])["id"] == first["id"]
     assert upgraded.authenticate(b["token"])["id"] == second["id"]
     after = new.get(second, expanded=True)
-    for field in ("avatars", "outfits", "furniture", "layoutVersions", "decor", "frames", "notes"):
+    for field in ("avatars", "outfits", "furniture", "layoutVersions", "decor", "frames", "fixtures", "notes"):
         assert before[field] == after[field], field
+    assert after["stairType"] == "solid"
     assert after["supper"]["id"] == meal["id"]
     assert after["garments"]["1"]["top"] == "cable-cardigan"
     garments = {**after["garments"]["1"], "bottom": "plum-pleats"}
-    new.change(first, {"action": "outfit", "avatar": 2, "outfit": old_outfit, "garments": garments}, expanded=True)
+    features = {"hair": 4, "face": 3}
+    new.change(first, {"action": "outfit", "avatar": 2, "outfit": old_outfit, "garments": garments,
+                       "bodyAvatar": 3, "features": features}, expanded=True)
     new.change(second, {**meal, "step": "claim"}, expanded=True)
     changed = new.change(first, {"action": "fixture", "fixture": "bedroom-living", "type": "open"}, expanded=True)
-    assert changed["stairType"] == "open"
+    assert changed["stairType"] == "open" and changed["fixtures"]["bedroom-living"] == "cream"
     for place in ("bedroom", "terrace"):
         new.change(first, {"action": "move", "place": place}, expanded=True)
     projected = new.get(first)
@@ -113,7 +118,10 @@ def check(temp):
     again = load_server(ROOT / "server", database)
     final = again.home.get(first, expanded=True)
     assert final["garments"]["1"] == {**garments, "hat": "straw"}
+    assert final["avatars"]["1"] == 2 and final["bodyAvatars"]["1"] == 3
+    assert final["features"]["1"] == features
     assert final["fixtures"]["bedroom-living"] == "sage" and final["stairType"] == "open"
+    assert final["fixtures"]["kitchen-living"] == before["fixtures"]["kitchen-living"]
     assert final["supper"]["step"] == "serve" and final["supper"]["phase"] == "served"
     assert final["frames"]["bedroom"] == photo_id and final["decor"] == before["decor"]
     assert again.authenticate(b["token"])["id"] == second["id"]
@@ -124,7 +132,7 @@ def check(temp):
         sys.path.pop(0)
     mime, restored_photo = current_vault.read(second["id"], photo_id)
     assert mime == "image/png" and hashlib.sha256(restored_photo).digest() == hashlib.sha256(photo).digest()
-    print("Rollback and re-upgrade: v2.8.7 served the claimed dish and changed hat and finish; new bottom, open stair structure, layouts and room photo survive.")
+    print("Rollback and re-upgrade: v2.8.7 served the claimed dish and changed hat and finish; new bottom, independent body/face/hair, open stair structure, layouts and room photo survive.")
 
 
 if __name__ == "__main__":

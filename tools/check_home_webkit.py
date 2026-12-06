@@ -52,10 +52,12 @@ config.websiteDataStore = .nonPersistent()
 let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 393, height: 852), configuration: config)
 let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
 window.contentView = view
+window.orderBack(nil)
 var didWrite = false
 let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=true}, didLoad: {loaded in
     guard loaded else { print("HomeScene failed to load"); exit(1) }
     let script = """
+      try {
       const read = async path=>{const r=await fetch('/heart-note/api/'+path);if(!r.ok)throw Error(r.status);return r.json()};
       const live=await read('home?live=1&scene=2');
       // Exercise WebKit decoding and the native file URL for every room in the packed set.
@@ -63,6 +65,88 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
         await window.HeartScenes.loadRoom(place);
         if(!window.HeartScenes.plates[place]?.plate?.naturalWidth) throw Error('room art '+place);
       }
+      const until = async (label,predicate)=>{
+        const deadline=Date.now()+6500;
+        while(!predicate()){
+          if(Date.now()>deadline)throw Error('Timeout: '+label+'; '+document.querySelector('.house-opening p')?.textContent);
+          await new Promise(resolve=>setTimeout(resolve,12));
+        }
+      };
+      const scenes=window.HeartScenes, wardrobe=window.HomeWardrobe;
+      const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=900;
+      const context=canvas.getContext('2d'), draw=context.drawImage.bind(context);
+      const decoded=new Set();
+      context.drawImage=(source,...args)=>{
+        if(source instanceof HTMLImageElement){
+          if(!source.complete || !source.naturalWidth)throw Error('Undecoded bitmap '+source.src);
+          decoded.add(source.src.split('/').pop());
+        }
+        draw(source,...args);
+      };
+      const faces=[['living','kitchen'],['kitchen','living'],['kitchen','balcony'],
+        ['balcony','kitchen'],['bedroom','terrace'],['terrace','bedroom']];
+      for(const finish of ['oak','cream','sage']){
+        const selection=Object.fromEntries(['balcony-kitchen','kitchen-living','bedroom-living','bedroom-terrace'].map(key=>[key,finish]));
+        for(const place of Object.keys(scenes.interiors)){
+          await scenes.loadMaterials(place,selection);
+          if(!scenes.materialsReady(place,selection))throw Error('Material incomplete '+place+' '+finish);
+        }
+        for(const [place,to] of faces){
+          const gate=scenes.interiors[place].gates[to], key='door-'+place+'-'+to;
+          const file='home-'+key+(finish==='oak'?'':'-'+finish)+'.webp';
+          for(let frame=0;frame<12;frame++){
+            decoded.clear();
+            for(const layer of ['back','frame'])scenes.doorLayer(context,gate,finish,frame/11,layer);
+            if(!decoded.has(file))throw Error('Door face did not draw '+file+' at frame '+frame);
+          }
+        }
+        for(const place of ['living','bedroom']){
+          for(const type of ['open','solid']){
+            const stairs=scenes.stairs[place][type], key='stair-'+place+'-'+type;
+            const file='home-'+key+(finish==='oak'?'':'-'+finish)+'.webp';
+            for(const front of [false,true]){
+              decoded.clear();
+              scenes.stairLayer(context,stairs,finish,front);
+              if(!decoded.has(file))throw Error('Stair layer did not draw '+file);
+            }
+          }
+        }
+      }
+      const look=wardrobe.resolve(live,live.role);
+      look.garments={...look.garments,top:'mist-jacket',bottom:'plum-pleats',shoes:'caramel-boots',accessory:'acorn-bag'};
+      await until('clothing and head sheets',()=>{
+        for(const pose of ['idle','walk','sit','sleep','up','down']){
+          for(const facing of [-1,1]){
+            decoded.clear();
+            wardrobe.draw(context,look,400,500,110,pose,facing,.45);
+            if(!decoded.has('home-head-layers.webp') || !decoded.has('home-tailoring.webp'))return false;
+          }
+        }
+        return true;
+      });
+      await until('opening',()=>document.querySelector('.house-opening.entered'));
+      const nativeFetch=window.fetch, seats=[];
+      window.fetch=(path,options={})=>{
+        const reply=nativeFetch(path,options);
+        if(options.method==='POST' && path==='/heart-note/api/home?scene=2'){
+          const body=JSON.parse(options.body);
+          if(body.action==='walk' && body.pose==='sit')seats.push({body,reply});
+        }
+        return reply;
+      };
+      document.querySelector('[data-room=living]').click();
+      const more=document.querySelector('[data-command=more]');
+      await until('room controls',()=>!more.hidden && !more.disabled);
+      more.click();
+      document.querySelector('.house-drawer [data-command=rest]').click();
+      await until('seat POST',()=>seats.length>0);
+      if(!(await seats[0].reply).ok)throw Error('Seat write rejected');
+      const confirmed=await read('home?scene=2');
+      const seat=seats[0].body, actor=confirmed.actors[confirmed.role];
+      if(seats.length!==1 || seat.place!=='living' || seat.seat!=='seat' ||
+          seat.version!==(confirmed.layoutVersions.living || 0) || actor?.seat!=='seat' || actor.pose!=='sit')
+        throw Error('First room entry seat request mismatch');
+      window.fetch=nativeFetch;
       const write = await fetch('/heart-note/api/home?scene=2',{method:'POST',body:JSON.stringify({action:'note',id:noteID,text:'WebKit 回环验证'})});
       if(!write.ok) throw Error('write '+write.status);
       const notes=await read('home/notes?before=9999');
@@ -70,12 +154,13 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const photo=await fetch('/heart-note/api/vault/photos/'+list.photos[0].id);
       const png=new Uint8Array(await photo.arrayBuffer());
       return !!live.role && notes.notes[0].text==='WebKit 回环验证' && photo.headers.get('Content-Type')==='image/png' && png[0]===137 && png[1]===80;
+      }catch(error){return String(error.message || error)}
     """
     view.callAsyncJavaScript(script, arguments: ["noteID": UUID().uuidString.lowercased()], in: nil, in: .page) { result in
         switch result {
         case .success(let value):
-            guard value as? Bool == true && didWrite else {print("Bridge assertion failed");exit(1)}
-            print("macOS WKWebView: file HomeScene, five complete room loads, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
+            guard value as? Bool == true && didWrite else {print("Bridge assertion failed:",value as? String ?? "unexpected result");exit(1)}
+            print("macOS WKWebView: file HomeScene, five rooms, six doors (12 frames) and four stair ends in oak/cream/sage, clothing and head atlases (six poses, two directions), first room-entry control sent one confirmed sit, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
             exit(0)
         case .failure(let error): print("Bridge failure:",error.localizedDescription);exit(1)
         }

@@ -63,6 +63,8 @@ iOS HomeScene 的读请求沿用 GET /home、/home/notes、/vault 和 /vault/pho
 
 本机 xcode-select 指向 /Library/Developer/CommandLineTools，提供 macOS SDK 与 Swift 6.1.2。未安装完整 Xcode、iOS SDK、iOS 模拟器运行时、Android SDK 35、Build Tools 35.0.1 或 PowerShell 7。MuMuPlayer 自带 adb 和 mumutool 1.0.0。启动管理器后，mumutool info all 确认现有设备 0 处于 stopped；mumutool open 0 返回设备内层错误 40405、Error.userUnauthroized。当前无法进入模拟器访客系统。未使用原有配对或生产签名。
 
+最终门梯曾在桌面 HTTP 页面正常换色，而在包内 file: 页面选择非橡木材质时出现 “The operation is insecure.”。原因是换色需要读取已绘制的本地图片像素。现在构建阶段输出奶油与鼠尾草两套材质，包内 WebKit 直接绘制相应 WebP。复验按真实文件名核对六个门面每个 12 帧、两种楼梯在客厅和卧室的前后层、每处的三种材质，共 30 张门梯图集。对雾蓝夹克、梅紫褶裙、焦糖短靴和斜挎包的混穿样本，还逐一核对站、走、坐、躺、上楼、下楼的左右朝向均取到服装和头部图集。
+
 本机还编译并运行了一个临时 macOS WKWebView 宿主。tools/check_home_webkit.py 直接取 ios/NativeGame.swift 的 JavaScript 桥及 Coordinator 请求实现，沿用原路径校验和回调处理，将 API 基址指向本地临时服务。在 WebKit 加载磁盘上的 home.html 后，实际完成 scene=2 长轮询首次读取、POST 纸条及写入回调、历史纸条读取、相册列表与二进制 PNG 响应校验。宿主使用 macOS SDK；iOS UIKit 页面生命周期、IPA 签名和覆盖安装仍需 iOS 环境。
 
 尚需补验的项目包括 iPhone 与较旧 Android 的覆盖安装、签名、系统键盘、WebView 冷启动、实际解码峰值、15 秒拖动与 5 次跨房的 P95 帧时间、真实对象存储可达性。可通过保留旧应用数据的覆盖安装和相同配对账户，复查上述匿名存档脚本已验证的数据不变量。
