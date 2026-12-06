@@ -6,6 +6,22 @@ window.HeartFloor = (() => {
   const grid = value => Math.max(0, Math.min(size - 1, Math.floor(value * 4)));
   const center = cell => (cell + 0.5) / 4;
   const footprint = id => window.HeartGeometry.pieces[id].foot.map(v=>v/100);
+  // The bitsets are shipped with the art. Reading a local WebP back from a
+  // canvas is restricted by file-origin WebViews, even after successful decode.
+  const silhouettes = window.HeartGeometry?.hitMasks;
+  const masks = new Map(Object.entries(silhouettes?.pieces || {}).map(
+    ([id, packed]) => [id, atob(packed)]
+  ));
+  function hitPiece(id, x, y, width, height, flipped) {
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    const mask = masks.get(id);
+    if (!mask) return true; // Old catalogs and non-prop hit targets use their rectangle.
+    const tile = silhouettes.tile;
+    const col = Math.floor(x * tile / width);
+    const row = Math.floor(y * tile / height);
+    const bit = row * tile + (flipped ? tile - 1 - col : col);
+    return (mask.charCodeAt(bit >> 3) & (1 << (bit & 7))) !== 0;
+  }
   const directions = [[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
   const distance = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
   const index = (x,y) => y * size + x;
@@ -107,5 +123,5 @@ window.HeartFloor = (() => {
     }
     return issues;
   }
-  return {footprint,route,center,grid,layoutIssues};
+  return {footprint,route,center,grid,layoutIssues,hitPiece};
 })();

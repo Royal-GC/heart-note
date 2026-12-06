@@ -21,7 +21,6 @@
   const fixtureFinishes={oak:'暖橡木',cream:'奶油白',sage:'鼠尾草绿'};
   const fixtureKey=(from,to)=>[from,to].sort().join('-');
   const furnitureIds = Object.values(categories).flatMap(({items}) => items.map(([id]) => id));
-  const pieceMasks=new Map();
   const standalone = document.documentElement.hasAttribute('data-heart-home-standalone');
   if(standalone && window.visualViewport){
     const viewport=window.visualViewport;
@@ -433,29 +432,6 @@
       }
     }
   }
-  // Sample once at thumbnail resolution. Touches through a transparent corner reach the floor or the piece behind.
-  function buildPieceMasks(){
-    const tile=40, atlas=document.createElement('canvas');
-    atlas.width=tile*4;atlas.height=tile*3;
-    const c=atlas.getContext('2d',{willReadFrequently:true});
-    if(!c)return;
-    c.drawImage(furniture,0,0,atlas.width,atlas.height);
-    try{
-      for(const [i,id] of furnitureIds.entries()){
-        const data=c.getImageData(i%4*tile,Math.floor(i/4)*tile,tile,tile).data;
-        // A small halo keeps thin lamp stems and flowers comfortable to tap.
-        const mask=new Uint8Array(tile*tile);
-        for(let y=0;y<tile;y++)for(let x=0;x<tile;x++){
-          if(data[(y*tile+x)*4+3]<65)continue;
-          for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){
-            if(x+dx>=0 && x+dx<tile && y+dy>=0 && y+dy<tile)mask[(y+dy)*tile+x+dx]=1;
-          }
-        }
-        pieceMasks.set(id,{mask,tile});
-      }
-    }catch{pieceMasks.clear();} // Some local-file engines disallow pixel reads.
-  }
-
   function rectangleLabel(text,x,y,color = '#5a3d53', sign = false) {
     ctx.font='bold 15px sans-serif';
     const width=ctx.measureText(text).width + 17;
@@ -2573,10 +2549,7 @@
   function hitAt(p) {
     return [...hits].reverse().find(h=>{
       if(h.place!==currentRoom || p.sx<h.x || p.sx>=h.x+h.w || p.sy<h.y || p.sy>=h.y+h.h)return false;
-      const source=pieceMasks.get(h.asset);
-      if(!source)return true;
-      const {tile,mask}=source,x=Math.floor((p.sx-h.x)*tile/h.w),y=Math.floor((p.sy-h.y)*tile/h.h);
-      return !!mask[y*tile+(h.flipped?tile-1-x:x)];
+      return nav.hitPiece?.(h.asset,p.sx-h.x,p.sy-h.y,h.w,h.h,h.flipped) ?? true;
     });
   }
   function targetAt(point,touch) {
@@ -2702,7 +2675,7 @@
   function track(img){
     const source=img.src;
     const loaded=async()=>{
-      try{if(img.decode)await img.decode();if(img.src!==source)return;if(img===furniture)buildPieceMasks();ready.add(img);failed.delete(img);}
+      try{if(img.decode)await img.decode();if(img.src!==source)return;ready.add(img);failed.delete(img);}
       catch{if(img.src===source)failed.add(img);}
       draw();openingState();
     };
