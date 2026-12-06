@@ -1186,6 +1186,14 @@
     const removedFromFrame=panel==='frame' && !!framePhoto(currentRoom) &&
       !(next.frames?next.frames[currentRoom]:next.frame);
     model=next;
+    if(!overview && scenes?.plates[currentRoom] && !scenes.materialsReady(currentRoom,model.fixtures)){
+      const place=currentRoom;
+      void scenes.loadMaterials(place,model.fixtures).then(()=>draw()).catch(()=>{
+        if(place!==currentRoom || overview || scenes.materialsReady(place,model.fixtures))return;
+        delete roomArtReady[place];
+        void ensureRoomArt(place,true);
+      });
+    }
     syncFramePhotos();
     render();draw();
     if(removedFromFrame && !galleryBusy)void loadGallery();
@@ -2707,11 +2715,14 @@
     }
     overviewSettled=true;openingState();draw();
   }
-  function ensureRoomArt(place){
+  function ensureRoomArt(place,legacyOnly=false){
+    if(!legacyOnly && scenes?.plates[place] && !scenes.materialsReady(place,model?.fixtures))
+      delete roomArtReady[place];
     if(roomArtReady[place])return roomArtReady[place];
     return roomArtReady[place]=(async()=>{
       try{
-        await scenes.loadRoom(place);
+        if(legacyOnly)throw new Error('fixture material');
+        await scenes.loadRoom(place,model?.fixtures);
       }catch{
         const chain=place!=='kitchen' && await loadSceneArt(chainRoomImages[place],'home-chain-'+place+'.webp');
         if(chain)chainInteriorReady.add(place);
@@ -2719,6 +2730,9 @@
           if(await loadSceneArt(wideRoomImages[place],'home-wide-'+place+'.webp'))wideInteriorReady.add(place);
           else if(await loadSceneArt(roomImages[place],'home-room-'+place+'.webp'))interiorReady.add(place);
         }
+        if(transition?.from?.place===place || transition?.to?.place===place)transition=null;
+        if(camera?.place===place && camera.layered)camera=null;
+        delete scenes?.plates[place];
         if(!chainInteriorReady.has(place) && !wideInteriorReady.has(place) && !interiorReady.has(place))
           delete roomArtReady[place];
       }
