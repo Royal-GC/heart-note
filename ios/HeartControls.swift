@@ -101,49 +101,42 @@ struct HeartChatScrollAnchor: UIViewRepresentable {
 }
 
 struct HeartVoiceHold: UIViewRepresentable {
-    var pressed: (Bool) -> Void
     var began: () -> Void
     var changed: (Bool) -> Void
     var ended: (Bool) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeUIView(context: Context) -> HoldControl { HoldControl() }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIControl()
-        view.addTarget(context.coordinator, action: #selector(Coordinator.touchDown), for: .touchDown)
-        view.addTarget(context.coordinator, action: #selector(Coordinator.touchUp),
-                       for: [.touchUpInside, .touchUpOutside, .touchCancel])
-        let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
-        press.minimumPressDuration = 0.24
-        press.allowableMovement = 25
-        press.cancelsTouchesInView = false
-        view.addGestureRecognizer(press)
-        return view
+    func updateUIView(_ view: HoldControl, context: Context) {
+        view.began = began
+        view.changed = changed
+        view.ended = ended
     }
 
-    func updateUIView(_ view: UIView, context: Context) { context.coordinator.owner = self }
-
-    final class Coordinator: NSObject {
-        var owner: HeartVoiceHold
+    final class HoldControl: UIControl {
+        var began: (() -> Void)?
+        var changed: ((Bool) -> Void)?
+        var ended: ((Bool) -> Void)?
         private var startY: CGFloat = 0
 
-        init(_ owner: HeartVoiceHold) { self.owner = owner }
+        override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            startY = touch.location(in: nil).y
+            began?()
+            return true
+        }
 
-        @objc func touchDown() { owner.pressed(true) }
+        override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+            changed?(startY - touch.location(in: nil).y > 54)
+            return true
+        }
 
-        @objc func touchUp() { owner.pressed(false) }
+        override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+            ended?(touch.map { startY - $0.location(in: nil).y <= 54 } ?? false)
+        }
 
-        @objc func handle(_ press: UILongPressGestureRecognizer) {
-            let y = press.location(in: nil).y
-            switch press.state {
-            case .began:
-                startY = y
-                owner.began()
-            case .changed: owner.changed(startY - y > 54)
-            case .ended: owner.ended(startY - y <= 54)
-            case .cancelled: owner.ended(false)
-            default: break
-            }
+        override func cancelTracking(with event: UIEvent?) {
+            super.cancelTracking(with: event)
+            ended?(false)
         }
     }
 }

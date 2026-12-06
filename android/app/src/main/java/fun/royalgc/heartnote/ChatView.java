@@ -108,9 +108,7 @@ final class ChatView extends LinearLayout {
     private boolean recording;
     private boolean reviewingVoice;
     private boolean holdCancelled;
-    private boolean holdQualified;
     private float voiceDownY;
-    private final Runnable startVoicePress = this::beginVoicePress;
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
@@ -263,7 +261,7 @@ final class ChatView extends LinearLayout {
         holdToTalk.setMinHeight(dp(44));
         holdToTalk.setOnLongClickListener(view -> {
             holdCancelled = false;
-            if (recording) actions.finishVoiceHold(true); else beginVoicePress();
+            if (recording) actions.finishVoiceHold(true); else actions.startVoiceHold();
             return true;
         });
         holdToTalk.setOnTouchListener(this::handleVoicePress);
@@ -459,23 +457,16 @@ final class ChatView extends LinearLayout {
         compose.setVisibility(!reviewingVoice && !voiceMode ? VISIBLE : GONE);
     }
 
-    private void beginVoicePress() {
-        if (holdCancelled || reviewingVoice || !voiceMode || recording || sending) return;
-        holdQualified = true;
-        actions.startVoiceHold();
-    }
-
     private boolean handleVoicePress(View view, MotionEvent event) {
-        if (!view.isEnabled()) return false;
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
+                if (!view.isEnabled() || recording) return false;
                 voiceDownY = event.getRawY();
                 holdCancelled = false;
-                holdQualified = false;
                 view.setPressed(true);
                 updateVoiceButton();
-                if (!recording && !sending) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                postDelayed(startVoicePress, 240);
+                view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
+                actions.startVoiceHold();
                 return true;
             case MotionEvent.ACTION_MOVE:
                 boolean cancel = voiceDownY - event.getRawY() > dp(54);
@@ -486,14 +477,11 @@ final class ChatView extends LinearLayout {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                removeCallbacks(startVoicePress);
                 view.setPressed(false);
-                boolean released = event.getActionMasked() == MotionEvent.ACTION_UP;
-                if (recording) actions.finishVoiceHold(released && !holdCancelled);
-                else {
-                    updateVoiceButton();
-                    if (released && !holdCancelled && !holdQualified) view.performClick();
-                }
+                boolean keep = event.getActionMasked() == MotionEvent.ACTION_UP
+                        && voiceDownY - event.getRawY() <= dp(54);
+                if (recording) actions.finishVoiceHold(keep);
+                else updateVoiceButton();
                 return true;
             default:
                 return true;

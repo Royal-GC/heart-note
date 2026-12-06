@@ -600,7 +600,7 @@ struct HeartNativeRoot: View {
             model.foreground(value == .active)
             updateMessageAlerts(requestPermission: true)
             location.configure(token: model.paired ? model.token : "", active: value == .active)
-            if value != .active { voicePressed = false }
+            if value != .active { finishVoiceHold(false) }
             if value == .background { composing = false; audio.cancel() }
         }
         .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
@@ -1052,8 +1052,11 @@ struct HeartNativeRoot: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: audio.recording)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: voiceCancelled)
             .overlay {
-                HeartVoiceHold(pressed: voicePressChanged, began: startVoiceHold,
-                               changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
+                HeartVoiceHold(began: {
+                    guard !model.sending, !audio.recording else { return }
+                    voicePressed = true
+                    startVoiceHold()
+                }, changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .accessibilityElement(children: .ignore)
@@ -1061,11 +1064,11 @@ struct HeartNativeRoot: View {
             .accessibilityLabel(audio.recording ? "结束录音" : "按住说话")
             .accessibilityAction {
                 if audio.recording { finishVoiceHold(true) }
-                else { voiceTouchFeedback(); startVoiceHold() }
+                else { startVoiceHold() }
             }
             .accessibilityAction(named: Text("取消录音")) { finishVoiceHold(false) }
             .disabled(model.sending)
-            .onDisappear { voicePressed = false }
+            .onDisappear { finishVoiceHold(false) }
         }
     }
 
@@ -1096,19 +1099,9 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func voicePressChanged(_ pressed: Bool) {
-        guard !pressed || (voiceMode && !model.sending && !audio.recording) else { return }
-        voicePressed = pressed
-        if pressed { voiceTouchFeedback() }
-    }
-
-    private func voiceTouchFeedback() {
-        guard voiceMode, !model.sending, !audio.recording else { return }
-        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-    }
-
     private func startVoiceHold() {
         guard voiceMode, !model.sending, !audio.recording else { return }
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         voiceCancelled = false
         voiceFeedback = ""
         guard NativeAudio.hasPermission else {
