@@ -77,6 +77,8 @@ final class ChatView extends LinearLayout {
     private static final DateTimeFormatter LONG_DATE = DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE);
     private static final int SHORTCUT_INK = 0xFF693C70;
     private static final int SHORTCUT_BORDER = 0xFFD9BDD9;
+    private static final int VOICE_PRESSED = 0xFFF2D5DF;
+    private static final int VOICE_CANCEL = 0xFFA6404A;
 
     private final HeartStyle style;
     private final Actions actions;
@@ -471,12 +473,16 @@ final class ChatView extends LinearLayout {
                 holdCancelled = false;
                 holdQualified = false;
                 view.setPressed(true);
+                updateVoiceButton();
                 if (!recording && !sending) view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
                 postDelayed(startVoicePress, 240);
                 return true;
             case MotionEvent.ACTION_MOVE:
-                holdCancelled = voiceDownY - event.getRawY() > dp(54);
-                if (recording) holdToTalk.setText(holdCancelled ? "松开取消" : "松开试听 · 上滑取消");
+                boolean cancel = voiceDownY - event.getRawY() > dp(54);
+                if (holdCancelled != cancel) {
+                    holdCancelled = cancel;
+                    if (recording) updateVoiceButton();
+                }
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
@@ -484,17 +490,31 @@ final class ChatView extends LinearLayout {
                 view.setPressed(false);
                 boolean released = event.getActionMasked() == MotionEvent.ACTION_UP;
                 if (recording) actions.finishVoiceHold(released && !holdCancelled);
-                else if (released && !holdCancelled && !holdQualified) view.performClick();
+                else {
+                    updateVoiceButton();
+                    if (released && !holdCancelled && !holdQualified) view.performClick();
+                }
                 return true;
             default:
                 return true;
         }
     }
 
+    private void updateVoiceButton() {
+        boolean pressed = holdToTalk.isPressed();
+        int color = recording ? (holdCancelled ? VOICE_CANCEL : WINE) : (pressed ? VOICE_PRESSED : CARD);
+        holdToTalk.setBackground(style.selection(color, 16, recording ? 0 : LINE));
+        holdToTalk.setTextColor(recording ? Color.WHITE : WINE);
+        holdToTalk.setText(recording ? (holdCancelled ? "松开取消" : "松开试听 · 上滑取消") : "按住说话");
+        float scale = pressed ? 0.96f : 1f;
+        holdToTalk.animate().scaleX(scale).scaleY(scale).setDuration(pressed ? 95 : 170).start();
+    }
+
     void setRecording(boolean active) {
         recording = active;
         reviewingVoice = false;
-        holdToTalk.setText(active ? "松开试听 · 上滑取消" : "按住说话");
+        if (!active) holdToTalk.setPressed(false);
+        updateVoiceButton();
         voiceClock.setVisibility(active ? VISIBLE : GONE);
         if (active) {
             voiceMode = true;

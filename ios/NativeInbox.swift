@@ -553,6 +553,8 @@ struct HeartNativeRoot: View {
     @State private var messageNotificationSettings: UNNotificationSettings?
     @State private var voiceDraft: (bytes: Data, duration: Int)?
     @State private var voiceMode = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var voicePressed = false
     @State private var voiceCancelled = false
     @State private var voiceFeedback = ""
     @State private var quoted: NativeMessage?
@@ -598,6 +600,7 @@ struct HeartNativeRoot: View {
             model.foreground(value == .active)
             updateMessageAlerts(requestPermission: true)
             location.configure(token: model.paired ? model.token : "", active: value == .active)
+            if value != .active { voicePressed = false }
             if value == .background { composing = false; audio.cancel() }
         }
         .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
@@ -1042,9 +1045,14 @@ struct HeartNativeRoot: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
-            .foregroundColor(berry).background(blush, in: RoundedRectangle(cornerRadius: 14))
+            .foregroundColor(audio.recording ? .white : berry)
+            .background(voiceHoldBackground, in: RoundedRectangle(cornerRadius: 14))
+            .scaleEffect(voicePressed && !reduceMotion ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: voicePressed ? 0.10 : 0.17), value: voicePressed)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: audio.recording)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: voiceCancelled)
             .overlay {
-                HeartVoiceHold(touched: voiceTouchFeedback, began: startVoiceHold,
+                HeartVoiceHold(pressed: voicePressChanged, began: startVoiceHold,
                                changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -1057,7 +1065,13 @@ struct HeartNativeRoot: View {
             }
             .accessibilityAction(named: Text("取消录音")) { finishVoiceHold(false) }
             .disabled(model.sending)
+            .onDisappear { voicePressed = false }
         }
+    }
+
+    private var voiceHoldBackground: Color {
+        if audio.recording { return voiceCancelled ? Color(red: 0.65, green: 0.25, blue: 0.29) : berry }
+        return voicePressed ? berry.opacity(0.21) : blush
     }
 
     private var voiceHoldLabel: String {
@@ -1080,6 +1094,12 @@ struct HeartNativeRoot: View {
                 quoted = nil
             }
         }
+    }
+
+    private func voicePressChanged(_ pressed: Bool) {
+        guard !pressed || (voiceMode && !model.sending && !audio.recording) else { return }
+        voicePressed = pressed
+        if pressed { voiceTouchFeedback() }
     }
 
     private func voiceTouchFeedback() {
@@ -1108,6 +1128,7 @@ struct HeartNativeRoot: View {
     }
 
     private func finishVoiceHold(_ keep: Bool) {
+        voicePressed = false
         voiceCancelled = false
         audio.finish(cancelled: !keep)
     }

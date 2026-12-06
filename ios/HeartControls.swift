@@ -101,7 +101,7 @@ struct HeartChatScrollAnchor: UIViewRepresentable {
 }
 
 struct HeartVoiceHold: UIViewRepresentable {
-    var touched: () -> Void
+    var pressed: (Bool) -> Void
     var began: () -> Void
     var changed: (Bool) -> Void
     var ended: (Bool) -> Void
@@ -109,27 +109,29 @@ struct HeartVoiceHold: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> UIView {
-        let view = UIView()
+        let view = UIControl()
+        view.addTarget(context.coordinator, action: #selector(Coordinator.touchDown), for: .touchDown)
+        view.addTarget(context.coordinator, action: #selector(Coordinator.touchUp),
+                       for: [.touchUpInside, .touchUpOutside, .touchCancel])
         let press = UILongPressGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handle(_:)))
         press.minimumPressDuration = 0.24
         press.allowableMovement = 25
-        press.delegate = context.coordinator
+        press.cancelsTouchesInView = false
         view.addGestureRecognizer(press)
         return view
     }
 
     func updateUIView(_ view: UIView, context: Context) { context.coordinator.owner = self }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+    final class Coordinator: NSObject {
         var owner: HeartVoiceHold
         private var startY: CGFloat = 0
 
         init(_ owner: HeartVoiceHold) { self.owner = owner }
 
-        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            owner.touched()
-            return true
-        }
+        @objc func touchDown() { owner.pressed(true) }
+
+        @objc func touchUp() { owner.pressed(false) }
 
         @objc func handle(_ press: UILongPressGestureRecognizer) {
             let y = press.location(in: nil).y

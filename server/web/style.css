@@ -229,8 +229,13 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .mic-icon { position: relative; width: 10px; height: 16px; border: 1.7px solid currentColor; border-radius: 6px; margin-top: -4px; }
 .mic-icon::before { content: ''; position: absolute; height: 12px; width: 15px; bottom: -5px; left: -4.25px; border: 1.6px solid currentColor; border-top: 0; border-radius: 0 0 9px 9px; }
 .mic-icon::after { content: ''; position: absolute; width: 2px; height: 4px; background: currentColor; left: calc(50% - 1px); bottom: -8px; }
-.voice-toggle:active { background: #edcad6; }
-.voice-toggle[aria-pressed="true"] { background: var(--berry); color: #fff8f3; }
+.voice-toggle { transition: background-color 140ms ease-out, transform 170ms ease-out; }
+.voice-toggle:active { background: #edcad6; transform: scale(.92); transition-duration: 95ms; }
+.voice-toggle[aria-pressed="true"] { background: var(--berry); color: #fff8f3; animation: voice-press 260ms ease-out; }
+@keyframes voice-press { 0% { box-shadow: 0 0 0 0 #943c5966; } 100% { box-shadow: 0 0 0 7px #943c5900; } }
+@media (prefers-reduced-motion: reduce) {
+  .voice-toggle, .voice-toggle:active, .voice-toggle[aria-pressed="true"] { transition: none; transform: none; animation: none; }
+}
 .voice-tray { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 5px 8px; background: #fae7e9; color: #843b56; border-radius: 11px; margin-bottom: 5px; font-size: 12px; }
 .voice-tray .secondary { min-height: 32px; font-size: 12px; }
 .voice-play { display: flex; align-items: center; gap: 7px; min-height: 34px; color: var(--berry); background: transparent; border: 0; padding: 1px 2px; font-size: 13px; }
