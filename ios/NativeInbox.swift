@@ -545,6 +545,7 @@ struct HeartNativeRoot: View {
     @AppStorage("hearted-draft") private var draft = ""
     @State private var composing = false
     @State private var editorHeight: CGFloat = 44
+    @StateObject private var homeDraftNavigation = HomeDraftNavigation()
     @State private var tab = Tab.chat
     @State private var photoTab = PhotoTab.meals
     @State private var inviteCode = ""
@@ -667,7 +668,7 @@ struct HeartNativeRoot: View {
         case .location: HeartLocationScreen(model: location)
         case .settings: settings
         case .home:
-            NativeHomeScreen(token: model.token, openMeals: { tab = .photos; photoTab = .meals },
+            NativeHomeScreen(token: model.token, draftNavigation: homeDraftNavigation, openMeals: { tab = .photos; photoTab = .meals },
                              didWrite: { model.refreshWidgets(force: true) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -678,7 +679,9 @@ struct HeartNativeRoot: View {
             ForEach(Tab.allCases, id: \.self) { destination in
                 Button {
                     if destination != .chat { composing = false; audio.cancel(); model.typingChanged("") }
-                    tab = destination
+                    if tab == .home && destination != .home {
+                        homeDraftNavigation.leave { tab = destination }
+                    } else { tab = destination }
                 } label: {
                     VStack(spacing: 2) {
                         HeartGlyph(name: destination.symbol, size: 24)
@@ -1609,6 +1612,7 @@ private struct NativeRemotePhoto: View {
 
 private struct NativeHomeScreen: View {
     let token: String
+    let draftNavigation: HomeDraftNavigation
     let openMeals: () -> Void
     let didWrite: () -> Void
     @State private var loading = true
@@ -1617,7 +1621,7 @@ private struct NativeHomeScreen: View {
 
     var body: some View {
         ZStack {
-            NativeGame(token: token, openMeals: openMeals, didWrite: didWrite) { success in
+            NativeGame(token: token, draftNavigation: draftNavigation, openMeals: openMeals, didWrite: didWrite) { success in
                 failed = !success
                 loading = false
             }.id(attempt)

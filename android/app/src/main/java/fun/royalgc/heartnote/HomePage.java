@@ -1,5 +1,6 @@
 package fun.royalgc.heartnote;
 
+import android.app.AlertDialog;
 import android.content.Context;
 import android.net.Uri;
 import android.view.Gravity;
@@ -68,6 +69,26 @@ final class HomePage extends FrameLayout {
         });
     }
 
+    private boolean askingToLeave;
+
+    void leave(Runnable proceed) {
+        if (view == null || !loaded || failed) { proceed.run(); return; }
+        if (askingToLeave) return;
+        askingToLeave = true;
+        WebView current = view;
+        current.evaluateJavascript("Boolean(window.heartHomeDirty?.())", result -> {
+            if (current != view || !open) { askingToLeave = false; return; }
+            if (!"true".equals(result)) { askingToLeave = false; proceed.run(); return; }
+            new AlertDialog.Builder(getContext()).setMessage("要保留未保存的修改吗？")
+                .setNeutralButton("继续编辑", (dialog, which) -> {})
+                .setPositiveButton("保留草稿", (dialog, which) ->
+                    current.evaluateJavascript("window.heartHomeKeepDraft(true)", value -> proceed.run()))
+                .setNegativeButton("放弃修改", (dialog, which) ->
+                    current.evaluateJavascript("window.heartHomeKeepDraft(false)", value -> proceed.run()))
+                .setOnDismissListener(dialog -> askingToLeave = false).show();
+        });
+    }
+
     private void createPage() {
         WebView page = new WebView(getContext());
         view = page;
@@ -75,6 +96,7 @@ final class HomePage extends FrameLayout {
         page.setOverScrollMode(View.OVER_SCROLL_NEVER);
         WebSettings settings = page.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setSupportZoom(false);
         settings.setAllowContentAccess(false);
@@ -138,38 +160,11 @@ final class HomePage extends FrameLayout {
         String name = url.getLastPathSegment();
         if (name == null || !(HeartApi.SITE + name).equals(url.toString())) return null;
         String mime;
-        switch (name) {
-            case "home.html": mime = "text/html"; break;
-            case "home.css": mime = "text/css"; break;
-            case "home-path.js":
-            case "home.js": mime = "application/javascript"; break;
-            case "home-garden.webp":
-            case "home-cook.webp":
-            case "home-room-living.webp":
-            case "home-room-kitchen.webp":
-            case "home-room-bedroom.webp":
-            case "home-room-balcony.webp":
-            case "home-wide-overview.webp":
-            case "home-wide-living.webp":
-            case "home-wide-kitchen.webp":
-            case "home-wide-bedroom.webp":
-            case "home-wide-balcony.webp":
-            case "home-chain-overview.webp":
-            case "home-chain-living.webp":
-            case "home-chain-bedroom.webp":
-            case "home-chain-balcony.webp":
-            case "home-chain-terrace.webp":
-            case "home-dressing-room.webp":
-            case "home-wearables.webp":
-            case "home-cottage.webp":
-            case "home-rooms.webp":
-            case "home-shell.webp":
-            case "home-props.webp":
-            case "home-seated.webp":
-            case "home-furniture.webp":
-            case "home-people.webp": mime = "image/webp"; break;
-            default: return null;
-        }
+        if (name.equals("home.html")) mime = "text/html";
+        else if (name.equals("home.css")) mime = "text/css";
+        else if (name.matches("home(?:-[a-z0-9-]+)?[.]js")) mime = "application/javascript";
+        else if (name.matches("home-[a-z0-9-]+[.]webp")) mime = "image/webp";
+        else return null;
         try {
             InputStream data = getContext().getAssets().open("home/" + name);
             return new WebResourceResponse(mime, name.endsWith(".webp") ? null : "UTF-8", 200, "OK",

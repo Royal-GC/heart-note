@@ -27,6 +27,8 @@ $files = @(
     'server/app.py',
     'server/heart_push.py',
     'server/heart_home.py',
+    'server/home_geometry.py',
+    'server/home_geometry.json',
     'server/heart_vault.py',
     'server/heart_apns.py',
     'server/web/index.html',
@@ -41,39 +43,16 @@ $files = @(
     'server/web/push-icon.png',
     'server/web/push-icon-large.png',
     'server/web/home.css',
-    'server/web/home.js',
     'server/web/home.html',
-    'server/web/home-furniture.webp',
-    'server/web/home-people.webp',
-    'server/web/home-path.js',
-    'server/web/home-garden.webp',
-    'server/web/home-cook.webp',
-    'server/web/home-room-living.webp',
-    'server/web/home-room-kitchen.webp',
-    'server/web/home-room-bedroom.webp',
-    'server/web/home-room-balcony.webp',
-    'server/web/home-wide-overview.webp',
-    'server/web/home-wide-living.webp',
-    'server/web/home-wide-kitchen.webp',
-    'server/web/home-wide-bedroom.webp',
-    'server/web/home-wide-balcony.webp',
-    'server/web/home-chain-overview.webp',
-    'server/web/home-chain-living.webp',
-    'server/web/home-chain-bedroom.webp',
-    'server/web/home-chain-balcony.webp',
-    'server/web/home-chain-terrace.webp',
-    'server/web/home-dressing-room.webp',
-    'server/web/home-wearables.webp',
-    'server/web/home-seated.webp',
-    'server/web/home-cottage.webp',
-    'server/web/home-rooms.webp',
-    'server/web/home-shell.webp',
-    'server/web/home-props.webp',
     'ops/deploy-remote.sh',
     'ops/heart-note.service',
     'ops/nginx-heart-note.conf',
     'ops/nginx-heart-note-zones.conf'
 )
+
+$files += @(Get-ChildItem -LiteralPath (Join-Path $packageRoot 'server/web') -File |
+    Where-Object { $_.Name -match '^home(?:-[a-z0-9-]+)?\.js$|^home-[a-z0-9-]+\.webp$' } |
+    ForEach-Object { 'server/web/' + $_.Name })
 
 try {
     & $tar -czf $localBundle -C $packageRoot @files

@@ -68,18 +68,14 @@ install -d -m 0755 "$home" "$home/releases" "$target" "$target/web"
 install -m 0644 "$stage/server/app.py" "$target/app.py"
 install -m 0644 "$stage/server/heart_push.py" "$target/heart_push.py"
 install -m 0644 "$stage/server/heart_home.py" "$target/heart_home.py"
+install -m 0644 "$stage/server/home_geometry.py" "$stage/server/home_geometry.json" "$target/"
 install -m 0644 "$stage/server/heart_vault.py" "$target/heart_vault.py"
 install -m 0644 "$stage/server/heart_apns.py" "$target/heart_apns.py"
 for asset in index.html app.js style.css push.js push.css sw.js notifications.html notifications.webmanifest \
-    heart-note.webmanifest push-icon.png push-icon-large.png home.css home.js home.html home-furniture.webp \
-    home-people.webp home-path.js home-garden.webp home-seated.webp home-cottage.webp home-rooms.webp \
-    home-shell.webp home-props.webp home-cook.webp home-room-living.webp home-room-kitchen.webp \
-    home-room-bedroom.webp home-room-balcony.webp home-wide-overview.webp \
-    home-wide-living.webp home-wide-kitchen.webp home-wide-bedroom.webp home-wide-balcony.webp \
-    home-chain-overview.webp home-chain-living.webp home-chain-bedroom.webp home-chain-balcony.webp \
-    home-chain-terrace.webp home-dressing-room.webp home-wearables.webp; do
+    heart-note.webmanifest push-icon.png push-icon-large.png home.css home.html; do
     install -m 0644 "$stage/server/web/$asset" "$target/web/$asset"
 done
+install -m 0644 "$stage"/server/web/home*.js "$stage"/server/web/home-*.webp "$target/web/"
 /usr/bin/python3 -I -B -c 'import sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/app.py"
 /usr/bin/python3 -I -B -c 'import cryptography, sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/heart_push.py"
 systemd-analyze verify "$stage/ops/heart-note.service"

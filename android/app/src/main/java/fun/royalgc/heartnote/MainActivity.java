@@ -454,6 +454,12 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     private void selectTab(int tab) {
+        if (selectedTab == TAB_HOME && tab != TAB_HOME && homePage != null) {
+            homePage.leave(() -> showSelectedTab(tab));
+        } else showSelectedTab(tab);
+    }
+
+    private void showSelectedTab(int tab) {
         if (selectedTab == TAB_CHAT && tab != TAB_CHAT && chat != null) {
             View focus = getCurrentFocus();
             if (focus != null) focus.clearFocus();

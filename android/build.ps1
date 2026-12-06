@@ -78,16 +78,11 @@ try {
         }
     }
     $webSource = Join-Path $PSScriptRoot '..\server\web'
-    $houseFiles = @('home.html', 'home.css', 'home.js', 'home-path.js',
-        'home-furniture.webp', 'home-people.webp', 'home-garden.webp', 'home-seated.webp',
-        'home-cottage.webp', 'home-rooms.webp', 'home-shell.webp', 'home-props.webp', 'home-cook.webp',
-        'home-room-living.webp', 'home-room-kitchen.webp', 'home-room-bedroom.webp', 'home-room-balcony.webp',
-        'home-wide-overview.webp', 'home-wide-living.webp',
-        'home-wide-kitchen.webp', 'home-wide-bedroom.webp', 'home-wide-balcony.webp',
-        'home-chain-overview.webp', 'home-chain-living.webp', 'home-chain-bedroom.webp',
-        'home-chain-balcony.webp', 'home-chain-terrace.webp', 'home-dressing-room.webp', 'home-wearables.webp')
+    $houseFiles = Get-ChildItem -LiteralPath $webSource -File | Where-Object {
+        $_.Name -match '^home(?:-[a-z0-9-]+)?\.js$|^home-[a-z0-9-]+\.webp$|^home\.(html|css)$'
+    }
     foreach ($houseAsset in $houseFiles) {
-        Copy-Item -LiteralPath (Join-Path $webSource $houseAsset) -Destination $houseAssets
+        Copy-Item -LiteralPath $houseAsset.FullName -Destination $houseAssets
     }
     $link += @('-A', $assets)
     $unsigned = Join-Path $working 'unsigned.apk'

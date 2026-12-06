@@ -5,7 +5,7 @@ window.HeartFloor = (() => {
   const size = 16;
   const grid = value => Math.max(0, Math.min(size - 1, Math.floor(value * 4)));
   const center = cell => (cell + 0.5) / 4;
-  const footprint = id => ['bed','daybed','loveseat','range','dining'].includes(id) ? [.53,.46] : [.34,.34];
+  const footprint = id => window.HeartGeometry.pieces[id].foot.map(v=>v/100);
   const directions = [[1,0],[0,1],[-1,0],[0,-1],[1,1],[-1,1],[1,-1],[-1,-1]];
   const distance = (a,b) => Math.hypot(a[0]-b[0], a[1]-b[1]);
   const index = (x,y) => y * size + x;
@@ -75,5 +75,37 @@ window.HeartFloor = (() => {
     }
     return {points:smooth,x:best.cell[0],y:best.cell[1],reached:!!interaction || best.cell.every((cell,i)=>cell===dest[i])};
   }
-  return {footprint,route,center,grid};
+  function layoutIssues(place, items) {
+    const rules=window.HeartGeometry, issues=new Map(), obstacles=[];
+    const record=(key,n)=>{if(n>0)issues.set(key,n);};
+    for(const key of Object.keys(items).sort()){
+      const [id,x,y]=items[key],[rx,ry]=rules.pieces[id].foot;
+      record('edge/'+key,Math.max(rx-x,ry-y,x+rx-400,y+ry-400));
+      for(const [other,ox,oy,sx,sy] of obstacles)
+        record('overlap/'+other+'/'+key,Math.max(0,rx+sx-Math.abs(x-ox))*Math.max(0,ry+sy-Math.abs(y-oy)));
+      for(const [to,[dx,dy]] of Object.entries(rules.doors[place]))
+        record('door/'+key+'/'+to,Math.max(0,rx+34-Math.abs(x-dx))*Math.max(0,ry+34-Math.abs(y-dy)));
+      obstacles.push([key,x,y,rx,ry]);
+    }
+    const clear=(x,y)=>obstacles.every(([,ox,oy,rx,ry])=>Math.abs(x-ox)>=rx||Math.abs(y-oy)>=ry);
+    const queue=[],seen=new Set();
+    if(clear(287.5,337.5)){queue.push([11,13]);seen.add(219);}
+    for(let n=0;n<queue.length;n++){
+      const [i,j]=queue[n];
+      for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const a=i+dx,b=j+dy,k=a+b*16;
+        if(a<0||a>15||b<0||b>15||seen.has(k))continue;
+        if(clear(a*25+12.5,b*25+12.5)&&clear((i+a+1)*12.5,(j+b+1)*12.5)){queue.push([a,b]);seen.add(k);}
+      }
+    }
+    const reach=(key,x,y,r)=>{if(!queue.some(([i,j])=>(25*i+12.5-x)**2+(25*j+12.5-y)**2<=r*r))record('route/'+key,1);};
+    reach('spawn',337.5,312.5,18);
+    for(const [to,xy] of Object.entries(rules.doors[place]))reach(to,...xy,62);
+    rules.fixed[place].forEach((xy,n)=>reach('fixed-'+n,...xy,78));
+    for(const [key,[id,x,y,flip]] of Object.entries(items)){
+      const [dx,dy]=rules.pieces[id].approach;reach(key,x+(flip?-dx:dx),y+dy,40);
+    }
+    return issues;
+  }
+  return {footprint,route,center,grid,layoutIssues};
 })();

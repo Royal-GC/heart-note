@@ -1,9 +1,25 @@
 import SwiftUI
 import WebKit
 
+@MainActor final class HomeDraftNavigation: ObservableObject {
+    weak var view: WKWebView?
+
+    func leave(_ proceed: @escaping () -> Void) {
+        guard let view else { proceed(); return }
+        view.callAsyncJavaScript("return await window.heartHomeMayLeave?.() ?? true", arguments: [:],
+                                 in: nil, in: .page) { result in
+            switch result {
+            case .success(let allowed): if allowed as? Bool == true { proceed() }
+            case .failure: proceed()
+            }
+        }
+    }
+}
+
 /// The application ships a complete scene. Only the paired home's data travels over the network.
 struct NativeGame: UIViewRepresentable {
     let token: String
+    let draftNavigation: HomeDraftNavigation
     let openMeals: () -> Void
     let didWrite: () -> Void
     let didLoad: (Bool) -> Void
@@ -17,11 +33,12 @@ struct NativeGame: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
+        configuration.websiteDataStore = .default()
         let scripts = configuration.userContentController
         scripts.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: Self.handler)
         scripts.addUserScript(WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         let view = WKWebView(frame: .zero, configuration: configuration)
+        draftNavigation.view = view
         view.navigationDelegate = context.coordinator
         view.isOpaque = false
         view.backgroundColor = .clear
