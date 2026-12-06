@@ -2352,7 +2352,7 @@
       try{localStorage.setItem('heart-home-quiet',quietMotion?'1':'0');}catch{}
       draw();render();return;
     }
-    
+
     if(cmd==='decorate'||cmd==='wardrobe'||cmd==='more'){++intent;openPanel(cmd);return;}
     if(cmd==='frame'){openPanel('frame');return;}
     if(['notes','cook','light','water','rest'].includes(cmd)){
