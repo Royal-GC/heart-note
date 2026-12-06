@@ -1,0 +1,58 @@
+{
+  "browser": "158.0.8127.108",
+  "host": "darwin",
+  "viewport": "390x844, DPR 2",
+  "cold": {
+    "interactiveMs": 1007,
+    "webp": 6,
+    "assetBytes": 2713192,
+    "assets": [
+      "home.css",
+      "home-geometry.js",
+      "home-path.js",
+      "home-fixture-atlas.js",
+      "home-scenes.js",
+      "home-wardrobe.js",
+      "home.js",
+      "home-props.webp",
+      "home-portrait-overview.webp",
+      "home-shell.webp",
+      "home-seat-fronts.webp",
+      "home-tailoring.webp",
+      "home-head-layers.webp"
+    ]
+  },
+  "drag": {
+    "frames": 903,
+    "p95ms": 16.8
+  },
+  "passages": {
+    "frames": 1104,
+    "p95ms": 16.7
+  },
+  "roomPan": {
+    "durationMs": 5000,
+    "rooms": {
+      "bedroom": {
+        "frames": 303,
+        "p95ms": 16.7
+      },
+      "terrace": {
+        "frames": 303,
+        "p95ms": 16.7
+      },
+      "living": {
+        "frames": 302,
+        "p95ms": 16.7
+      },
+      "kitchen": {
+        "frames": 304,
+        "p95ms": 16.7
+      },
+      "balcony": {
+        "frames": 303,
+        "p95ms": 16.7
+      }
+    }
+  }
+}

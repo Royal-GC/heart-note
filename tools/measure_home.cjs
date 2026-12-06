@@ -1,7 +1,7 @@
 // Desktop Chromium comparison on the same host; hardware baseline belongs in native device QA.
 const { chromium }=require('playwright');
 const fs=require('node:fs/promises');
-async function measure(browser, port) {
+async function measure(browser, port, includeRooms) {
   const base='http://127.0.0.1:'+port+'/heart-note/';
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:2});
   try{
@@ -42,12 +42,33 @@ async function measure(browser, port) {
       await page.waitForFunction(()=>!document.querySelector('.is-travelling'));
     }
     const passages=await end();
-    return {browser:browser.version(),host:process.platform,viewport:'390x844, DPR 2',cold,drag,passages};
+    const result={browser:browser.version(),host:process.platform,viewport:'390x844, DPR 2',cold,drag,passages};
+    if(includeRooms){
+      const rooms={};
+      const labels={bedroom:'卧室',terrace:'阳台',living:'客厅',kitchen:'厨房',balcony:'后花园'};
+      for(const [id,label] of Object.entries(labels)){
+        if((await page.locator('.house-room-name h2').textContent())!==label)
+          await page.locator('[data-room='+id+']').tap();
+        await page.waitForFunction(({id,label})=>document.querySelector('.house-room-name h2')?.textContent===label &&
+          !document.querySelector('.is-travelling') && !!window.HeartScenes?.plates[id],{id,label});
+        await begin();
+        await dispatch('touchStart',[point]);
+        const started=Date.now();let step=0;
+        while(Date.now()-started<5000){
+          await dispatch('touchMove',[{x:point.x+65*Math.sin(++step*.09),y:point.y+12*Math.sin(step*.06)}]);
+          await page.waitForTimeout(28);
+        }
+        await dispatch('touchEnd',[]);
+        rooms[id]=await end();
+      }
+      result.roomPan={durationMs:5000,rooms};
+    }
+    return result;
   }finally{await context.close();}
 }
 (async()=>{
   const browser=await chromium.launch({channel:process.platform==='darwin'?'chrome':'chromium',headless:true});
-  try{const data=await measure(browser,Number(process.argv[2]||8318));
+  try{const data=await measure(browser,Number(process.argv[2]||8318),process.argv.includes('--rooms'));
     console.log(JSON.stringify(data));if(process.argv[3])await fs.writeFile(process.argv[3],JSON.stringify(data,null,2)+'\n');
   }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});
