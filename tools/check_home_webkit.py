@@ -1,5 +1,6 @@
 """Exercise the iOS HomeScene JS bridge and Swift coordinator in a macOS WKWebView."""
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -57,6 +58,11 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
     let script = """
       const read = async path=>{const r=await fetch('/heart-note/api/'+path);if(!r.ok)throw Error(r.status);return r.json()};
       const live=await read('home?live=1&scene=2');
+      // Exercise WebKit decoding and the native file URL for every room in the packed set.
+      for(const place of ['living','bedroom','kitchen','balcony','terrace']){
+        await window.HeartScenes.loadRoom(place);
+        if(!window.HeartScenes.plates[place]?.plate?.naturalWidth) throw Error('room art '+place);
+      }
       const write = await fetch('/heart-note/api/home?scene=2',{method:'POST',body:JSON.stringify({action:'note',id:noteID,text:'WebKit 回环验证'})});
       if(!write.ok) throw Error('write '+write.status);
       const notes=await read('home/notes?before=9999');
@@ -69,7 +75,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
         switch result {
         case .success(let value):
             guard value as? Bool == true && didWrite else {print("Bridge assertion failed");exit(1)}
-            print("macOS WKWebView: file HomeScene, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
+            print("macOS WKWebView: file HomeScene, five complete room loads, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
             exit(0)
         case .failure(let error): print("Bridge failure:",error.localizedDescription);exit(1)
         }
@@ -100,5 +106,12 @@ with tempfile.TemporaryDirectory(prefix="heart-home-webkit-") as temp:
     request("/vault", {"id": str(uuid4()), "mime": "image/png",
                        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGPIiOkBAAKAAVERyUGTAAAAAElFTkSuQmCC"},
             pair["token"])
-    subprocess.run([str(binary), str(port), str(root / "server/web/home.html")],
+    # Match the iOS workflow's flat HomeScene directory; a source-tree-only
+    # dependency must not make a missing bundle resource appear available.
+    bundle = folder / "HomeScene"
+    bundle.mkdir()
+    for pattern in ("home.html", "home.css", "home*.js", "home-*.webp"):
+        for asset in (root / "server/web").glob(pattern):
+            shutil.copyfile(asset, bundle / asset.name)
+    subprocess.run([str(binary), str(port), str(bundle / "home.html")],
                    input=pair["token"]+"\n", text=True, timeout=40, check=True)

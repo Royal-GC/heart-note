@@ -158,7 +158,9 @@ final class HomePage extends FrameLayout {
         if (!"GET".equals(request.getMethod())) return null;
         Uri url = request.getUrl();
         String name = url.getLastPathSegment();
-        if (name == null || !(HeartApi.SITE + name).equals(url.toString())) return null;
+        // Cache-busting retries address the same file in this installed bundle.
+        String resourceUrl = url.buildUpon().clearQuery().fragment(null).build().toString();
+        if (name == null || !(HeartApi.SITE + name).equals(resourceUrl)) return null;
         String mime;
         if (name.equals("home.html")) mime = "text/html";
         else if (name.equals("home.css")) mime = "text/css";
@@ -170,7 +172,8 @@ final class HomePage extends FrameLayout {
             return new WebResourceResponse(mime, name.endsWith(".webp") ? null : "UTF-8", 200, "OK",
                     Collections.singletonMap("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-src 'none'"), data);
         } catch (IOException unavailable) {
-            return null;
+            // Let the scene loader recover with its matching legacy set.
+            return new WebResourceResponse(mime, null, 404, "Not Found", Collections.emptyMap(), null);
         }
     }
 

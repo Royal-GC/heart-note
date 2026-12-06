@@ -10,7 +10,8 @@ const rooms={living:'客厅',kitchen:'厨房',balcony:'后花园',bedroom:'卧�
 async function open(browser,width,height,{fallback=false,reduce=true}={}){
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:true,isMobile:true,reducedMotion:reduce?'reduce':'no-preference'});
   const page=await ctx.newPage();
-  page.on('pageerror',err=>console.error('PAGE',err));
+  const errors=[];
+  page.on('pageerror',err=>errors.push(err.message));
   page.setDefaultTimeout(22000);
   const a=await (await ctx.request.post(url+'api/rooms',{data:{}})).json();
   const peer=await (await ctx.request.post(url+'api/join',{data:{invite:a.invite}})).json();
@@ -29,7 +30,7 @@ async function open(browser,width,height,{fallback=false,reduce=true}={}){
   await page.goto(url+'home.html');
   await page.evaluate(token=>window.heartHomeNative(token,'ios'),a.token);
   await page.locator('.house-opening').waitFor({state:'hidden'});
-  return {ctx,page,peerToken:peer.token,token:a.token};
+  return {ctx,page,peerToken:peer.token,errors};
 }
 async function arrived(page,name){
   await page.waitForFunction(label=>document.querySelector('.house-room-name h2').textContent===label &&
@@ -37,7 +38,7 @@ async function arrived(page,name){
 }
 async function screen(page,name){await page.screenshot({path:path.join(dest,name+'.png')});}
 async function viewport(browser,w,h){
-  const {ctx,page}=await open(browser,w,h);
+  const {ctx,page,errors}=await open(browser,w,h);
   try{
     await page.waitForFunction(()=>Object.keys(roomLabels).length===5);
     await screen(page,'scene-overview-'+w);
@@ -54,11 +55,12 @@ async function viewport(browser,w,h){
       await page.locator('[data-command=overview]').tap();
       await page.waitForFunction(()=>document.querySelector('.is-overview'));
     }
+    assert.deepEqual(errors,[],'scene render errors');
     console.log(w+'x'+h+': five visible labels tapped; first screen WebP bytes '+bytes);
   }finally{await ctx.close();}
 }
 async function transitions(browser){
-  const {page,ctx,peerToken}=await open(browser,390,844,{reduce:false});
+  const {page,ctx,peerToken,errors}=await open(browser,390,844,{reduce:false});
   try{
     await page.locator('[data-room=living]').tap();await arrived(page,'living');
     await page.evaluate(()=>{
@@ -68,13 +70,21 @@ async function transitions(browser){
         if(pose==='up' || pose==='down')footOnStair.set(c,true);
         return origActor(c,look,x,y,size,pose,...other);
       };
-      window.fixtureTrace={frames:[],types:[],capture:null};
+      const faces=new Map();
+      for(const [from,room] of Object.entries(HeartScenes.interiors)){
+        for(const [to,gate] of Object.entries(room.gates)){
+          if(gate.opening)faces.set(gate,from+'-'+to);
+        }
+      }
+      window.fixtureTrace={frames:{},types:[],capture:null,doorFace:null};
       HeartScenes.doorLayer=function(c,g,style,amount,part){
         if(part==='back' && amount>0 && amount<1){
           const frame=Math.round(amount*11);
-          fixtureTrace.frames.push(frame);
+          const face=faces.get(g);
+          if(!face)throw Error('unregistered door');
+          (fixtureTrace.frames[face]??=[]).push(frame);
           const point=c.getTransform().transformPoint({x:(g.opening[0]+g.opening[2])/2,y:g.opening[3]-60});
-          if(point.x>42 && point.x<c.canvas.width-42 && frame>=6 && frame<=9 && !fixtureTrace.capture && c.canvas.isConnected){
+          if(face===fixtureTrace.doorFace && point.x>12 && point.x<c.canvas.width-12 && frame>=6 && frame<=9 && !fixtureTrace.capture && c.canvas.isConnected){
             queueMicrotask(()=>{if(!fixtureTrace.capture)fixtureTrace.capture=c.canvas.toDataURL('image/png');});
           }
         }
@@ -92,15 +102,29 @@ async function transitions(browser){
       };
     });
     const command=async n=>page.locator('[data-command='+n+']:visible').first().tap();
-    for(const target of ['kitchen','living']){
-      await page.evaluate(()=>{fixtureTrace.frames=[];fixtureTrace.capture=null;fixtureTrace.types=[];});
-      await page.locator('[data-room='+target+']').tap();await arrived(page,target);
-      const frames=await page.evaluate(()=>[...new Set(fixtureTrace.frames)]);
-      assert(frames.some(i=>i>=8) && frames.some(i=>i<=3),'door passable frames');
+    async function crossDoor(from,to,file){
+      const face=from+'-'+to, reverseFace=to+'-'+from;
+      await page.evaluate(face=>{
+        fixtureTrace.doorFace=face;fixtureTrace.frames={};fixtureTrace.capture=null;
+      },face);
+      await page.locator('[data-room='+to+']').tap();await arrived(page,to);
+      const observed=await page.evaluate(()=>fixtureTrace.frames);
+      for(const side of [face,reverseFace]){
+        const frames=[...new Set(observed[side])].sort((a,b)=>a-b);
+        assert(frames.some(i=>i>=8) && frames.some(i=>i<=3),side+' open and close range');
+        console.log(side+' sampled: '+frames.join('/'));
+      }
+      const response=await ctx.request.get(url+'api/home?scene=2',{headers:{Authorization:'Bearer '+peerToken}});
+      assert(response.ok());const state=await response.json();
+      assert.equal(state.positions[state.role==='1'?'2':'1'],to,'destination seen by partner');
       const img=await page.evaluate(()=>fixtureTrace.capture);
-      assert(img);await fs.writeFile(path.join(dest,'door-toward-'+target+'.png'),Buffer.from(img.split(',')[1],'base64'));
-      console.log('door toward '+target+', frames '+frames.sort((a,b)=>a-b).join('/'));
+      assert(img,face+' captured on visible canvas');
+      await fs.writeFile(path.join(dest,file+'.png'),Buffer.from(img.split(',')[1],'base64'));
     }
+    await crossDoor('living','kitchen','door-toward-kitchen');
+    await crossDoor('kitchen','balcony','door-kitchen-to-garden');
+    await crossDoor('balcony','kitchen','door-garden-to-kitchen');
+    await crossDoor('kitchen','living','door-toward-living');
     for(const type of ['solid','open']){
       await command('more');await command('fixtures');
       await page.locator('[data-stair-type='+type+']').tap();
@@ -127,15 +151,20 @@ async function transitions(browser){
         }
       }
     }
+    await page.locator('[data-room=bedroom]').tap();await arrived(page,'bedroom');
+    await crossDoor('bedroom','terrace','door-bedroom-to-terrace');
+    await crossDoor('terrace','bedroom','door-terrace-to-bedroom');
+    assert.deepEqual(errors,[],'transition render errors');
   }finally{await ctx.close();}
 }
 async function fallback(browser){
-  const {ctx,page}=await open(browser,360,640,{fallback:true});
+  const {ctx,page,errors}=await open(browser,360,640,{fallback:true});
   try{
     const response=page.waitForResponse(r=>r.url().endsWith('home-chain-living.webp')&&r.ok());
     await page.locator('[data-room=living]').tap();await response;await arrived(page,'living');
     assert(!await page.evaluate(()=>HeartScenes.plates.living));
     await screen(page,'scene-fallback');
+    assert.deepEqual(errors,[],'fallback render errors');
     console.log('required layer failure fell back to legacy living set');
   }finally{await ctx.close();}
 }
