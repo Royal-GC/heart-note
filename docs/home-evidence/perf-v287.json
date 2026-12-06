@@ -1,0 +1,36 @@
+{
+  "browser": "158.0.8127.108",
+  "host": "darwin",
+  "viewport": "390x844, DPR 2",
+  "cold": {
+    "interactiveMs": 1196,
+    "webp": 13,
+    "assetBytes": 5702366,
+    "assets": [
+      "home.css",
+      "home-path.js",
+      "home.js",
+      "home-props.webp",
+      "home-people.webp",
+      "home-seated.webp",
+      "home-wearables.webp",
+      "home-shell.webp",
+      "home-cook.webp",
+      "home-chain-overview.webp",
+      "home-wide-bedroom.webp",
+      "home-chain-balcony.webp",
+      "home-wide-kitchen.webp",
+      "home-chain-living.webp",
+      "home-chain-bedroom.webp",
+      "home-chain-terrace.webp"
+    ]
+  },
+  "drag": {
+    "frames": 899,
+    "p95ms": 16.8
+  },
+  "passages": {
+    "frames": 932,
+    "p95ms": 16.8
+  }
+}
