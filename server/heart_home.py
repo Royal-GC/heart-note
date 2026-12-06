@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 import time
@@ -10,6 +11,40 @@ FIXTURES = frozenset(("balcony-kitchen", "bedroom-living", "bedroom-terrace", "k
 LEGACY_FIXTURES = (FIXTURES - {"bedroom-terrace"}) | {"balcony-bedroom", "balcony-living"}
 FIXTURE_FINISHES = ("oak", "cream", "sage")
 GARMENTS = ("hat", "clothes", "shoes", "accessory")
+# IDs are part of the save format. Indices in these tuples are v2.8.7 protocol values.
+LEGACY_GARMENTS = {
+    "hat": ("straw", "moss-beret", "berry-bonnet", "star-cap"),
+    "top": ("mist-jacket", "sage-vest", "cable-cardigan", "rose-cape"),
+    "shoes": ("cream-slippers", "caramel-boots", "sage-wellies", "berry-maryjanes"),
+    "accessory": ("wheat-scarf", "acorn-bag", "cherry-pin", "lavender"),
+}
+WARDROBE = {**LEGACY_GARMENTS, "bottom": ("linen-trousers", "plum-pleats", "denim-shorts"),
+            "dress": ("daisy-dress", "indigo-overalls")}
+
+
+def project_garments(garments):
+    """Coarse display for a client which only understands the four original indices."""
+    return {("clothes" if slot == "top" else slot): items.index(garments[slot]) if garments[slot] in items else None
+            for slot, items in LEGACY_GARMENTS.items()}
+
+
+def read_garments(model, role, legacy=None):
+    # A rolled-back server can update outfits without knowledge of garments. Compare the
+    # two projections on every read, so returning to a current server requires no migration.
+    result = {slot: "default" for slot in WARDROBE}
+    result.update(model.get("garments", {}).get(role, {}))
+    projected = project_garments(result)
+    if legacy is None:
+        legacy = model.get("outfits", {}).get(role, {})
+    for slot, items in LEGACY_GARMENTS.items():
+        key = "clothes" if slot == "top" else slot
+        value = legacy.get(key)
+        if value == projected[key]:
+            continue
+        result[slot] = items[value] if type(value) is int and 0 <= value < len(items) else "default"
+        if slot == "top":
+            result["dress"] = "default"
+    return result
 FRAME_ROOMS = {"living": "客厅", "bedroom": "卧室", "balcony": "花园"}
 FURNITURE = {
     "seat": ("loveseat", "armchair", "bed", "daybed"),
@@ -38,6 +73,12 @@ CREATE TABLE IF NOT EXISTS little_homes (
     revision INTEGER NOT NULL DEFAULT 0,
     model TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS home_relay_history (
+    seq INTEGER PRIMARY KEY,
+    room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL, task_id TEXT NOT NULL, record TEXT NOT NULL,
+    UNIQUE(room_id, kind, task_id)
+);
 CREATE TABLE IF NOT EXISTS home_notes (
     seq INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
     author TEXT NOT NULL, client_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL,
@@ -48,7 +89,13 @@ CREATE INDEX IF NOT EXISTS home_notes_room_seq ON home_notes(room_id,seq);
 
 
 class HomeError(Exception):
-    pass
+    def __init__(self, code="", current=None):
+        super().__init__(code)
+        self.current = current
+
+
+def utc_stamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 class LittleHomes:
@@ -106,20 +153,29 @@ class LittleHomes:
                  {"lights": {}, "positions": {"1": "living", "2": "bedroom"}, "care": {}, "careTotal": 0})
         today = datetime.now(SHANGHAI).date().isoformat()
         furniture = {place: {**DEFAULT_FURNITURE[place], **model.get("furniture", {}).get(place, {})} for place in ROOMS}
-        boy = model.get("boyRole", "1")
-        allowed = {key: ([0, 2, 4] if key == boy else [1, 3, 5]) for key in ("1", "2")}
         chosen = model.get("avatars", {})
+        # Older homes can have a selected avatar before either phone reported a platform.
+        hint = next((key if avatar % 2 == 0 else ("2" if key == "1" else "1")
+                     for key in ("1", "2") if type(avatar := chosen.get(key)) is int), None)
+        boy = model.get("boyRole", hint or "1")
+        identity_known = "boyRole" in model or hint is not None
+        resident = db.execute("SELECT token_hash FROM members WHERE room_id=? AND role=?", (room, role)).fetchone()
+        draft_scope = hashlib.sha256(("home-drafts/" + resident["token_hash"]).encode()).hexdigest()[:32]
+        allowed = {key: ([0, 2, 4] if key == boy else [1, 3, 5]) for key in ("1", "2")}
         avatars = {key: chosen.get(key) if chosen.get(key) in options else options[0] for key, options in allowed.items()}
         journal = [event for event in model.get("journal", []) if event.get("text") not in DECOR_JOURNAL_TEXTS]
         frames = {place: self._frame(model, place) for place in FRAME_ROOMS}
         available_photos = {photo for photo in set(frames.values()) if self._photos(db, room, photo)}
         frames = {place: photo if photo in available_photos else None for place, photo in frames.items()}
+        meals = db.execute("""SELECT record FROM home_relay_history
+                              WHERE room_id=? AND kind='supper' ORDER BY seq DESC LIMIT 24""", (room,))
         return model, {
             "revision": row["revision"] if row is not None else 0, "role": role,
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
-            "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": "boyRole" in model,
+            "garments": {member_role: read_garments(model, member_role) for member_role in avatars},
+            "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
             "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
             "decor": model.get("decor", {}),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
@@ -127,6 +183,8 @@ class LittleHomes:
             "frame": frames["living"], "frames": frames,
             "fixtures": model.get("fixtures", {}),
             "journal": journal, "bouquet": model.get("bouquet"),
+            "mealHistory": [json.loads(meal[0]) for meal in meals],
+            "locationAt": model.get("locationAt", {}),
             "readThrough": model.get("readThrough", {}), **self._notes(db, room, 2**63-1),
         }
 
@@ -158,6 +216,7 @@ class LittleHomes:
         view["waves"] = {role: {**wave, "place": "bedroom"} if wave.get("place") == "terrace" else wave
                          for role, wave in view["waves"].items()}
         view.pop("outfits")
+        view.pop("garments")
         return view
 
     def get(self, member, live=False, after=None, online=None, expanded=False):
@@ -178,6 +237,82 @@ class LittleHomes:
                     with closing(self.connect()) as db:
                         view = self._view(db, room, role)[1]
             return {**self._scene_view(view, expanded), "online": self._live(room)}
+
+    @staticmethod
+    def _relay(db, room, role, model, body, day):
+        """Apply a single meal/flower transition inside the caller's write transaction."""
+        kind = body["action"]
+        key = "bouquet" if kind == "bouquet" else "supper"
+        start = "leave" if kind == "bouquet" else "prepare"
+        current = model.get(key) or {}
+        task_id, step = body.get("id"), body.get("step")
+        dish = body.get("dish")
+        if (not valid_id(task_id) or
+                (kind == "cook" and dish not in ("番茄炒蛋", "青菜面", "双人饭团"))):
+            raise HomeError()
+        busy = "house_flowers_wait" if key == "bouquet" else "house_kitchen_busy"
+        stamp = utc_stamp()
+
+        def archive(record):
+            db.execute("""INSERT INTO home_relay_history(room_id,kind,task_id,record)
+                          VALUES(?,?,?,?) ON CONFLICT(room_id,kind,task_id) DO NOTHING""",
+                       (room, key, record["id"], json.dumps(record, ensure_ascii=False)))
+
+        if step == start and kind != "enjoy":
+            if current.get("id") == task_id:
+                if current["by"] != role or (kind == "cook" and current["dish"] != dish):
+                    raise HomeError(busy)
+                return
+            previous = db.execute("SELECT 1 FROM home_relay_history WHERE room_id=? AND kind=? AND task_id=?",
+                                  (room, key, task_id)).fetchone()
+            if previous or current.get("step") == start:
+                raise HomeError(busy)
+            if "previousId" in body and body["previousId"] != current.get("id"):
+                raise HomeError(busy)
+            if current:
+                archive(current)
+            record = {"id": task_id, "by": role, "step": start, "updatedAt": stamp}
+            if key == "supper":
+                record.update(dish=dish, phase="prepared")
+            else:
+                record["day"] = day
+            model[key] = record
+            return
+
+        if current.get("id") != task_id:
+            if step == "withdraw":
+                prior = db.execute("SELECT record FROM home_relay_history WHERE room_id=? AND kind=? AND task_id=?",
+                                   (room, key, task_id)).fetchone()
+                past = json.loads(prior[0]) if prior else {}
+                if past.get("by") == role and past.get("phase") == "withdrawn":
+                    return
+            raise HomeError(busy)
+        if kind == "cook" and current["dish"] != dish:
+            raise HomeError(busy)
+        if step == "withdraw" and kind != "enjoy":
+            if current["by"] != role or current["step"] != start or current.get("phase") == "cooking":
+                raise HomeError(busy)
+            archive({**current, "phase": "withdrawn", "updatedAt": stamp})
+            model.pop(key)
+        elif kind == "enjoy" and current["step"] == "serve":
+            diners = current.setdefault("diners", [])
+            if role not in diners:
+                diners.append(role)
+                current["updatedAt"] = stamp
+        elif role == current["by"]:
+            raise HomeError(busy)
+        elif kind == "bouquet" and step == "keep":
+            if current["step"] != "keep":
+                current.update(step="keep", updatedAt=stamp)
+        elif kind == "cook" and step == "claim" and current["step"] == "prepare":
+            if current.get("phase") != "cooking":
+                # Older clients see prepare throughout cooking and can still serve.
+                current.update(phase="cooking", cook=role, updatedAt=stamp)
+        elif kind == "cook" and step == "serve":
+            if current["step"] != "serve":
+                current.update(step="serve", phase="served", cook=role, updatedAt=stamp)
+        else:
+            raise HomeError(busy)
 
     def _layout(self, body):
         layout, flips = body.get("layout"), body.get("flips")
@@ -277,6 +412,13 @@ class LittleHomes:
             if (not isinstance(outfit, dict) or set(outfit) != set(GARMENTS) or
                     any(item is not None and (type(item) is not int or not 0 <= item < 4) for item in outfit.values())):
                 raise HomeError()
+            if "garments" in body:
+                garments = body["garments"]
+                if not isinstance(garments, dict) or set(garments) != set(WARDROBE) or any(
+                        item not in (*WARDROBE[slot], "default", None) for slot, item in garments.items()):
+                    raise HomeError()
+                if project_garments(garments) != outfit:
+                    raise HomeError()
         if kind == "invite" and (not isinstance(body.get("id"), str) or not re.fullmatch("[a-f0-9-]{36}", body["id"])):
             raise HomeError()
         room = member["room_id"]
@@ -289,8 +431,18 @@ class LittleHomes:
             mutated = False
             if kind in ("move", "walk"):
                 previous = model["positions"][role]
+                if kind == "walk" and not expanded and previous == "terrace" and place == "bedroom":
+                    # The four-room client walked around the projected bedroom.
+                    # Keep the actual terrace coordinates and any occupied seat.
+                    return {**self._scene_view(snapshot, False), "online": self._live(room)}
                 if expanded and previous != place and "-".join(sorted((previous, place))) not in FIXTURES:
                     raise HomeError("house_passage_required")
+                if previous != place or role not in model.get("locationAt", {}):
+                    model.setdefault("locationAt", {})[role] = utc_stamp()
+                invite = model.get("invite") or {}
+                if invite.get("by") != role and invite.get("place") == place and not invite.get("acceptedAt"):
+                    if datetime.now(timezone.utc) - datetime.fromisoformat(invite["at"]) < timedelta(minutes=15):
+                        invite["acceptedAt"] = utc_stamp()
                 model["positions"][role] = place
                 actors = model.setdefault("actors", {})
                 if kind == "walk":
@@ -347,20 +499,13 @@ class LittleHomes:
                         model["frame"] = photo
                     else:
                         model.setdefault("frames", {})[place] = photo
-            elif kind == "cook":
-                dish = body.get("dish")
-                old = model.get("supper") or {}
-                if dish not in ("番茄炒蛋", "青菜面", "双人饭团") or not valid_id(body.get("id")):
-                    raise HomeError()
-                if body.get("step") == "prepare":
-                    if old.get("id") != body["id"]:
-                        if old.get("step") == "prepare":
-                            raise HomeError("house_kitchen_busy")
-                        model["supper"] = {"id": body["id"], "dish": dish, "by": role, "step": "prepare"}
-                elif body.get("step") == "serve" and old.get("id") == body["id"] and old.get("by") != role:
-                    old.update(step="serve", cook=role)
-                else:
-                    raise HomeError("house_kitchen_busy")
+            elif kind in ("cook", "enjoy", "bouquet"):
+                try:
+                    self._relay(db, room, role, model, body, snapshot["today"])
+                except HomeError as exc:
+                    # The client can reconcile its draft with the task that won the race.
+                    exc.current = {key: snapshot[key] for key in ("supper", "bouquet", "revision")}
+                    raise
             elif kind == "light":
                 model["lights"][place] = body["on"]
             elif kind == "furnish":
@@ -373,35 +518,18 @@ class LittleHomes:
                 versions[place] = versions.get(place, 0) + 1
                 chosen = model.setdefault("furniture", {}).setdefault(place, {})
                 chosen[slot] = [body["item"], body["x"], body["y"]] if body.get("item") else None
-            elif kind == "enjoy":
-                meal = model.get("supper") or {}
-                if meal.get("step") != "serve" or body.get("id") != meal.get("id"):
-                    raise HomeError("house_kitchen_busy")
-                diners = meal.setdefault("diners", [])
-                if role not in diners:
-                    diners.append(role)
-            elif kind == "bouquet":
-                old = model.get("bouquet") or {}
-                if body.get("step") == "leave":
-                    if not valid_id(body.get("id")):
-                        raise HomeError()
-                    if old.get("id") != body["id"]:
-                        if old.get("step") == "leave":
-                            raise HomeError("house_flowers_wait")
-                        model["bouquet"] = {"id": body["id"], "by": role, "step": "leave", "day": snapshot["today"]}
-                elif body.get("step") == "keep" and old.get("by") != role and old.get("id") == body.get("id") and old:
-                    old["step"] = "keep"
-                else:
-                    raise HomeError("house_flowers_wait")
             elif kind == "resident":
                 if body.get("platform") not in ("ios", "android"):
                     raise HomeError()
-                model["boyRole"] = role if body["platform"] == "ios" else ("2" if role == "1" else "1")
+                suggestion = role if body["platform"] == "ios" else ("2" if role == "1" else "1")
+                model.setdefault("boyRole", snapshot["boyRole"] if snapshot["identityKnown"] else suggestion)
             elif kind in ("avatar", "outfit"):
                 if (kind == "outfit" or "boyRole" in model) and (body["avatar"] % 2 == 0) != (role == snapshot["boyRole"]):
                     raise HomeError()
                 model.setdefault("avatars", {})[role] = body["avatar"]
                 if kind == "outfit":
+                    model.setdefault("garments", {})[role] = (body["garments"] if "garments" in body
+                                                              else read_garments(model, role, outfit))
                     model.setdefault("outfits", {})[role] = outfit
             elif kind == "water":
                 if not snapshot["wateredToday"]:
@@ -450,9 +578,11 @@ class LittleHomes:
                 events = {"water": "给院子浇了水",
                           "frame": f"换了{FRAME_ROOMS[place]}相框" if kind == "frame" and body.get("photo") else "收起了相片",
                           "note": "在茶几上留了一张纸条",
-                          "cook": "备好了食材" if body.get("step") == "prepare" else "把热菜端上了桌",
+                          "cook": {"prepare": "备好了食材", "claim": "接过食材开始下厨",
+                                   "withdraw": "收回了还没人接手的食材", "serve": "把热菜端上了桌"}.get(body.get("step")),
                           "enjoy": "尝了你们一起做的菜",
-                          "bouquet": "给对方在床头留了一束花" if body.get("step") == "leave" else "收下了床头的花束"}
+                          "bouquet": {"leave": "给对方在床头留了一束花", "keep": "收下了床头的花束",
+                                      "withdraw": "收回了床头的花束"}.get(body.get("step"))}
                 if kind in events:
                     history = model.setdefault("journal", [])
                     history.append({"by": role, "text": events[kind], "place": place if place in ROOMS else None,

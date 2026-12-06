@@ -44,7 +44,6 @@ class LittleHomeTests(unittest.TestCase):
     def test_existing_home_survives_and_native_identity_handles_reverse_join_order(self):
         home = self.store.home
         home.change(self.first, {"action": "light", "place": "bedroom", "on": True})
-        home.change(self.first, {"action": "avatar", "avatar": 4})
         fixed = home.change(self.second, {"action": "resident", "platform": "ios"})
         self.assertEqual(fixed["boyRole"], "2")
         self.assertEqual(fixed["avatars"], {"1": 1, "2": 0})
@@ -56,6 +55,26 @@ class LittleHomeTests(unittest.TestCase):
         moved = home.change(self.second, {"action": "walk", "place": "living", "x": 4, "y": 9, "pose": "sit"})
         self.assertEqual(moved["actors"]["2"]["pose"], "sit")
         self.assertEqual(Store(self.path).home.get(self.first)["avatars"], {"1": 3, "2": 4})
+
+    def test_resident_platform_is_only_a_first_suggestion(self):
+        home = self.store.home
+        for member, platform in ((self.second, 'ios'), (self.first, 'ios'), (self.second, 'android')):
+            self.assertEqual(home.change(member, dict(action='resident', platform=platform))['boyRole'], '2')
+        # A pre-resident web save also establishes the existing identity.
+        home.change(self.guest, dict(action='avatar', avatar=4))
+        view = home.change(self.guest, dict(action='resident', platform='android'))
+        self.assertEqual(view['avatars']['1'], 4)
+        self.assertNotEqual(view['draftScope'], home.get(self.first)['draftScope'])
+
+    def test_legacy_walk_at_projected_terrace_preserves_pose(self):
+        home = self.store.home
+        home.change(self.second, dict(action='walk', place='terrace', x=7, y=10, pose='idle'), expanded=True)
+        view = home.change(self.second, dict(action='walk', place='bedroom', x=2, y=2, pose='idle'))
+        self.assertEqual(view['positions']['2'], 'bedroom')
+        actual = home.get(self.second, expanded=True)
+        self.assertEqual(actual['positions']['2'], 'terrace')
+        self.assertEqual(actual['actors']['2']['x'], 7)
+        self.assertEqual(home.change(self.second, dict(action='move', place='kitchen'))['positions']['2'], 'kitchen')
 
     def test_notes_retry_reply_read_and_isolation(self):
         home = self.store.home

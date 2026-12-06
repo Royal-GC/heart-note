@@ -1140,7 +1140,7 @@
       const next=await fetchAPI('home?live=1'+query,null,controller.signal);
       if(stamp===generation){
         if(notice==='小家正在重连…')notice='';
-        if(nativePlatform && (!next.identityKnown || (next.role===next.boyRole)!==(nativePlatform==='ios'))) {
+        if(nativePlatform && !next.identityKnown) {
           const resolved=await fetchAPI('home',{action:'resident',platform:nativePlatform},controller.signal);
           if(stamp===generation)view(resolved);
         } else view(next);
