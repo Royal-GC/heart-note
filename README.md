@@ -28,6 +28,8 @@
 | 2.8.6 | 安卓 `versionCode=20`，iPhone `CFBundleVersion=22`。小家采用后花园、厨房、客厅、卧室、阳台相连的五处空间，调整人物与家具比例。衣橱加入按类别搭配和实时试穿。 |
 | 2.8.7 | 安卓 `versionCode=23`，iPhone `CFBundleVersion=25`。聊天图片按原比例适配气泡，按下说话按钮立即给出触感和动画，按满 50 毫秒启动录音，并用颜色提示录音及上滑取消状态，设置标题固定在滚动区上方。 |
 
+| 2.9.0 | 安卓 `versionCode=24`，iPhone `CFBundleVersion=26`。小家重绘竖屏全景和五处空间，加入逐帧门扇、两种楼梯结构、独立换装、家具草稿与冲突恢复，扩充厨房接力和双人休息。升级沿用已有配对和存档。 |
+
 ## iPhone 完整 IPA
 
 1. 从正式仓指定提交取 `ios/`、`shared/icons/`、`server/web/home.html`、`server/web/home*.js`、`server/web/home.css` 和 `server/web/home-*.webp`。在已有私有构建仓的分支上同步这些文件和 `.github/workflows/ios.yml`。构建仓只用于打包，正式源码与提交历史留在主仓。不要复制 `.git`、服务端数据库、签名材料、生产环境配置或私密内容。
