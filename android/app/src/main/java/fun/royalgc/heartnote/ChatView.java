@@ -109,6 +109,7 @@ final class ChatView extends LinearLayout {
     private boolean reviewingVoice;
     private boolean holdCancelled;
     private float voiceDownY;
+    private final Runnable startVoicePress = this::beginVoicePress;
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
@@ -457,6 +458,12 @@ final class ChatView extends LinearLayout {
         compose.setVisibility(!reviewingVoice && !voiceMode ? VISIBLE : GONE);
     }
 
+    private void beginVoicePress() {
+        if (holdToTalk.isPressed() && holdToTalk.isEnabled() && isShown() && !holdCancelled) {
+            actions.startVoiceHold();
+        }
+    }
+
     private boolean handleVoicePress(View view, MotionEvent event) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
@@ -466,7 +473,7 @@ final class ChatView extends LinearLayout {
                 view.setPressed(true);
                 updateVoiceButton();
                 view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
-                actions.startVoiceHold();
+                postDelayed(startVoicePress, 50);
                 return true;
             case MotionEvent.ACTION_MOVE:
                 boolean cancel = voiceDownY - event.getRawY() > dp(54);
@@ -477,6 +484,7 @@ final class ChatView extends LinearLayout {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(startVoicePress);
                 view.setPressed(false);
                 boolean keep = event.getActionMasked() == MotionEvent.ACTION_UP
                         && voiceDownY - event.getRawY() <= dp(54);

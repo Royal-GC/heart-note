@@ -101,6 +101,7 @@ struct HeartChatScrollAnchor: UIViewRepresentable {
 }
 
 struct HeartVoiceHold: UIViewRepresentable {
+    var pressed: () -> Void
     var began: () -> Void
     var changed: (Bool) -> Void
     var ended: (Bool) -> Void
@@ -108,20 +109,30 @@ struct HeartVoiceHold: UIViewRepresentable {
     func makeUIView(context: Context) -> HoldControl { HoldControl() }
 
     func updateUIView(_ view: HoldControl, context: Context) {
+        view.pressed = pressed
         view.began = began
         view.changed = changed
         view.ended = ended
     }
 
     final class HoldControl: UIControl {
+        var pressed: (() -> Void)?
         var began: (() -> Void)?
         var changed: ((Bool) -> Void)?
         var ended: ((Bool) -> Void)?
         private var startY: CGFloat = 0
+        private var pendingStart: Task<Void, Never>?
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
             startY = touch.location(in: nil).y
-            began?()
+            pressed?()
+            pendingStart = Task { [weak self] in
+                do { try await Task.sleep(nanoseconds: 50_000_000) }
+                catch { return }
+                guard let self = self, !Task.isCancelled, self.window != nil else { return }
+                self.pendingStart = nil
+                self.began?()
+            }
             return true
         }
 
@@ -131,10 +142,14 @@ struct HeartVoiceHold: UIViewRepresentable {
         }
 
         override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+            pendingStart?.cancel()
+            pendingStart = nil
             ended?(touch.map { startY - $0.location(in: nil).y <= 54 } ?? false)
         }
 
         override func cancelTracking(with event: UIEvent?) {
+            pendingStart?.cancel()
+            pendingStart = nil
             super.cancelTracking(with: event)
             ended?(false)
         }

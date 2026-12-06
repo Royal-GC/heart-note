@@ -1052,10 +1052,11 @@ struct HeartNativeRoot: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: audio.recording)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: voiceCancelled)
             .overlay {
-                HeartVoiceHold(began: {
-                    guard !model.sending, !audio.recording else { return }
+                HeartVoiceHold(pressed: {
                     voicePressed = true
-                    startVoiceHold()
+                    voiceTouchFeedback()
+                }, began: {
+                    if !voiceCancelled { startVoiceHold() }
                 }, changed: { voiceCancelled = $0 }, ended: finishVoiceHold)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -1064,7 +1065,7 @@ struct HeartNativeRoot: View {
             .accessibilityLabel(audio.recording ? "结束录音" : "按住说话")
             .accessibilityAction {
                 if audio.recording { finishVoiceHold(true) }
-                else { startVoiceHold() }
+                else { voiceTouchFeedback(); startVoiceHold() }
             }
             .accessibilityAction(named: Text("取消录音")) { finishVoiceHold(false) }
             .disabled(model.sending)
@@ -1099,9 +1100,13 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func startVoiceHold() {
+    private func voiceTouchFeedback() {
         guard voiceMode, !model.sending, !audio.recording else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    private func startVoiceHold() {
+        guard voiceMode, !model.sending, !audio.recording else { return }
         voiceCancelled = false
         voiceFeedback = ""
         guard NativeAudio.hasPermission else {
