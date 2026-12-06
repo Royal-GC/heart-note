@@ -856,12 +856,10 @@
             ctx.arc(x+Math.cos(a)*size*.18,y-size*.46+Math.sin(a)*6,1.75,0,2*Math.PI);ctx.fill();
           }
         }
-        const action=obj.slot==='seat' ? (['bed','daybed'].includes(obj.id)?'sleep':'sit')
-          : obj.slot==='table' ? (place==='kitchen'?'cook':'notes')
-          : obj.id==='lamp'?'light':['flowers','plant'].includes(obj.id)?'water':'notes';
+        const target=pieceTarget(place,obj);
+        const action=target.id;
         if(obj===cookSpot)renderSupper(place,x,y,size);
-        zone(action,x-size/2,y+3-size,size,size,[obj.x,obj.y],obj.key);
-        Object.assign(hits[hits.length-1],{asset:obj.id,flipped:flip});
+        hits.push({...target,x:x-size/2,y:y+3-size,w:size,h:size,flipped:flip});
         if(action==='notes' && model?.notes.length && detailed) {
           polygon([[x-6,y-16],[x+4,y-17],[x+6,y-12],[x-4,y-11]],'#fff1b1','#ba9b72');
         }
@@ -1458,10 +1456,34 @@
       }
     }
   }
-  function hitAction(kind,key) {
-    const matches=hits.filter(hit=>hit.id===kind && hit.place===currentRoom && (!key || hit.slot===key));
-    const furniture=kind==='notes'?'coffee':kind==='cook'?'range':kind==='light'?'lamp':kind==='water'?'plant':'';
-    return matches.find(hit=>hit.asset===furniture) || matches[matches.length-1];
+  function pieceTarget(place,piece) {
+    const {slot,id,key,x,y}=piece;
+    const action=slot==='seat'?(['bed','daybed'].includes(id)?'sleep':'sit'):
+      slot==='table'?(place==='kitchen'?'cook':'notes'):
+      id==='lamp'?'light':['flowers','plant'].includes(id)?'water':'notes';
+    return {id:action,place,point:[x,y],slot:key,asset:id};
+  }
+  function roomAction(kind) {
+    // Room controls are usable as soon as the server confirms arrival, including during the camera fade.
+    const matches=pieces(currentRoom).map(piece=>pieceTarget(currentRoom,piece)).filter(target=>target.id===kind);
+    const preferred={notes:'coffee',cook:'range',light:'lamp',water:'plant'};
+    return matches.find(target=>target.asset===preferred[kind]) || matches[matches.length-1] ||
+      (kind==='light' && !['balcony','terrace'].includes(currentRoom)?{id:'light',place:currentRoom,point:[.78,.58]}:null);
+  }
+  function revealOccupiedSeat(place,piece) {
+    const rect=canvas.getBoundingClientRect();
+    if(!rect.width || !rect.height || panel || pointers.size)return;
+    const scene=cameraTarget(rect.width,rect.height);
+    const [x,y]=projectFloor(place,scene,piece.x,piece.y);
+    const width=pieceSize(piece.id)*sceneSpriteScale(scene)*scene.scale;
+    const edge=Math.min(rect.width/2,width/2+12);
+    const footX=scene.x+x*scene.scale, footY=scene.y+y*scene.scale;
+    // The walk ends at an approach point. The seat sprite can be a full tile
+    // beyond that point, especially with a tall screen or a zoomed camera.
+    panX+=clamp(footX,edge,rect.width-edge)-footX;
+    const bottom=Math.min(rect.height-4,controls.getBoundingClientRect().top-rect.top-8);
+    const top=Math.min(bottom,Math.max(0,heading.getBoundingClientRect().bottom-rect.top)+width+6);
+    panY+=clamp(footY,top,bottom)-footY;
   }
   function finishMotion(plan) {
     if(motion!==plan || !plan.saved || performance.now()+1<plan.end)return;
@@ -1477,6 +1499,8 @@
       if(plan.hit?.slot && (!placed || placed.id!==plan.hit.asset || placed.x!==plan.hit.point[0] || placed.y!==plan.hit.point[1])) {
         notice='家具挪了位置，再点一下。';
         render();
+      } else if(placed && plan.action.seat===placed.key){
+        revealOccupiedSeat(plan.room,placed);
       } else if(plan.then)plan.then();
     }
     draw();
@@ -1550,7 +1574,17 @@
       y+=approach[1]/100;
     }
     if(id==='exit'){void visit(hit.to);return;}
-    if(id==='sit'||id==='sleep'){walk([x,y],id,null,hit);return;}
+    if(id==='sit'||id==='sleep'){
+      const role=model.role,version=model.layoutVersions?.[currentRoom] || 0;
+      if(motion?.room===currentRoom && motion.role===role && motion.action.pose===id &&
+          motion.action.seat===hit.slot && motion.action.version===version){
+        motion.ticket=intent;return;
+      }
+      if(!motion && model.actors?.[role]?.pose===id && model.actors[role].seat===hit.slot){
+        notice=id==='sleep'?'已经躺好了。':'已经坐好了。';render();return;
+      }
+      walk([x,y],id,null,hit);return;
+    }
     walk([x,y],'idle',()=>useFurniture(id,hit),hit);
   }
   function useFurniture(id,hit) {
@@ -2368,11 +2402,10 @@
     if(['notes','cook','light','water','rest'].includes(cmd)){
       const seat=pieces(currentRoom).find(p=>p.slot==='seat');
       if(cmd==='rest' && !seat){notice='可以先在这里摆一张床或椅子。';render();return;}
-      const id=cmd==='rest'?(['bed','daybed'].includes(seat.id)?'sleep':'sit'):cmd;
+      const target=cmd==='rest'?pieceTarget(currentRoom,seat):roomAction(cmd);
       closePanel();render();draw();
-      const hit=hitAction(id,cmd==='rest'?seat.key:null);
-      if(hit)interact(hit);
-      else if(cmd!=='rest'){++intent;useFurniture(id,null);}
+      if(target)interact(target);
+      else{++intent;useFurniture(cmd,null);}
       return;
     }
     if(cmd==='flowers'||cmd==='journal'){openPanel(cmd);return;}
@@ -2386,16 +2419,18 @@
       return;
     }
     if(cmd==='join-seat'){
-      const seat=sharedSeat(),hit=seat && hits.find(h=>h.place===currentRoom && h.slot===seat.key);
-      if(hit)interact(hit);return;
+      const seat=sharedSeat();
+      if(seat)interact(pieceTarget(currentRoom,seat));
+      else{notice='对方已起身，座位状态有了变化。';render();}
+      return;
     }
     if(cmd==='alternate-seat' && seatOffer?.room===currentRoom){
-      const alternate=pieces(currentRoom).find(p=>p.slot==='seat' && p.key!==seatOffer.seat);
-      const hit=hits.find(h=>h.place===currentRoom && h.slot===(alternate?.key || seatOffer.seat));
-      if(hit){
-        if(alternate)interact(hit);
-        else walk([hit.point[0],Math.min(3.8,hit.point[1]+1.05)]);
-      }
+      const seats=pieces(currentRoom).filter(p=>p.slot==='seat');
+      const alternate=seats.find(p=>p.key!==seatOffer.seat);
+      const occupied=seats.find(p=>p.key===seatOffer.seat);
+      if(alternate)interact(pieceTarget(currentRoom,alternate));
+      else if(occupied)walk([occupied.x,Math.min(3.8,occupied.y+1.05)]);
+      else{seatOffer=null;notice='椅子已经挪走了。';render();}
       return;
     }
     if(cmd==='leave-flowers'){
