@@ -166,6 +166,12 @@ class LittleHomes:
         draft_scope = hashlib.sha256(("home-drafts/" + resident["token_hash"]).encode()).hexdigest()[:32]
         allowed = {key: ([0, 2, 4] if key == boy else [1, 3, 5]) for key in ("1", "2")}
         avatars = {key: chosen.get(key) if chosen.get(key) in options else options[0] for key, options in allowed.items()}
+        # An explicit modern body choice can differ from the old client's paired trio.
+        # If a downgraded server changes the legacy avatar, respect that changed selection.
+        bodies = dict(avatars)
+        for key, pair in model.get("bodyChoices", {}).items():
+            if key in avatars and pair.get("legacy") == avatars[key]:
+                bodies[key] = pair["body"]
         journal = [event for event in model.get("journal", []) if event.get("text") not in DECOR_JOURNAL_TEXTS]
         frames = {place: self._frame(model, place) for place in FRAME_ROOMS}
         available_photos = {photo for photo in set(frames.values()) if self._photos(db, room, photo)}
@@ -184,7 +190,7 @@ class LittleHomes:
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
-            "features": model.get("features", {}),
+            "bodyAvatars": bodies, "features": model.get("features", {}),
             "garments": {member_role: read_garments(model, member_role) for member_role in avatars},
             "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
             "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
@@ -194,7 +200,7 @@ class LittleHomes:
             "frame": frames["living"], "frames": frames,
             "fixtures": model.get("fixtures", {}), "stairType": model.get("stairType", "solid"),
             "journal": journal, "bouquet": model.get("bouquet"),
-            "mealHistory": [json.loads(meal[0]) for meal in meals],
+            "relayVersion": 1, "mealHistory": [json.loads(meal[0]) for meal in meals],
             "locationAt": model.get("locationAt", {}),
             "readThrough": model.get("readThrough", {}), **self._notes(db, room, 2**63-1),
         }
@@ -229,6 +235,7 @@ class LittleHomes:
         view.pop("outfits")
         view.pop("garments")
         view.pop("features")
+        view.pop("bodyAvatars")
         return view
 
     def get(self, member, live=False, after=None, online=None, expanded=False):
@@ -428,6 +435,8 @@ class LittleHomes:
             if (not isinstance(outfit, dict) or set(outfit) != set(GARMENTS) or
                     any(item is not None and (type(item) is not int or not 0 <= item < 4) for item in outfit.values())):
                 raise HomeError()
+            if "bodyAvatar" in body and (type(body["bodyAvatar"]) is not int or not 0 <= body["bodyAvatar"] < 6):
+                raise HomeError()
             if "features" in body:
                 features = body["features"]
                 if not isinstance(features, dict) or set(features) != {"hair", "face"} or any(
@@ -530,6 +539,9 @@ class LittleHomes:
             elif kind == "light":
                 model["lights"][place] = body["on"]
             elif kind == "furnish":
+                if "version" in body and (type(body["version"]) is not int or
+                                          body["version"] != snapshot["layoutVersions"].get(place, 0)):
+                    raise HomeError("house_layout_changed")
                 if body.get("item") and any(
                     key != slot and piece and piece[1:] == [body["x"], body["y"]]
                     for key, piece in snapshot["furniture"][place].items()
@@ -547,6 +559,10 @@ class LittleHomes:
             elif kind in ("avatar", "outfit"):
                 if (kind == "outfit" or "boyRole" in model) and (body["avatar"] % 2 == 0) != (role == snapshot["boyRole"]):
                     raise HomeError()
+                if kind == "outfit" and "bodyAvatar" in body:
+                    model.setdefault("bodyChoices", {})[role] = {"body": body["bodyAvatar"], "legacy": body["avatar"]}
+                elif body["avatar"] != snapshot["avatars"][role]:
+                    model.get("bodyChoices", {}).pop(role, None)
                 model.setdefault("avatars", {})[role] = body["avatar"]
                 if kind == "outfit":
                     if "features" in body:

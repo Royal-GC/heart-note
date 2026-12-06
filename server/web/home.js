@@ -23,13 +23,25 @@
   const furnitureIds = Object.values(categories).flatMap(({items}) => items.map(([id]) => id));
   const pieceMasks=new Map();
   const standalone = document.documentElement.hasAttribute('data-heart-home-standalone');
+  if(standalone && window.visualViewport){
+    const viewport=window.visualViewport;
+    const sizeToKeyboard=()=>{
+      if(viewport.scale===1)
+        document.documentElement.style.setProperty('--home-visual-height',Math.round(viewport.height)+'px');
+    };
+    sizeToKeyboard();
+    viewport.addEventListener('resize',sizeToKeyboard);
+  }
   const furniture = new Image();
   furniture.src = 'home-props.webp';
   const cottage=new Image();
   cottage.src='home-shell.webp';
+  const scenes=window.HeartScenes;
+  const portraitCottage=new Image();
+  let portraitReady=false;
   const wideCottage=new Image();
   const kitchenArt=new Image();
-  kitchenArt.src='home-cook.webp';
+  function loadKitchenArt(){if(!kitchenArt.getAttribute('src'))kitchenArt.src='home-cook.webp';}
   const ingredients=['番茄','鸡蛋','青菜','面条','米饭','海苔'];
   const recipes={
     '番茄炒蛋':{art:6,items:[0,1],gesture:'翻炒'},
@@ -257,7 +269,13 @@
   function gateFor(scene,from,to) {
     if(!scene.wide)return null;
     const place=(scene.mode==='interior'?interiorGeometry(scene):overviewGeometry(scene))[from];
-    return place.gates?.[to] || null;
+    const gate=place.gates?.[to];
+    if(gate?.stairs){
+      const structure=travel?.fixture?.type || model?.stairType || 'solid';
+      const stair=scenes.stairs[from][structure] || scenes.stairs[from].solid;
+      return {...gate,stair,path:stair.path};
+    }
+    return gate || null;
   }
   function gatePosition(gate) {
     if(gate.path)return gate.path[0];
@@ -330,10 +348,30 @@
     }
     ctx.restore();
   }
+  function doorAmount(portal,now){
+    if(!portal)return 0;
+    if(reduced.matches)return 1;
+    const t=clamp((now-portal.start)/portal.duration,0,1);
+    return portal.arriving?1-ease(clamp((t-.55)/.43,0,1)):ease(clamp(t/.43,0,1));
+  }
   function paintedGates(place,now) {
     if(!drawingCamera.wide)return;
     const geometry=(drawingCamera.mode==='interior'?interiorGeometry(drawingCamera):overviewGeometry(drawingCamera))[place];
     for(const [to,gate] of Object.entries(geometry.gates || {})){
+      if(drawingCamera.layered){
+        const portal=[travel?.arrival,travel?.departure].find(step=>step?.from===place && step.to===to);
+        const style=portal?travel.fixture.style:fixtureStyle(place,to);
+        if(gate.stairs){
+          const stair=gateFor(drawingCamera,place,to).stair;
+          scenes.stairLayer(ctx,stair,style,false);
+          if(!portal)scenes.stairLayer(ctx,stair,style,true);
+        }else{
+          const amount=doorAmount(portal,now);
+          scenes.doorLayer(ctx,gate,style,amount,'back');
+          scenes.doorLayer(ctx,gate,style,amount,'frame');
+        }
+        continue;
+      }
       const style=fixtureStyle(place,to),palette=fixturePaint[style];
       if(gate.surface){
         if(style==='oak')continue;
@@ -369,7 +407,7 @@
     const stairs=!!gate?.path;
     const exit=gate?gatePosition(gate):floorPixel(from,...point);
     const waypoints=stairs?[stand,...gate.path]:[stand,exit,[exit[0],exit[1]-20]];
-    const cross=stairs?progress:arriving?clamp((progress-.07)/.62,0,1):clamp((progress-.24)/.76,0,1);
+    const cross=stairs?progress:arriving?clamp(progress/.53,0,1):clamp((progress-.43)/.57,0,1);
     const t=arriving?1-cross:cross;
     const scaled=t*(waypoints.length-1), index=Math.min(waypoints.length-2,Math.floor(scaled));
     const start=waypoints[index],end=waypoints[index+1],step=ease(scaled-index);
@@ -383,8 +421,17 @@
       const [left,top,right,bottom]=gate.opening;
       ctx.translate(left,top);doorSilhouette(right-left,bottom-top,gate.arch,gate.sill);ctx.clip();ctx.translate(-left,-top);
     }
-    passageAvatar(avatar,x+face*latch*3,y-latch,size,face,stride,1-clamp((t-.88)/.12,0,1),latch*.10,role,stairs?(from==='living'?'up':'down'):'walk');
+    passageAvatar(avatar,x+face*latch*3,y-latch,size,face,stride,1-clamp((t-.88)/.12,0,1),latch*.10,role,stairs?((from==='living')!==arriving?'up':'down'):'walk');
     ctx.restore();
+    if(drawingCamera.layered && gate){
+      const style=travel.fixture.style;
+      if(gate.stairs)scenes.stairLayer(ctx,gate.stair,style,true);
+      else if(t>.53){
+        const amount=doorAmount(arriving?travel.arrival:travel.departure,now);
+        scenes.doorLayer(ctx,gate,style,amount,'front');
+        scenes.doorLayer(ctx,gate,style,amount,'frame');
+      }
+    }
   }
   // Sample once at thumbnail resolution. Touches through a transparent corner reach the floor or the piece behind.
   function buildPieceMasks(){
@@ -525,6 +572,8 @@
   }
   const clamp=(n,min,max)=>Math.min(max,Math.max(min,n));
   function desiredScene() {
+    if(overview && portraitReady)return {mode:'overview',place:null,wide:true,layered:true};
+    if(!overview && scenes?.plates[currentRoom])return {mode:'interior',place:currentRoom,wide:true,layered:true};
     if(overview)return {mode:'overview',place:null,wide:chainOverviewReady || wideOverviewReady,chain:chainOverviewReady};
     const chain=chainInteriorReady.has(currentRoom),wide=chain || wideInteriorReady.has(currentRoom);
     const mode=wide || interiorReady.has(currentRoom)?'interior':'fallback';
@@ -532,15 +581,16 @@
       chain:mode==='fallback'?chainOverviewReady:chain};
   }
   function interiorGeometry(scene) {
-    return scene?.chain?chainInteriors:scene?.wide?wideInteriors:interiors;
+    return scene?.layered?scenes.interiors:scene?.chain?chainInteriors:scene?.wide?wideInteriors:interiors;
   }
   function overviewGeometry(scene) {
-    return scene?.chain?chainRooms:scene?.wide?wideRooms:rooms;
+    return scene?.layered?scenes.overview:scene?.chain?chainRooms:scene?.wide?wideRooms:rooms;
   }
   function sameScene(a,b) {
-    return !!a && a.mode===b.mode && a.place===b.place && a.wide===b.wide && a.chain===b.chain;
+    return !!a && a.mode===b.mode && a.place===b.place && a.wide===b.wide && a.chain===b.chain && a.layered===b.layered;
   }
   function dimensions(scene) {
+    if(scene.layered && scene.mode==='overview')return [960,1440];
     return scene.wide?[1200,900]:[500,scene.mode==='interior'?900:750];
   }
   function sceneSpriteScale(scene) {
@@ -565,6 +615,14 @@
       const scale=Math.min(w/(right-left+16),Math.max(60,h-64)/(bottom-top))*zoom;
       const cx=(right+left)/2,cy=(top+bottom)/2;
       return frameScene(scene,w,h,scale,cx,cy,panX,panY);
+    }
+    if(scene.mode==='overview' && scene.layered){
+      // Fit the union of the five room openings (including their captions) above the toolbar.
+      const regions=Object.values(scenes.overview).flatMap(room=>room.areas.flat());
+      const xs=regions.map(p=>p[0]),ys=regions.map(p=>p[1]);
+      const l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys);
+      const scale=Math.min(w/(r-l+28),Math.max(1,h-142)/(b-t+40))*zoom;
+      return frameScene(scene,w,h,scale,(l+r)/2,(t+b)/2+18,panX,panY);
     }
     const cover=Math.max(w/imageWidth,h/imageHeight),fit=Math.min(w/imageWidth,h/imageHeight);
     const base=w>h*1.2?Math.min(cover,fit*1.24):cover;
@@ -628,8 +686,9 @@
   }
   function drawPhotoFrame(place,detail) {
     const config=frameSpots[place];
-    if(!config)return;
-    const [x,y,w,h]=drawingCamera.chain?(detail?config.chainDetail:config.chainOverview):drawingCamera.wide?
+    if(!config || (drawingCamera.layered && !detail && !framePhoto(place)))return;
+    const newFrame=detail?scenes?.frameSpots[place]:[...(scenes?.overview[place].mark || [0,0]),45,32];
+    const [x,y,w,h]=drawingCamera.layered?newFrame:drawingCamera.chain?(detail?config.chainDetail:config.chainOverview):drawingCamera.wide?
       (detail?config.wideDetail:config.wideOverview):(detail?config.detail:config.overview);
     const border=detail?7:3, margin=border+2;
     const picture=framePhotos.get(framePhoto(place))?.bitmap;
@@ -912,7 +971,7 @@
     if(reduced.matches)return;
     ctx.save();
     if(place==='living'){
-      const [x,y]=drawingCamera.chain?chainInteriors.living.fire:drawingCamera.wide?[838,363]:[450,338],r=32+Math.sin(now/180)*3;
+      const [x,y]=drawingCamera.layered?scenes.interiors.living.fire:drawingCamera.chain?chainInteriors.living.fire:drawingCamera.wide?[838,363]:[450,338],r=32+Math.sin(now/180)*3;
       const glow=ctx.createRadialGradient(x,y,3,x,y,r);
       glow.addColorStop(0,'rgba(255,170,62,'+(.23+Math.sin(now/190)*.06)+')');
       glow.addColorStop(1,'rgba(255,148,33,0)');
@@ -936,7 +995,7 @@
     ctx=context;drawingCamera=scene;hits=[];
     const {mode,place,x,y,scale,w,h}=scene;
     const interior=mode==='interior',[width,height]=dimensions(scene);
-    const image=interior?(scene.chain?chainRoomImages:scene.wide?wideRoomImages:roomImages)[place]:
+    const image=scene.layered?(interior?scenes.plates[place].plate:portraitCottage):interior?(scene.chain?chainRoomImages:scene.wide?wideRoomImages:roomImages)[place]:
       scene.chain?chainCottage:scene.wide?wideCottage:cottage;
     ctx.setTransform(ratio,0,0,ratio,0,0);
     if(width*scale<w-.5 || height*scale<h-.5){
@@ -948,7 +1007,8 @@
       ctx.restore();
     }
     ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
-    ctx.drawImage(image,0,0,width,height);
+    if(interior && scene.layered)scenes.paintBase(ctx,scene,reduced.matches);
+    else ctx.drawImage(image,0,0,width,height);
     if(interior)drawInteriorAmbience(place,now);
     else if(!scene.wide)ambience(now);
     let moving=false;
@@ -958,9 +1018,10 @@
       moving=drawRoom(room,now)||moving;
       for(let n=first;n<hits.length;n++)hits[n].place=room;
     }
+    if(interior && scene.layered)scenes.drawVine(ctx,scene,reduced.matches);
     if(mode==='overview' && model)for(const [room,value] of Object.entries(overviewGeometry(scene))){
       const [px,py]=value.mark;
-      ctx.save();ctx.translate(px,py-37);ctx.scale(.85,.85);
+      ctx.save();ctx.translate(px,py-37);const factor=scene.layered?Math.min(2.5,.82/scale):.85;ctx.scale(factor,factor);
       rectangleLabel(places[room].name,0,0,'#3e4e40',true);ctx.restore();
     }
     ctx.restore();
@@ -1034,12 +1095,21 @@
         }
       }
     }
-    const departure=travel?.departure;
-    if(!transition && !reduced.matches && departure && (end.mode==='overview' || departure.from===end.place)){
-      const gate=gateFor(end,departure.from,departure.to);
-      const [x,y]=gate?gatePosition(gate):projectFloor(departure.from,end,...departure.point);
-      const focus=frameScene(end,w,h,end.scale*1.13,x,y);
-      camera=cameraBetween(end,focus,clamp((now-departure.start)/(departure.duration*.75),0,1),w,h);
+    const crossing=[travel?.arrival,travel?.departure].find(step=>step?.from===end.place);
+    if(!transition && !reduced.matches && crossing){
+      const gate=gateFor(end,crossing.from,crossing.to);
+      const elapsed=clamp((now-crossing.start)/crossing.duration,0,1);
+      let [x,y]=gate?gatePosition(gate):projectFloor(crossing.from,end,...crossing.point);
+      if(gate?.path){
+        const t=crossing.arriving?1-elapsed:elapsed;
+        const scaled=t*(gate.path.length-1),i=Math.min(gate.path.length-2,Math.floor(scaled));
+        const [a,b]=gate.path.slice(i,i+2);
+        x=a[0]+(b[0]-a[0])*(scaled-i);
+        y=a[1]+(b[1]-a[1])*(scaled-i);
+      }
+      const focus=frameScene(end,w,h,end.scale*1.04,x,y-95);
+      const weight=crossing.arriving?clamp((1-elapsed)/.25,0,1):clamp(elapsed/.22,0,1);
+      camera=cameraBetween(end,focus,weight,w,h);
     }else camera=end;
     const moving=transition?paintTransition(end,now,ratio,w,h):paintScene(camera,now,ratio,screen);
     if(!transition && !sameScene(end,desiredScene())){frame=requestAnimationFrame(animateCamera);return;}
@@ -1129,9 +1199,12 @@
       const start=sample(role,now);
       trails[role]=makeTrail(nav.route(start.point,dest,pieces(room,next,false)),now,start.face);
     }
+    const removedFromFrame=panel==='frame' && !!framePhoto(currentRoom) &&
+      !(next.frames?next.frames[currentRoom]:next.frame);
     model=next;
     syncFramePhotos();
     render();draw();
+    if(removedFromFrame && !galleryBusy)void loadGallery();
   }
   function schedule(delay) {
     clearTimeout(timer);
@@ -1283,7 +1356,7 @@
     if(overview)overviewView={zoom,panX,panY};
     currentRoom=place;overview=false;
     roomFocusX=model.positions[model.role]===place?
-      projectFloor(place,{mode:'interior',wide:true,chain:chainInteriorReady.has(place)},...anchor(model.role))[0]:null;
+      projectFloor(place,{mode:'interior',wide:true,layered:!!scenes?.plates[place],chain:chainInteriorReady.has(place)},...anchor(model.role))[0]:null;
     zoom=1;panX=panY=0;render();animateCamera();
   }
   async function travelWalk(trip,place,path,face) {
@@ -1309,10 +1382,11 @@
       return false;
     }
     if(!await travelWalk(trip,from,outward,start.face))return false;
-    await roomArtReady[to];
+    await ensureRoomArt(to);
     if(travel!==trip)return false;
-    const stairs=fixtureKey(from,to)==='bedroom-living', duration=reduced.matches?0:stairs?750:500;
-    const avatar=model.avatars[trip.role];
+    const stairs=fixtureKey(from,to)==='bedroom-living', duration=reduced.matches?90:stairs?1150:700;
+    trip.fixture={style:fixtureStyle(from,to),type:model?.stairType || 'solid'};
+    const avatar=wardrobe.resolve(model,trip.role).avatar;
     const standPoint=[nav.center(outward.x),nav.center(outward.y)];
     if(duration){
       trip.departure={from,to,point:exit,standPoint,avatar,role:trip.role,start:performance.now(),duration};
@@ -1324,7 +1398,7 @@
         travel!==trip || model.positions[trip.role]!==to)return false;
     const landing=[nav.center(spawn.x),nav.center(spawn.y)];
     if(duration){
-      const delay=205;
+      const delay=reduced.matches?0:205;
       trip.arrival={from:to,to:from,point:entry,standPoint:landing,avatar,role:trip.role,arriving:true,
         start:performance.now()+delay,duration};
       showRoom(to);
@@ -1345,13 +1419,13 @@
     if(dirtyEditor() && !await leaveChoice())return;
     const role=model.role, from=model.positions[role];
     ++intent;closePanel();notice='';floorMark=null;
-    if(from===place && !overview){showRoom(place);return;}
+    if(from===place && !overview){await ensureRoomArt(place);showRoom(place);return;}
     motion=null;clearTimeout(arrivalTimer);
     const trip={role,destination:place};
     travel=trip;
     render();
     try {
-      await roomArtReady[from];
+      await ensureRoomArt(from);
       if(travel!==trip)return;
       if(overview)showRoom(from);
       const fromIndex=roomOrder.indexOf(from),endIndex=roomOrder.indexOf(place);
@@ -1637,7 +1711,7 @@
       const bouquet=model.bouquet;
       if(bouquet?.step==='leave'){
         drawer.append(el('p',memberName(bouquet.by)+'摘了一束花，放在卧室床头。'));
-        if(bouquet.by===model.role)command(drawer,'撤回未领取的花束','withdraw-flowers');
+        if(bouquet.by===model.role && model.relayVersion)command(drawer,'撤回未领取的花束','withdraw-flowers');
         if(bouquet.by!==model.role && currentRoom==='bedroom')command(drawer,'收下花束','keep');
         else if(currentRoom==='balcony')addButton(drawer,'去卧室看看',false,{room:'bedroom'});
       } else if(currentRoom==='balcony'){
@@ -1683,7 +1757,15 @@
       const choices=el('div',undefined,'house-fixture-picks');
       choices.setAttribute('role','group');
       choices.setAttribute('aria-label',name);
-      section.append(el('strong',name),choices);
+      section.append(el('strong',name));
+      if(key==='bedroom-living'){
+        const types=el('div',undefined,'house-fixture-picks');
+        types.setAttribute('role','group');types.setAttribute('aria-label','楼梯结构');
+        for(const [type,label] of [['solid','实芯侧板'],['open','开放踏板']])
+          addButton(types,label,(model.stairType || 'solid')===type,{fixture:key,stairType:type});
+        section.append(types);
+      }
+      section.append(choices);
       for(const [finish,label] of Object.entries(fixtureFinishes)){
         const button=addButton(choices,label,(model.fixtures?.[key] || 'oak')===finish,{fixture:key,fixtureStyle:finish});
         button.prepend(el('i',undefined,'house-fixture-swatch'));
@@ -1758,8 +1840,7 @@
     choices.dataset.tab=wardrobeTab;
     if(wardrobeTab==='base'){
       styles.forEach((label,avatar)=>{
-        if((avatar%2===0)===(model.role===model.boyRole))
-          thumb(addButton(choices,label,wardrobeDraft.avatar===avatar,{wardrobeBase:String(avatar)}),'person',avatar,3,2);
+        thumb(addButton(choices,label,wardrobeDraft.avatar===avatar,{wardrobeBase:String(avatar)}),'person',avatar,3,2);
       });
     }else if(['hair','face'].includes(wardrobeTab)){
       const selected=wardrobeDraft.features[wardrobeTab];
@@ -1830,7 +1911,8 @@
     }else if(data.command==='wardrobe-reset'){
       wardrobeDraft=savedOutfit();
     }else if(data.command==='wardrobe-save'){
-      const payload={action:'outfit',...draft,outfit:wardrobe.project(draft.garments)};
+      const legacyAvatar=(draft.avatar%2===0)===(model.role===model.boyRole)?draft.avatar:model.avatars[model.role];
+      const payload={action:'outfit',...draft,avatar:legacyAvatar,bodyAvatar:draft.avatar,outfit:wardrobe.project(draft.garments)};
       if(await update(payload) && wardrobeDraft===draft){
         recordDraft(true);closePanel();render();draw();
       }
@@ -1839,6 +1921,8 @@
     renderWardrobe();
   }
   function renderLayout() {
+    if(nav.layoutIssues(draft.place,draft.base).size)
+      drawer.append(el('p','旧布置里有家具挡路。可以保留现状，也可以挪动家具腾出空间。','house-placement-hint'));
     const placed=el('div',undefined,'house-strip');
     for(const [key,[id]] of Object.entries(draft.items)){
       addButton(placed,furnitureName(id),selected===key,{placed:key});
@@ -1995,10 +2079,11 @@
     else recipe.items.forEach((item,i)=>sprite(kitchenArt,item,3,3,x+(i-.5)*size*.24,top,size*.26));
   }
   function renderCook() {
+    loadKitchenArt();
     const meal=model.supper, prepared=meal?.step==='prepare';
     const canCook=prepared && meal.by!==model.role;
     if(prepared && kitchenDraft?.meal!==meal.id){
-      kitchenDraft=canCook && meal.phase==='cooking'?resumeCooking(meal):null;
+      kitchenDraft=canCook && (meal.phase==='cooking' || !model.relayVersion)?resumeCooking(meal):null;
     }else if(!prepared && kitchenDraft?.meal){
       try{localStorage.removeItem(progressKey(kitchenDraft.meal));}catch{}
       kitchenDraft=null;
@@ -2057,7 +2142,7 @@
       station.append(plate);
       if(prepared){
         if(canCook)command(station,'接锅继续做','cook-claim');
-        else if(meal.phase!=='cooking')command(station,'撤回备料','cook-withdraw');
+        else if(meal.phase!=='cooking' && model.relayVersion)command(station,'撤回备料','cook-withdraw');
         return;
       }
     }
@@ -2226,6 +2311,9 @@
     if(data.room){await visit(data.room);return;}
     if(writing || travel)return;
     if(panel==='wardrobe'){await changeWardrobe(data);return;}
+    if(data.fixture && data.stairType && panel==='fixtures'){
+      await update({action:'fixture',fixture:data.fixture,type:data.stairType});return;
+    }
     if(data.fixture && data.fixtureStyle && panel==='fixtures'){
       await update({action:'fixture',fixture:data.fixture,finish:data.fixtureStyle});return;
     }
@@ -2593,27 +2681,34 @@
       image.src=src;
     });
   }
-  void loadSceneArt(chainCottage,'home-chain-overview.webp').then(async loaded=>{
-    chainOverviewReady=loaded;
-    if(!loaded)wideOverviewReady=await loadSceneArt(wideCottage,'home-wide-overview.webp');
-    overviewSettled=true;
-    openingState();draw();
-  });
-  const paneledDoorReady=loadSceneArt(wideRoomImages.bedroom,'home-wide-bedroom.webp');
-  for(const place of roomOrder){
-    roomArtReady[place]=(async()=>{
-      const chain=place!=='kitchen' && await loadSceneArt(chainRoomImages[place],'home-chain-'+place+'.webp');
-      if(chain)chainInteriorReady.add(place);
-      else if(place!=='terrace'){
-        const wide=place==='bedroom'?await paneledDoorReady:
-          await loadSceneArt(wideRoomImages[place],'home-wide-'+place+'.webp');
-        if(wide)wideInteriorReady.add(place);
-        else if(await loadSceneArt(roomImages[place],'home-room-'+place+'.webp'))interiorReady.add(place);
+  async function openArt(){
+    portraitReady=!!scenes && await loadSceneArt(portraitCottage,'home-portrait-overview.webp');
+    if(!portraitReady){
+      chainOverviewReady=await loadSceneArt(chainCottage,'home-chain-overview.webp');
+      if(!chainOverviewReady)wideOverviewReady=await loadSceneArt(wideCottage,'home-wide-overview.webp');
+    }
+    overviewSettled=true;openingState();draw();
+  }
+  function ensureRoomArt(place){
+    if(roomArtReady[place])return roomArtReady[place];
+    return roomArtReady[place]=(async()=>{
+      try{
+        await scenes.loadRoom(place);
+      }catch{
+        const chain=place!=='kitchen' && await loadSceneArt(chainRoomImages[place],'home-chain-'+place+'.webp');
+        if(chain)chainInteriorReady.add(place);
+        else if(place!=='terrace'){
+          if(await loadSceneArt(wideRoomImages[place],'home-wide-'+place+'.webp'))wideInteriorReady.add(place);
+          else if(await loadSceneArt(roomImages[place],'home-room-'+place+'.webp'))interiorReady.add(place);
+        }
+        if(!chainInteriorReady.has(place) && !wideInteriorReady.has(place) && !interiorReady.has(place))
+          delete roomArtReady[place];
       }
       if(active && !overview && currentRoom===place && !transition)animateCamera();
       else draw();
     })();
   }
+  void openArt();
   if(window.ResizeObserver)new ResizeObserver(()=>{
     house.style.setProperty('--editing-inset',(controls.offsetHeight+16)+'px');
   }).observe(controls);

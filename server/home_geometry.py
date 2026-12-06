@@ -8,7 +8,8 @@ PIECES = CATALOG['pieces']
 
 def placements(state, place, defaults):
     if place in state.get('decor', {}):
-        return state['decor'][place]
+        # Legacy grid writes update existing entries in place. Keep the comparison snapshot independent.
+        return {key: list(piece) for key, piece in state['decor'][place].items()}
     layout = {**defaults[place], **state.get('furniture', {}).get(place, {})}
     return {key: [item[0], 78 + 113 * item[1], 82 + 102 * item[2],
                   state.get('flips', {}).get(place, {}).get(key, False)]

@@ -23,7 +23,7 @@ window.HomeWardrobe = (() => {
       if(Number.isInteger(index) && catalog[slot][index])garments[slot]=catalog[slot][index][0];
     }
     Object.assign(garments,model.garments?.[role]);
-    return {avatar:model.avatars[role], garments, features:{...features(),...model.features?.[role]}};
+    return {avatar:model.bodyAvatars?.[role]??model.avatars[role], garments, features:{...features(),...model.features?.[role]}};
   }
   function project(garments) {
     return Object.fromEntries(Object.entries(legacyKeys).map(([slot,legacy])=>{
@@ -32,7 +32,7 @@ window.HomeWardrobe = (() => {
     }));
   }
   // Pivots refer to the cropped, painted patterns packed in home-tailoring.webp.
-  const frames = {"shoe0-0":[2,2,130,256],"shoe0-1":[136,2,130,256],"trim0":[270,2,256,256],"shoe1-1":[530,2,130,256],"shoe2-0":[664,2,130,256],"trim2":[2,262,256,256],"hat3":[262,262,255,256],"shoe3-0":[521,262,130,256],"shoe3-1":[655,262,115,256],"trim3":[774,262,243,256],"shoe1-0":[2,522,130,255],"shoe2-1":[136,522,130,252],"hat2":[270,522,255,244],"hat0":[529,522,256,242],"coat3":[789,522,170,238],"hat1":[2,781,256,237],"coat1":[262,781,188,231],"body4":[454,781,155,230],"coat2":[613,781,148,228],"coat0":[765,781,152,226],"sleeve0":[921,781,75,178],"sleeve3":[2,1022,76,178],"sleeve2":[82,1022,76,171],"bag":[162,1022,163,132],"body2":[329,1022,100,112],"body3":[433,1022,94,107],"body0":[531,1022,79,95],"skirt1":[614,1022,124,92],"leg2":[742,1022,42,86],"leg0":[788,1022,42,83],"skirt5":[834,1022,114,76],"leg4":[952,1022,39,73],"arm1":[2,1204,39,72],"arm4":[45,1204,37,72],"arm0":[86,1204,41,71],"arm2":[131,1204,32,68],"skirt3":[167,1204,118,68],"arm3":[289,1204,38,65],"arm5":[331,1204,38,63],"body5":[373,1204,71,58],"body1":[448,1204,60,49],"foot0":[512,1204,50,42],"foot1":[566,1204,42,41],"foot5":[612,1204,47,37],"foot2":[663,1204,53,35],"foot3":[720,1204,44,35],"foot4":[768,1204,54,33]};
+  const frames = {"trim0":[2,2,256,256],"trim2":[262,2,256,256],"hat3":[522,2,255,256],"trim3":[2,262,243,256],"hat2":[249,262,255,244],"hat0":[508,262,256,242],"coat3":[768,262,170,238],"hat1":[2,522,256,237],"coat1":[262,522,188,231],"body4":[454,522,155,230],"coat2":[613,522,148,228],"coat0":[765,522,152,226],"shoe1-0":[2,763,146,209],"shoe1-1":[152,763,142,209],"shoe2-0":[298,763,131,209],"shoe2-1":[433,763,159,209],"shoe3-0":[596,763,124,202],"shoe3-1":[724,763,124,202],"shoe0-0":[852,763,140,201],"shoe0-1":[2,976,121,201],"sleeve0":[127,976,75,178],"sleeve3":[206,976,76,178],"sleeve2":[286,976,76,171],"bag":[366,976,163,132],"body2":[533,976,100,112],"body3":[637,976,94,107],"body0":[735,976,79,95],"skirt1":[818,976,124,92],"leg2":[946,976,42,86],"leg0":[2,1181,42,83],"skirt5":[48,1181,114,76],"leg4":[166,1181,39,73],"arm1":[209,1181,39,72],"arm4":[252,1181,37,72],"arm0":[293,1181,41,71],"arm2":[338,1181,32,68],"skirt3":[374,1181,118,68],"arm3":[496,1181,38,65],"arm5":[538,1181,38,63],"body5":[580,1181,71,58],"body1":[655,1181,60,49],"foot0":[719,1181,49,34],"foot1":[772,1181,45,34],"foot3":[821,1181,46,32],"foot5":[871,1181,47,32],"foot4":[922,1181,52,31],"foot2":[2,1268,51,30]};
   const sources = {};
   let onLoad=()=>{};
   function sheet(name) {
@@ -40,7 +40,7 @@ window.HomeWardrobe = (() => {
       const image=new Image();
       sources[name]=image;
       image.onload=()=>onLoad();
-      image.onerror=()=>{image.failedAt=Date.now();};
+      image.onerror=()=>{image.failedAt=Date.now();onLoad();};
       image.src='home-'+name+'.webp';
     }
     const image=sources[name];
@@ -80,10 +80,10 @@ window.HomeWardrobe = (() => {
     const hipY=seated?-23:-35, shoulderY=hipY-(small?23:24);
     const torsoWidth=small?18:21;
     const sides=[-1,1].map((side,i)=>{
-      const swing=gait*side;
+      const swing=gait*side*(pose==='down'?-1:1);
       const hip=[side*(small?3.7:4.5),hipY];
       const ankle=[side*4.8+(seated?8+i:7*swing),-3.7-(stairs?Math.max(0,swing)*9:Math.max(0,swing)*2.8)];
-      const knee=[(hip[0]+ankle[0])/2+(seated?7:stairs?Math.abs(swing)*4:Math.max(0,swing)*2),seated?-20:(hipY+ankle[1])/2-1];
+      const knee=[(hip[0]+ankle[0])/2+(seated?7:stairs?Math.abs(swing)*4:Math.max(0,swing)*2),seated?-20:(hipY+ankle[1])/2-(pose==='down'?3:1)];
       const shoulder=[side*torsoWidth*.39,shoulderY+.8];
       const elbow=[shoulder[0]+side*2.8-swing*2.6,shoulderY+(seated?9.3:11.3)];
       const hand=[elbow[0]+(seated?5:side*.8)-swing*3.1,elbow[1]+(seated?4.8:9)];
@@ -106,7 +106,13 @@ window.HomeWardrobe = (() => {
     }
   }
   function leg(ctx,l,a,bottom,full) {
-    skinLimb(ctx,l.hip,l.knee,5.1);skinLimb(ctx,l.knee,l.ankle,4.2);
+    const [hx,hy]=l.hip, [kx,ky]=l.knee, [ax,ay]=l.ankle;
+    const skin=ctx.createLinearGradient(kx-3,0,kx+3,0);
+    skin.addColorStop(0,'#dea989');skin.addColorStop(.4,'#f7d0b0');skin.addColorStop(1,'#edbd99');
+    shape(ctx,`M ${hx-3.5} ${hy} Q ${hx-4} ${(hy+ky)*.5} ${kx-2.5} ${ky}
+      C ${kx-3} ${ky+4} ${ax-1.6} ${ay-2} ${ax-1.7} ${ay+.7}
+      Q ${ax} ${ay+2} ${ax+2} ${ay+.5} Q ${ax+1.8} ${ay-3} ${kx+2.7} ${ky+2}
+      Q ${kx+2.9} ${ky-.5} ${kx+2.5} ${ky-2} Q ${hx+3.4} ${hy+7} ${hx+3.5} ${hy} Z`,skin,'#ba9075',.28);
     let key=null, shorts=false, color='#465977';
     if(full==='indigo-overalls')color='#52637b';
     else if(bottom==='default' && a%2===0)key='leg'+a;
@@ -127,7 +133,11 @@ window.HomeWardrobe = (() => {
     if(pose==='up'||pose==='down')ctx.rotate(l.side*stride*.13);
     const index=catalog.shoes.findIndex(([id])=>id===shoes);
     if(shoes===null){ellipse(ctx,.9,1.5,3.3,2,'#efbf99');ctx.restore();return;}
-    const boot=index===1||index===2,h=boot?11:7.8,w=index<0?10.9:10.2;
+    if(index<0 && !['sleep','sit'].includes(pose)){
+      shape(ctx,'M -2.28 -3 Q 0 -3.7 2.2 -3 L 2 1.2 Q 0 2 -2.25 1.2 Z','#f6e5cc','#c5ab90',.27);
+      line(ctx,[-2.2,-2.45],[2.13,-2.45],'#d6bb9d',.32);
+    }
+    const boot=index===1||index===2,h=boot?11:index<0?6.3:7.8,w=index<0?10.9:10.2;
     const key=index<0?'foot'+a:'shoe'+index+'-'+Number((l.side*side)>0);
     if(!texture(ctx,key,-w*.48,3.7-h,w,h,0,1,side<0)){
       shape(ctx,'M -3 -4 Q 0 -5 2 -3 L 3 0 Q 7 0 6 2 Q 4 4 -3 3 Z','#887461');
@@ -186,6 +196,18 @@ window.HomeWardrobe = (() => {
   function draw(ctx,look,x,y,size,pose='idle',direction=1,stride=0){
     const a=look.avatar||0, g={...defaults(),...look.garments};
     for(const [slot,id] of Object.entries(g))if(id!==null&&id!=='default'&&!catalog[slot].some(([style])=>style===id))g[slot]='default';
+    // If an entire sheet is unavailable, fall back as a unit to the original artwork
+    // for this body. Keep the actual outfit intact so retry or reload can restore it.
+    if(sources['head-layers']?.failedAt || sources.tailoring?.failedAt){
+      const old=sheet(['sit','sleep'].includes(pose)?'seated':'people');
+      if(old){
+        const w=old.naturalWidth/3,h=old.naturalHeight/2;
+        ctx.save();ctx.translate(x,y);ctx.scale(direction,1);
+        if(pose==='sleep'){ctx.translate(size*.35,0);ctx.rotate(-1.34);}
+        ctx.drawImage(old,a%3*w,Math.floor(a/3)*h,w,h,-size/2,-size,size,size);
+        ctx.restore();return;
+      }
+    }
     const full=g.dress==='default'?null:g.dress;
     const rig=joints(a,pose,stride), {hipY,shoulderY,torsoWidth:w}=rig;
     ctx.save();ctx.translate(x,y);ctx.scale(direction*size/100,size/100);
@@ -218,7 +240,7 @@ window.HomeWardrobe = (() => {
       ctx.restore();
     }else if(g.top!==null){
       const i=catalog.top.findIndex(([id])=>id===g.top);
-      const width=w*(i===1?.92:1.16),height=i<0&&a===1?21:27;
+      const width=w*(i===1?.92:1.16),height=i<0&&a===1?24:27;
       if(!texture(ctx,i<0?'body'+a:'coat'+i,-width*.49,shoulderY-1.2,width,height)){
         shape(ctx,`M -6 ${shoulderY} Q 0 ${shoulderY+3} 6 ${shoulderY} L ${w*.52} ${hipY+2} Q 0 ${hipY+4} ${-w*.52} ${hipY+2} Z`,'#93a3b4');
       }
