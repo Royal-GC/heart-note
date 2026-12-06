@@ -808,7 +808,7 @@
         seat=actor.seat?seats.find(p=>p.key===actor.seat):
           [...seats].sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0];
       }
-      objects.push({role,...pos,x,y,type:'actor',actor,seat,depth:(seat?seat.depth:local(x,y)[1])+.3});
+      objects.push({role,...pos,x,y,type:'actor',actor,seat,depth:(seat?seat.depth:local(x,y)[1])+.3+(seat && role==='2'?.015:0)});
     }
     for(const seat of seats){
       if(objects.some(obj=>obj.seat===seat))objects.push({...seat,type:'front',depth:seat.depth+.5});
@@ -872,13 +872,21 @@
         const seatBase=seated?local(seated.x,seated.y):[x,y];
         const seatsForPiece=seated?catalog[seated.id].seats:[];
         const offset=seatsForPiece.length?seatsForPiece[seatsForPiece.length===1?0:Number(obj.role)-1]:[0,0];
+        const bedRest=pose==='sleep' && seated && catalog[seated.id].rest;
+        const bedFlip=seated?.flip?-1:1;
         const px=seated?seatBase[0]+offset[0]*pieceSize(seated.id)*spriteScale*(seated.flip?-1:1):x;
-        const py=seated?seatBase[1]-offset[1]*pieceSize(seated.id)*spriteScale:y;
+        const py=seated?seatBase[1]+3-offset[1]*pieceSize(seated.id)*spriteScale:y;
         actorPoints[obj.role]=[px,py];
         ctx.save();ctx.translate(px,py);
         const away=obj.role!==model.role && !model.online?.includes(obj.role);
         if(away) ctx.globalAlpha=.64;
-        ctx.fillStyle='#533f572d';ctx.beginPath();ctx.ellipse(0,1,10,3.5,0,0,Math.PI*2);ctx.fill();
+        const size=bedRest?pieceSize(seated.id)*spriteScale*bedRest.scale:
+          (seated?(detailed?56:47):standingSize(drawingCamera))*spriteScale;
+        ctx.save();
+        if(bedRest)ctx.rotate(bedRest.slope*bedFlip);
+        ctx.fillStyle=bedRest?'#67493838':'#533f572d';ctx.beginPath();
+        ctx.ellipse(0,1,bedRest?size*.39:10,bedRest?size*.049:3.5,0,0,Math.PI*2);ctx.fill();
+        ctx.restore();
         const stride=reduced.matches?0:Math.sin(now/74), bounce=obj.moving?Math.abs(stride):0;
         const bob=reduced.matches?0:obj.moving?-bounce*3:Math.sin(now/620+Number(obj.role))*.55;
         if(obj.moving && !reduced.matches && bounce<.56){
@@ -889,12 +897,14 @@
         if(obj.moving && !reduced.matches){
           ctx.rotate(obj.face*.037+stride*.045);ctx.scale(1.025-bounce*.045,.97+bounce*.064);
         }
-        const size=(seated?(detailed?56:47):standingSize(drawingCamera))*spriteScale;
-        wardrobe.draw(ctx,wardrobe.resolve(model,obj.role),0,2+bob,size,pose,obj.face<0?-1:1,obj.moving?stride:0);
+        if(bedRest)ctx.rotate(bedRest.slope*bedFlip);
+        const facing=bedRest?bedRest.facing*bedFlip:seated?-bedFlip:(obj.face<0?-1:1);
+        wardrobe.draw(ctx,wardrobe.resolve(model,obj.role),0,bedRest?0:2+bob,size,pose,facing,obj.moving?stride:0);
         ctx.restore();
         if(detailed) {
           const label=pose==='sleep'?' · zZ':pose==='wave'?' · ♡':'';
-          ctx.translate(seated?(obj.role==='1'?-5:5):0,-size*(seated?.90:1));
+          ctx.translate(bedRest?bedRest.facing*bedFlip*(-size*.22):seated?(obj.role==='1'?-5:5):0,
+            -size*(bedRest?.56:seated?.90:1));
           ctx.scale(.54*spriteScale,.54*spriteScale);rectangleLabel(memberName(obj.role)+label,0,0);
         }
         ctx.restore();
@@ -1793,7 +1803,7 @@
     if(!context)return;
     const animated=['walk','up','down'].includes(previewPose) && !reduced.matches;
     const stride=animated?Math.sin(performance.now()/200):reduced.matches?.65:0;
-    const x=preview.width/2,y=preview.height*.89,size=preview.height*.75;
+    const x=preview.width/2,y=preview.height*(previewPose==='sleep'?.68:.89),size=preview.height*.75;
     context.clearRect(0,0,preview.width,preview.height);
     context.fillStyle='#553e322d';
     context.beginPath();context.ellipse(x,y+2,size*(previewPose==='sleep'?.43:.14),size*.028,0,0,Math.PI*2);context.fill();

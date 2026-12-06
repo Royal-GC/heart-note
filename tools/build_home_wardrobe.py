@@ -36,7 +36,14 @@ def build_heads():
      return m.filter(ImageFilter.GaussianBlur(.45))
     def cut(im,m):
      out=im.copy();out.putalpha(ImageChops.multiply(out.getchannel('A'),m));return out
-    atlas=Image.new('RGBA',(6*210,3*213))
+    # Coordinates reference the 360 px source portraits. A new face tile supplies
+    # closed lids and retains each face's own lashes, cheek colour and jaw.
+    eye_centres = [
+        [(176,104,12,12),(216,98,9,13)], [(182,97,13,12),(225,89,9,13)],
+        [(178,102,13,12),(219,96,10,13)], [(190,102,12,12),(231,93,10,12)],
+        [(180,105,14,13),(219,100,9,13)], [(184,105,12,13),(225,99,10,13)],
+    ]
+    atlas=Image.new('RGBA',(6*210,5*213))
     for k in range(6):
      x=k%3*360;y=k//3*360
      head=cut(image.crop((x,y,x+360,y+360)),mask(heads[k]))
@@ -69,7 +76,32 @@ def build_heads():
                             (130,203),(123,207),(118,203),(111,198),(112,181),(115,155)]))
        hair.alpha_composite(braid)
       hair.alpha_composite(bob,(11,4) if k==3 else (8,12))
-     for row,part in enumerate([hair,cut(head,fm),cut(head,om)]):
+     face = cut(head, fm)
+     sleeping = face.copy()
+     for ex, ey, rx, ry in eye_centres[k]:
+      soft = Image.new('L', head.size)
+      ImageDraw.Draw(soft).ellipse((ex-rx-2,ey-ry-2,ex+rx+2,ey+ry+2), fill=255)
+      soft = soft.filter(ImageFilter.GaussianBlur(1.1))
+      # A soft glaze fills the socket. The lid rises towards the temple in this view.
+      skin = (250, 216, 187, 255)
+      sleeping.paste(Image.new('RGBA',head.size,skin),(0,0),soft)
+      ink = ImageDraw.Draw(sleeping)
+      ink.line([(ex-rx+1,ey),(ex-rx//2,ey+2),(ex,ey+3),(ex+rx//2,ey+2),(ex+rx-1,ey-1)],fill=(98,69,58,255),width=2)
+      ink.line([(ex+rx-3,ey+1),(ex+rx,ey-2)],fill=(116,77,60,255),width=1)
+     sleeping.putalpha(face.getchannel('A'))
+     # Hair on the pillow. The long braid lies along the mattress instead of
+     # hanging through it. Upper and lower sections share a pin at the nape.
+     resting_hair = hair.copy()
+     if k == 3:
+      strand = hair.crop((104,143,153,213))
+      erase = ImageDraw.Draw(resting_hair)
+      erase.rectangle((104,143,153,213), fill=(0,0,0,0))
+      strand = strand.rotate(63, Image.Resampling.BICUBIC, expand=True)
+      resting_hair.alpha_composite(strand,(113,117))
+     layers = [hair,face,cut(head,om),sleeping]
+     if k == 3:
+      layers.append(resting_hair)
+     for row,part in enumerate(layers):
       atlas.paste(part.crop((78,0,288,213)),(k*210,row*213))
     atlas.save(web/'home-head-layers.webp',lossless=True,method=6)
 

@@ -58,6 +58,13 @@ async function run() {
     assert.equal(await p.locator('[data-wardrobe-item=rose-cape]').getAttribute('aria-pressed'),'true');
     await item('mist-jacket');await command('wardrobe-reset');
     assert.equal(await p.locator('[data-wardrobe-item=rose-cape]').getAttribute('aria-pressed'),'true');
+    await q.locator('[data-command=wardrobe]').tap();
+    await q.locator('[data-wardrobe-tab=base]').tap();
+    await q.locator('[data-wardrobe-base="0"]').tap();
+    await q.locator('[data-wardrobe-tab=dress]').tap();
+    await q.locator('[data-wardrobe-item=daisy-dress]').tap();
+    await q.locator('[data-command=wardrobe-save]').tap();
+    await q.locator('.wardrobe-closet').waitFor({state:'hidden'});
     await q.locator('[data-room=living]').tap();
     await q.waitForFunction(()=>document.querySelector('.house-room-name h2')?.textContent==='客厅' &&
       !document.querySelector('[data-command=overview]').disabled);
@@ -75,8 +82,8 @@ async function run() {
       const chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);
       const finish=new Promise(r=>{recorder.onstop=r;});
       recorder.start();let frame=0;
-      const poses=['walk','sit','up','down'];
-      while(frame<64) {
+      const poses=['walk','sit','sleep','up','down'];
+      while(frame<poses.length*16) {
         const pose=poses[Math.floor(frame/16)];
         const select=document.querySelector('.wardrobe-playback select');
         if(select.value!==pose){select.value=pose;select.dispatchEvent(new Event('change',{bubbles:true}));}
@@ -113,6 +120,30 @@ async function run() {
       },avatar);
       await fs.writeFile(path.join(out,'wardrobe-matrix-'+(avatar+1)+'.webp'),Buffer.from(data,'base64'));
     }
+    await p.locator('.wardrobe-playback select').selectOption('sleep');
+    await p.screenshot({path:path.join(out,'wardrobe-side-fit.png')});
+    const sideSamples=await p.evaluate(()=>{
+      const w=window.HomeWardrobe;
+      const samples=Object.entries(w.catalog).flatMap(([slot,items])=>items.map(([id,name])=>({slot,id,name})));
+      const canvas=document.createElement('canvas');
+      canvas.width=1040;canvas.height=50+samples.length*108;
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#fcf7ed';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle='#503f31';ctx.font='16px sans-serif';
+      ctx.fillText('侧卧版型',12,26);
+      for(let k=0;k<4;k++)ctx.fillText('体型 '+(1+Math.floor(k/2))+' · '+(k%2?'向左':'向右'),150+235*k,26);
+      samples.forEach(({slot,id,name},j)=>{
+        const y=50+j*108;
+        if(j%2===0){ctx.fillStyle='#f1e7d9';ctx.fillRect(0,y,1040,108);}
+        ctx.fillStyle='#503f31';ctx.fillText(name,10,y+49);
+        for(const a of [0,1])for(const [k,dir] of [1,-1].entries()){
+          const look={avatar:a,features:w.features(),garments:{...w.defaults(),[slot]:id}};
+          w.draw(ctx,look,224+(2*a+k)*232,y+85,183,'sleep',dir);
+        }
+      });
+      return canvas.toDataURL('image/webp',.94).split(',')[1];
+    });
+    await fs.writeFile(path.join(out,'wardrobe-side-patterns.webp'),Buffer.from(sideSamples,'base64'));
     const originals=await p.evaluate(()=>{
       const w=window.HomeWardrobe, canvas=document.createElement('canvas');
       canvas.width=840;canvas.height=350;const ctx=canvas.getContext('2d');
@@ -138,10 +169,11 @@ async function run() {
     assert.equal((await state(p)).garments['1'].top,'rose-cape');
     await command('close');
     await p.evaluate(()=>{
-      window.wornPoses=new Set();
+      window.wornPoses=new Set();window.paintedRest={};
       const original=window.HomeWardrobe.draw;
       window.HomeWardrobe.draw=function(ctx,look,x,y,size,pose,...rest){
         if(look.avatar===5 && look.garments.top==='rose-cape')window.wornPoses.add(pose);
+        if(pose==='sit'||pose==='sleep')window.paintedRest[look.avatar]={pose,time:performance.now()};
         return original(ctx,look,x,y,size,pose,...rest);
       };
     });
@@ -162,10 +194,39 @@ async function run() {
     }
     await visit(p,'living','客厅');await rest(p);await waitPose('1','sit');
     await rest(q);await waitPose('2','sit');
+    async function waitForBothDrawn(pose){
+      await p.waitForFunction(pose=>[0,5].every(body=>{
+        const frame=window.paintedRest[body];
+        return frame?.pose===pose && performance.now()-frame.time<900;
+      }),pose);
+    }
+    await waitForBothDrawn('sit');
     await p.screenshot({path:path.join(out,'wardrobe-sofa.png')});
     await visit(p,'kitchen','厨房');await visit(p,'living','客厅');
     await visit(p,'bedroom','卧室');await rest(p);await waitPose('1','sleep');
+    await visit(q,'bedroom','卧室');await rest(q);await waitPose('2','sleep');
+    const both=await state(p);
+    assert.equal(both.actors['1'].seat,both.actors['2'].seat);
+    assert.deepEqual(both.bodyAvatars,{'1':5,'2':0});
+    assert.equal(both.garments['2'].dress,'daisy-dress');
+    await waitForBothDrawn('sleep');
     await p.screenshot({path:path.join(out,'wardrobe-bed.png')});
+    async function recheckRestingFurniture({flip=false, item, file}) {
+      await command('decorate');
+      await p.locator('[data-placed=seat]').tap();
+      if(item){await command('catalog');await p.locator('[data-item='+item+']').tap();}
+      if(flip)await command('flip');
+      await command('save');
+      await p.locator('[data-command=save]').waitFor({state:'hidden'});
+      await waitPose('1','idle');await waitPose('2','idle');
+      await p.evaluate(()=>{window.paintedRest={};});
+      await rest(p);await waitPose('1','sleep');
+      await rest(q);await waitPose('2','sleep');
+      await waitForBothDrawn('sleep');
+      await p.screenshot({path:path.join(out,file)});
+    }
+    await recheckRestingFurniture({flip:true,file:'wardrobe-bed-flipped.png'});
+    await recheckRestingFurniture({flip:true,item:'daybed',file:'wardrobe-daybed.png'});
     await visit(p,'living','客厅');
     const inRoomPoses=await p.evaluate(()=>Array.from(window.wornPoses));
     for(const pose of ['walk','sit','sleep','up','down'])assert.ok(inRoomPoses.includes(pose),pose+' not painted');
