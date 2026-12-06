@@ -7,7 +7,7 @@ const {chromium}=require('playwright');
 const url='http://127.0.0.1:'+Number(process.argv[2]||18333)+'/heart-note/';
 const dest=process.argv[3]||path.join(__dirname,'../docs/home-evidence');
 const rooms={living:'客厅',kitchen:'厨房',balcony:'后花园',bedroom:'卧室',terrace:'阳台'};
-async function open(browser,width,height,{fallback=false,reduce=true}={}){
+async function open(browser,width,height,{fallback=false,reduce=true,finish=null}={}){
   const ctx=await browser.newContext({viewport:{width,height},hasTouch:true,isMobile:true,reducedMotion:reduce?'reduce':'no-preference'});
   const page=await ctx.newPage();
   const errors=[];
@@ -15,7 +15,12 @@ async function open(browser,width,height,{fallback=false,reduce=true}={}){
   page.setDefaultTimeout(22000);
   const a=await (await ctx.request.post(url+'api/rooms',{data:{}})).json();
   const peer=await (await ctx.request.post(url+'api/join',{data:{invite:a.invite}})).json();
-  if(fallback)await page.route('**/home-layer-vine.webp',r=>r.abort());
+  if(finish){
+    const applied=await ctx.request.post(url+'api/home?scene=2',{headers:{Authorization:'Bearer '+a.token},
+      data:{action:'fixture',fixture:'bedroom-living',finish}});
+    assert(applied.ok(),'set the saved finish before loading room art');
+  }
+  if(fallback)await page.route('**/'+fallback,r=>r.abort());
   await page.addInitScript(()=>{
     window.roomLabels={};
     const fill=CanvasRenderingContext2D.prototype.fillText;
@@ -76,7 +81,7 @@ async function transitions(browser){
           if(gate.opening)faces.set(gate,from+'-'+to);
         }
       }
-      window.fixtureTrace={frames:{},types:[],capture:null,doorFace:null};
+      window.fixtureTrace={frames:{},types:[],finishes:[],capture:null,doorFace:null};
       HeartScenes.doorLayer=function(c,g,style,amount,part){
         if(part==='back' && amount>0 && amount<1){
           const frame=Math.round(amount*11);
@@ -94,6 +99,7 @@ async function transitions(browser){
         if(front && footOnStair.get(c)){
           footOnStair.delete(c);
           fixtureTrace.types.push(stair.open?'open':'solid');
+          fixtureTrace.finishes.push(style);
           if(c.canvas.isConnected && !fixtureTrace.capture && fixtureTrace.types.length>=22){
             queueMicrotask(()=>{if(!fixtureTrace.capture)fixtureTrace.capture=c.canvas.toDataURL('image/png');});
           }
@@ -128,22 +134,29 @@ async function transitions(browser){
     for(const type of ['solid','open']){
       await command('more');await command('fixtures');
       await page.locator('[data-stair-type='+type+']').tap();
-      await page.waitForSelector('[data-stair-type='+type+'][aria-pressed=true]');await command('close');
+      await page.waitForSelector('[data-stair-type='+type+'][aria-pressed=true]');
+      if(type==='open'){
+        const cream='[data-fixture=bedroom-living][data-fixture-style=cream]';
+        await page.locator(cream).tap();await page.waitForSelector(cream+'[aria-pressed=true]');
+      }
+      await command('close');
       for(const target of ['bedroom','living']){
-        await page.evaluate(()=>{fixtureTrace.types=[];fixtureTrace.capture=null;});
+        await page.evaluate(()=>{fixtureTrace.types=[];fixtureTrace.finishes=[];fixtureTrace.capture=null;});
         await page.locator('[data-room='+target+']').tap();
         if(target==='bedroom' && type==='solid'){
           // Both fixtures remain frozen while the peer changes the stored type.
           await page.waitForFunction(()=>fixtureTrace.capture!==null);
           const response=await ctx.request.post(url+'api/home?scene=2',{headers:{Authorization:'Bearer '+peerToken},data:{
-            action:'fixture',fixture:'bedroom-living',type:'open'}});
+            action:'fixture',fixture:'bedroom-living',type:'open',finish:'sage'}});
           assert(response.ok());
         }
         await arrived(page,target);
-        const {types,capture}=await page.evaluate(()=>({types:[...new Set(fixtureTrace.types)],capture:fixtureTrace.capture}));
+        const {types,finishes,capture}=await page.evaluate(()=>({types:[...new Set(fixtureTrace.types)],
+          finishes:[...new Set(fixtureTrace.finishes)],capture:fixtureTrace.capture}));
         assert.deepEqual(types,[type],'frozen on every crossing frame');assert(capture);
+        assert.deepEqual(finishes,[type==='open'?'cream':target==='bedroom'?'oak':'sage'],'finish frozen throughout each crossing');
         await fs.writeFile(path.join(dest,'stair-'+type+'-'+target+'.png'),Buffer.from(capture.split(',')[1],'base64'));
-        console.log(type+' toward '+target+', observed '+types.join('/'));
+        console.log(type+' toward '+target+', observed '+types.join('/')+' '+finishes.join('/'));
         if(type==='solid' && target==='bedroom'){
           // Choose solid again at the upper end to verify its downward direction too.
           await command('more');await command('fixtures');await page.locator('[data-stair-type=solid]').tap();
@@ -157,15 +170,15 @@ async function transitions(browser){
     assert.deepEqual(errors,[],'transition render errors');
   }finally{await ctx.close();}
 }
-async function fallback(browser){
-  const {ctx,page,errors}=await open(browser,360,640,{fallback:true});
+async function fallback(browser,asset,finish){
+  const {ctx,page,errors}=await open(browser,360,640,{fallback:asset,finish});
   try{
     const response=page.waitForResponse(r=>r.url().endsWith('home-chain-living.webp')&&r.ok());
     await page.locator('[data-room=living]').tap();await response;await arrived(page,'living');
     assert(!await page.evaluate(()=>HeartScenes.plates.living));
-    await screen(page,'scene-fallback');
+    if(asset==='home-layer-vine.webp')await screen(page,'scene-fallback');
     assert.deepEqual(errors,[],'fallback render errors');
-    console.log('required layer failure fell back to legacy living set');
+    console.log(asset+' failed: fell back to legacy living set');
   }finally{await ctx.close();}
 }
 (async()=>{
@@ -173,6 +186,9 @@ async function fallback(browser){
   const browser=await chromium.launch({channel:process.platform==='darwin'?'chrome':'chromium',headless:true});
   try{
     if(!process.argv.includes('--transitions'))await Promise.all([[360,640],[390,844],[393,852],[430,932]].map(([w,h])=>viewport(browser,w,h)));
-    await transitions(browser);await fallback(browser);
+    await transitions(browser);
+    for(const asset of ['home-layer-vine.webp','home-door-living-kitchen.webp','home-stair-living-solid.webp'])
+      await fallback(browser,asset);
+    await fallback(browser,'home-stair-living-solid-sage.webp','sage');
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});
