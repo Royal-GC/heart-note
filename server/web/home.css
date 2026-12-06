@@ -507,8 +507,11 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 .wardrobe-tabs {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(54px, auto);
+  overflow-x: auto;
   gap: 5px;
+  overscroll-behavior-inline: contain;
 }
 .wardrobe-tabs button {
   min-width: 0;
@@ -566,7 +569,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 .wardrobe-actions {
   display: grid;
-  grid-template-columns: 1fr 1.6fr;
+  grid-template-columns: 1fr 1fr 1.25fr;
   gap: 7px;
 }
 .wardrobe-actions button { min-width: 0; }
@@ -698,3 +701,43 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   .cook-pan .cook-art { transition: none; }
   .cook-pan:active .cook-art { transform: none; }
 }
+
+.house-exit-dialog {
+  position: absolute; inset: 0; z-index: 90; background: #342b255e;
+  display: grid; place-items: center; padding: 16px;
+}
+.house-exit-dialog > div {
+  width: min(100%, 23rem); box-sizing: border-box; padding: 18px;
+  border-radius: 16px; background: #fff8e9; color: #4a392b; box-shadow: 0 8px 32px #35271948;
+}
+.house-exit-dialog button { min-height: 44px; padding: 4px 10px; margin: 4px; }
+
+.house-drawer .house-layout-actions {
+  position: sticky; top: 0; z-index: 2; background: #fff8e9;
+}
+.house-nudges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.house-nudges button { min-width: 44px; min-height: 44px; }
+.house-drawer { overscroll-behavior: contain; }
+
+.wardrobe-playback {
+  position: absolute;
+  z-index: 2;
+  bottom: 16px;
+  left: var(--house-left);
+  display: flex;
+  gap: 6px;
+}
+.wardrobe-playback select {
+  min-height: 44px;
+  padding-inline: 8px;
+  border-radius: 12px;
+  color: #4b3829;
+  background: #fff3dc;
+  font: inherit;
+}
+.wardrobe-choices { display: flex; overflow-x: auto; padding: 2px; }
+.wardrobe-choices button { flex: 1 0 60px; justify-content: center; }
+.wardrobe-choices button canvas { width: 42px; height: 40px; }
+.wardrobe-closet { max-height: 60%; overflow-y: auto; }
+.wardrobe-tabs button, .wardrobe-playback button, .wardrobe-actions button { min-height: 44px; }
+.is-decorating .house-stage { bottom: var(--editing-inset, 13rem); }

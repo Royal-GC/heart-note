@@ -267,8 +267,9 @@ function showTab(tab) {
   window.dispatchEvent(new CustomEvent('heart-home-visibility', { detail: { visible: paired && tab === 'home' } }));
 }
 
-function selectTab(tab) {
+async function selectTab(tab) {
   if (!paired || !tabPanels[tab] || tab === currentTab) return;
+  if (currentTab === 'home' && window.heartHomeMayLeave && !await window.heartHomeMayLeave()) return;
   if (currentTab === 'chat') {
     chatPosition = viewport.scrollTop;
     note.blur();

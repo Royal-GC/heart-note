@@ -1029,7 +1029,12 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json(exc.status, {"error": exc.code})
         except HomeError as exc:
             code = str(exc) or "invalid_home_action"
-            self.send_json(409 if code in ("house_cell_occupied", "house_layout_changed", "house_kitchen_busy") else 400, {"error": code})
+            result = {"error": code}
+            if exc.current is not None:
+                result["current"] = exc.current
+            conflicts = {"house_cell_occupied", "house_layout_changed", "house_kitchen_busy",
+                         "house_flowers_wait", "house_seat_taken", "house_seat_changed"}
+            self.send_json(409 if code in conflicts else 400, result)
         except ValueError:
             self.send_json(400, {"error": "invalid_request"})
         except sqlite3.Error:

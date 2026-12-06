@@ -28,13 +28,13 @@ class LittleHomeTests(unittest.TestCase):
         home = self.store.home
         self.assertEqual(home.get(self.first)["furniture"]["living"]["seat"][0], "loveseat")
         result = home.change(self.first, {"action": "furnish", "place": "living", "slot": "seat",
-                                          "item": "armchair", "x": 2, "y": 2})
+                                          "item": "armchair", "x": 1, "y": 2})
         self.assertEqual(result["revision"], 1)
-        self.assertEqual(home.get(self.second)["furniture"]["living"]["seat"], ["armchair", 2, 2])
+        self.assertEqual(home.get(self.second)["furniture"]["living"]["seat"], ["armchair", 1, 2])
         self.assertEqual(home.get(self.guest)["furniture"]["living"]["seat"][0], "loveseat")
         with self.assertRaisesRegex(HomeError, "house_cell_occupied"):
             home.change(self.second, {"action": "furnish", "place": "living", "slot": "accent",
-                                      "item": "lamp", "x": 2, "y": 2})
+                                      "item": "lamp", "x": 1, "y": 2})
         home.change(self.second, {"action": "avatar", "avatar": 5})
         home.change(self.first, {"action": "move", "place": "kitchen"})
         restarted = Store(self.path).home.get(self.first)
@@ -122,8 +122,8 @@ class LittleHomeTests(unittest.TestCase):
 
     def test_free_placement_survives_legacy_changes_and_restart(self):
         home = self.store.home
-        items = {"seat":["bed",181,151,True], "table":["desk",189,155,False],
-                 "extra0":["bed",214,162,False]}
+        items = {"seat":["bed",140,146,True], "table":["desk",237,146,False],
+                 "extra0":["bed",80,275,False]}
         action = {"action":"arrange","place":"living","version":0,"pieces":items}
         after = home.change(self.first, action)
         self.assertEqual(after["decor"]["living"], items)
