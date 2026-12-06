@@ -30,6 +30,10 @@
 
 | 2.9.0 | 安卓 `versionCode=24`，iPhone `CFBundleVersion=26`。小家重绘竖屏全景和五处空间，加入逐帧门扇、两种楼梯结构、独立换装、家具草稿与冲突恢复，扩充厨房接力和双人休息。升级沿用已有配对和存档。 |
 
+## 主站项目更新日志
+
+每次发布《心上铃》新版本时，同步更新主站的[《心上铃》项目版本日志](https://royalgc.fun/projects/heart-note#project-changelog)。在主站仓库的 `royalgc-web/app/content/projects/heart-note.md` 中，把新版本加到「版本更新日志」顶部，沿用现有格式填写北京时间的发布日期、GitHub Release 链接和用户可见的改动。同步发布后打开项目页，确认新条目显示。
+
 ## iPhone 完整 IPA
 
 1. 从正式仓指定提交取 `ios/`、`shared/icons/`、`server/web/home.html`、`server/web/home*.js`、`server/web/home.css` 和 `server/web/home-*.webp`。在已有私有构建仓的分支上同步这些文件和 `.github/workflows/ios.yml`。构建仓只用于打包，正式源码与提交历史留在主仓。不要复制 `.git`、服务端数据库、签名材料、生产环境配置或私密内容。
