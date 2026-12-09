@@ -72,6 +72,11 @@ Windows 上使用 Playwright 时，用 `chromium.launch({ channel: 'chromium', h
 
 ## iPhone IPA 构建记录
 
+### 2.9.2 (28)
+
+- 正式发布源码为 `4c3bd77`。私有构建仓的快照为 `79caed4`。[Actions 运行 48235343346](https://github.com/Chaochao-test/heart-note111/actions/runs/48235343346)
+- 主 App 与桌面组件均为 iPhoneOS arm64。iPhone IPA 使用原签名身份签名后覆盖安装。[v2.9.2 下载](https://github.com/Royal-GC/heart-note/releases/tag/v2.9.2)
+
 ### 2.9.1 (27)
 
 - 正式发布源码为 `870894c`。私有构建仓的快照为 `d885a6d`，单次手动打包成功。[Actions 运行 48229396804](https://github.com/Chaochao-test/heart-note111/actions/runs/48229396804)
