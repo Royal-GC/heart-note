@@ -75,7 +75,13 @@ let vaultBulkSession;
 let mealToday = chinaToday();
 let mealSelected = null;
 let mealFirst = '2026-12-04';
-let mealSliding = false;
+const mealPages = new Map();
+const mealFetchedDays = new Set();
+let mealWindow;
+let mealSlide;
+let mealOffset = 0;
+let mealGesture;
+let suppressMealClick = false;
 let mealCursor = null;
 let mealHasLoadedOlder = false;
 let mealRequest;
@@ -995,11 +1001,10 @@ function renderMeals() {
   $('meal-prev').disabled = selected <= mealFirst;
   $('meal-next').disabled = selected >= mealToday;
   mealObserver.disconnect();
-  const today = $('meal-today');
   const history = $('meal-history');
   const sections = new Map();
   const records = Array.from(meals.values());
-  today.replaceChildren(mealMemberCards(records.filter((meal) => meal.date === selected), selected === mealToday));
+  renderMealPager(selected, records);
   for (const meal of records) {
     if (meal.date === selected) continue;
     if (!sections.has(meal.date)) sections.set(meal.date, []);
@@ -1020,45 +1025,110 @@ function renderMeals() {
   history.replaceChildren(days);
   $('meal-recent').hidden = !sections.size;
   $('meal-older').hidden = !mealCursor;
-  for (const button of $('album-meals').querySelectorAll('[data-meal-photo]')) mealObserver.observe(button);
+  for (const button of history.querySelectorAll('[data-meal-photo]')) mealObserver.observe(button);
 }
 
-async function moveMealDay(offset) {
-  const base = mealSelected || mealToday;
-  const date = new Date(Date.parse(base) + offset * 86400000).toISOString().slice(0, 10);
-  if (mealSliding || date < mealFirst || date > mealToday) return;
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-    showMealDay(date);
+function mealDateOffset(day, offset) {
+  return new Date(Date.parse(day) + offset * 86400000).toISOString().slice(0, 10);
+}
+
+function canViewMealDay(date) {
+  return date >= mealFirst && date <= mealToday;
+}
+
+function renderMealPager(selected, records) {
+  const track = $('meal-track');
+  const wanted = new Set();
+  for (const offset of [-1, 0, 1]) {
+    const date = mealDateOffset(selected, offset);
+    if (!canViewMealDay(date)) continue;
+    wanted.add(date);
+    let page = mealPages.get(date);
+    if (!page) {
+      const element = document.createElement('ul');
+      element.className = 'meal-page meal-members';
+      element.dataset.mealDay = date;
+      page = { element, contents: '' };
+      mealPages.set(date, page);
+      track.append(element);
+    }
+    const entries = records.filter((meal) => meal.date === date);
+    const contents = JSON.stringify([memberRole, date === mealToday, mealMutation, entries.map((meal) => meal.id)]);
+    if (page.contents !== contents) {
+      page.element.replaceChildren(mealMemberCards(entries, date === mealToday));
+      page.contents = contents;
+    }
+    page.element.inert = offset !== 0;
+    page.element.setAttribute('aria-hidden', String(offset !== 0));
+    page.element.style.transform = offset === 0 ? '' : (offset < 0 ? 'translateX(calc(-100% - 8px))' : 'translateX(calc(100% + 8px))');
+    for (const button of [...page.element.querySelectorAll('[data-meal-photo]')].filter((button) => !button.querySelector('img'))) {
+      if (offset === 0) mealObserver.observe(button);
+      else void loadThumb(button);
+    }
+  }
+  for (const [date, page] of mealPages) {
+    if (wanted.has(date)) continue;
+    page.element.remove();
+    mealPages.delete(date);
+  }
+}
+
+function setMealOffset(offset) {
+  mealOffset = offset;
+  $('meal-track').style.transform = offset ? 'translateX(' + offset + 'px)' : '';
+}
+
+function settleMealDay(direction) {
+  if (mealSlide) return;
+  const selected = mealSelected || mealToday;
+  const target = mealDateOffset(selected, direction);
+  if (!canViewMealDay(target)) direction = 0;
+  const finish = () => {
+    setMealOffset(0);
+    if (!direction || !isPhotoPane('meals')) return;
+    mealSelected = target === mealToday ? null : target;
+    renderMeals();
+    prefetchMealWindow(target);
+  };
+  if ((!direction && !mealOffset) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    finish();
     return;
   }
-  mealSliding = true;
-  const cards = $('meal-today');
-  const direction = Math.sign(offset);
-  const session = token;
-  try {
-    await cards.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(' + (-direction * 100) + '%)' }],
-      { duration: 120, easing: 'ease-in', fill: 'forwards' }).finished.then(animation => animation.cancel());
-    if (session !== token || !isPhotoPane('meals')) return;
-    showMealDay(date);
-    await cards.animate([{ transform: 'translateX(' + (direction * 100) + '%)' }, { transform: 'translateX(0)' }],
-      { duration: 200, easing: 'ease-out' }).finished;
-  } finally {
-    mealSliding = false;
-  }
+  const width = $('meal-today').clientWidth + 8;
+  const animation = $('meal-track').animate(
+    [{ transform: 'translateX(' + mealOffset + 'px)' }, { transform: 'translateX(' + (-direction * width) + 'px)' }],
+    { duration: 200, easing: 'cubic-bezier(.2,.65,.3,1)', fill: 'forwards' },
+  );
+  mealSlide = animation;
+  void animation.finished.then(() => {
+    mealSlide = null;
+    finish();
+    animation.cancel();
+  }, () => {
+    if (mealSlide === animation) mealSlide = null;
+  });
 }
 
-function showMealDay(date) {
-  mealSelected = date === mealToday ? null : date;
-  renderMeals();
-  if (mealSelected && mealCursor && date < mealCursor) {
-    const session = token;
-    const until = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
-    void api('/meals?limit=1&before=' + until, { session }).then((page) => {
-      if (session !== token) return;
-      replaceMealEntries(page.meals.filter((meal) => meal.date === date), date, until);
-      if (mealSelected === date) renderMeals();
-    }).catch(() => { if (session === token && mealSelected === date) flash('暂时无法读取当天打卡。'); });
-  }
+function prefetchMealWindow(center) {
+  const dates = [-2, -1, 0, 1, 2].map((offset) => mealDateOffset(center, offset)).filter(canViewMealDay);
+  if (mealWindow || !mealCursor || dates.every((date) => date >= mealCursor || mealFetchedDays.has(date))) return;
+  const session = token;
+  const upper = mealDateOffset(center, 3);
+  const lower = mealDateOffset(center, -2);
+  const request = api('/meals?limit=5&before=' + upper, { session });
+  mealWindow = request;
+  void request.then((page) => {
+    if (session !== token) return;
+    replaceMealEntries(page.meals.filter((entry) => entry.date >= lower), lower, upper);
+    dates.forEach((date) => mealFetchedDays.add(date));
+    renderMeals();
+  }).catch(() => {
+    if (session === token && (mealSelected || mealToday) === center) flash('暂时无法读取当天打卡。');
+  }).finally(() => {
+    if (mealWindow === request) mealWindow = null;
+    const current = mealSelected || mealToday;
+    if (session === token && current !== center && isPhotoPane('meals')) prefetchMealWindow(current);
+  });
 }
 
 function replaceMealEntries(entries, minimum, maximum = null) {
@@ -1716,6 +1786,15 @@ function openInbox(newToken, newInvite = '', restoreDraft = false) {
   mealToday = chinaToday();
   mealSelected = null;
   mealFirst = '2026-12-04';
+  mealSlide?.cancel();
+  mealSlide = null;
+  mealGesture = null;
+  mealWindow = null;
+  suppressMealClick = false;
+  setMealOffset(0);
+  mealFetchedDays.clear();
+  for (const page of mealPages.values()) page.element.remove();
+  mealPages.clear();
   currentPhotoTab = 'meals';
   clearPhotos();
   closeVoice();
@@ -2189,22 +2268,47 @@ $('date-form').addEventListener('submit', async (event) => {
 });
 $('older').addEventListener('click', () => void loadOlder());
 $('meal-older').addEventListener('click', () => void loadMeals(true));
-$('meal-prev').addEventListener('click', () => moveMealDay(-1));
-$('meal-next').addEventListener('click', () => moveMealDay(1));
-let mealSwipe = null;
-$('meal-today').addEventListener('touchstart', (event) => {
-  mealSwipe = event.touches.length === 1 ? event.touches[0] : null;
-}, { passive: true });
-$('meal-today').addEventListener('touchcancel', () => { mealSwipe = null; });
-$('meal-today').addEventListener('touchend', (event) => {
-  const touch = event.changedTouches[0];
-  if (mealSwipe && touch?.identifier === mealSwipe.identifier) {
-    const dx = touch.clientX - mealSwipe.clientX;
-    const dy = touch.clientY - mealSwipe.clientY;
-    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.35) moveMealDay(dx > 0 ? -1 : 1);
+$('meal-prev').addEventListener('click', () => settleMealDay(-1));
+$('meal-next').addEventListener('click', () => settleMealDay(1));
+const mealPager = $('meal-today');
+mealPager.addEventListener('pointerdown', (event) => {
+  if (!event.isPrimary || event.button !== 0 || mealSlide) return;
+  suppressMealClick = false;
+  mealGesture = { id: event.pointerId, x: event.clientX, y: event.clientY, panning: false };
+});
+window.addEventListener('pointermove', (event) => {
+  if (!mealGesture || mealGesture.id !== event.pointerId) return;
+  const dx = event.clientX - mealGesture.x;
+  const dy = event.clientY - mealGesture.y;
+  if (Math.hypot(dx, dy) > 8) suppressMealClick = true;
+  if (!mealGesture.panning) {
+    if (Math.abs(dx) <= 8 || Math.abs(dx) <= Math.abs(dy)) return;
+    mealGesture.panning = true;
+    mealPager.setPointerCapture(event.pointerId);
   }
-  mealSwipe = null;
-}, { passive: true });
+  const day = mealSelected || mealToday;
+  const next = mealDateOffset(day, dx > 0 ? -1 : 1);
+  const width = mealPager.clientWidth + 8;
+  setMealOffset(Math.max(-width, Math.min(width, canViewMealDay(next) ? dx : dx * .13)));
+});
+function finishMealGesture(event) {
+  if (!mealGesture || mealGesture.id !== event.pointerId) return;
+  const { x, y, panning } = mealGesture;
+  mealGesture = null;
+  const distance = event.clientX - x;
+  if (Math.hypot(distance, event.clientY - y) > 8) suppressMealClick = true;
+  if (!panning) return;
+  const moved = Math.abs(distance) >= Math.max(36, mealPager.clientWidth * .22);
+  settleMealDay(event.type === 'pointerup' && moved ? (distance > 0 ? -1 : 1) : 0);
+}
+window.addEventListener('pointerup', finishMealGesture);
+window.addEventListener('pointercancel', finishMealGesture);
+mealPager.addEventListener('click', (event) => {
+  if (mealSlide || (suppressMealClick && event.detail > 0)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
 $('meal-source-cancel').addEventListener('click', closeMealSource);
 $('meal-source-camera').addEventListener('click', () => {
   const source = closeMealSource();

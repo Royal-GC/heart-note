@@ -217,7 +217,13 @@ final class ChatControls: XCTestCase {
         delete.buttons["取消"].tap()
         XCTAssertFalse(next.isEnabled)
         let today = date.label
-        previous.tap()
+        let start = ownPhoto.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.55))
+        let finish = app.coordinate(withNormalizedOffset: CGVector(dx: 0.91, dy: 0))
+            .withOffset(CGVector(dx: 0, dy: ownPhoto.frame.midY - app.frame.minY))
+        start.press(forDuration: 0.03, thenDragTo: finish)
+        let turned = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", today), object: date)
+        XCTAssertEqual(XCTWaiter.wait(for: [turned], timeout: 5), .completed)
+        XCTAssertFalse(app.buttons["关闭"].exists, "A swipe starting on the image must not open its preview")
         let yesterday = date.label
         XCTAssertNotEqual(today, yesterday)
         XCTAssertFalse(addLunch.exists)

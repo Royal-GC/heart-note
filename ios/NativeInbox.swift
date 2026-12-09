@@ -1472,6 +1472,7 @@ private struct NativeRemotePhoto: View {
     let file: NativeFile
     let token: String
     var fillsCell = false
+    var pagingTap = false
     var previewWidth: CGFloat = 216
     let show: (UIImage) -> Void
     @State private var loaded: (key: String, image: UIImage)?
@@ -1482,40 +1483,73 @@ private struct NativeRemotePhoto: View {
     private var image: UIImage? { loaded?.key == key ? loaded?.image : nativePhotoThumbs.object(forKey: key as NSString) }
 
     var body: some View {
-        Button {
-            Task { if image == nil { await load() } else { await open() } }
-        } label: {
-            Group {
-                if let image = image {
-                    if fillsCell {
-                        GeometryReader { geometry in
-                            Image(uiImage: image).resizable().scaledToFill()
-                                .frame(width: geometry.size.width, height: geometry.size.height).clipped()
-                        }
-                    } else {
-                        let scale = min(previewWidth / image.size.width, 216 / image.size.height)
-                        Image(uiImage: image).resizable()
-                            .frame(width: image.size.width * scale, height: image.size.height * scale)
-                    }
-                } else {
-                    Label(failed ? "重试照片" : "加载中…", systemImage: "photo").font(.caption)
-                        .frame(maxWidth: fillsCell ? .infinity : min(145, previewWidth), minHeight: 48)
-                        .padding(.horizontal, 4)
-                }
+        Group {
+            if pagingTap {
+                photoContent
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: activate)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { activate() }
+            } else {
+                Button(action: activate) { photoContent }
+                    .buttonStyle(.plain)
+                    .disabled(opening)
             }
-            .background(lavender, in: RoundedRectangle(cornerRadius: 10))
-            .clipShape(RoundedRectangle(cornerRadius: 10))
         }
-        .buttonStyle(.plain)
-        .disabled(opening)
         .accessibilityLabel(image == nil ? (failed ? "重试照片" : "加载照片") : "查看照片")
         .task(id: key) { await load() }
     }
 
-    private func bytes() async throws -> Data {
+    private var photoContent: some View {
+        Group {
+            if let image = image {
+                if fillsCell {
+                    GeometryReader { geometry in
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height).clipped()
+                    }
+                } else {
+                    let scale = min(previewWidth / image.size.width, 216 / image.size.height)
+                    Image(uiImage: image).resizable()
+                        .frame(width: image.size.width * scale, height: image.size.height * scale)
+                }
+            } else {
+                Label(failed ? "重试照片" : "加载中…", systemImage: "photo").font(.caption)
+                    .frame(maxWidth: fillsCell ? .infinity : min(145, previewWidth), minHeight: 48)
+                    .padding(.horizontal, 4)
+            }
+        }
+        .background(lavender, in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func activate() {
+        guard !opening else { return }
+        Task { if image == nil { await load() } else { await open() } }
+    }
+
+    private static func bytes(file: NativeFile, token: String) async throws -> Data {
         let connection = NativeAPI(token: token)
         let path = file.url
         return try await NativePhotoCache.shared.data(token: token, path: path) { try await connection.file(path) }
+    }
+
+    @MainActor static func loadThumbnail(file: NativeFile, token: String) async throws -> UIImage {
+        let key = NativePhotoCache.key(token: token, path: file.url) as NSString
+        if let cached = nativePhotoThumbs.object(forKey: key) { return cached }
+        let data = try await bytes(file: file, token: token)
+        try Task.checkCancellation()
+        guard let fetched = await Task.detached(priority: .userInitiated, operation: {
+            NativePhotoCache.thumbnail(data, maxPixels: 760)
+        }).value else {
+            await NativePhotoCache.shared.remove(token: token, path: file.url)
+            throw URLError(.cannotDecodeContentData)
+        }
+        try Task.checkCancellation()
+        let cost = fetched.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
+        nativePhotoThumbs.setObject(fetched, forKey: key, cost: cost)
+        return fetched
     }
 
     private func load() async {
@@ -1523,17 +1557,8 @@ private struct NativeRemotePhoto: View {
         let identity = key
         failed = false
         do {
-            let data = try await bytes()
+            let fetched = try await Self.loadThumbnail(file: file, token: token)
             guard !Task.isCancelled else { return }
-            guard let fetched = await Task.detached(priority: .userInitiated, operation: {
-                NativePhotoCache.thumbnail(data, maxPixels: 760)
-            }).value else {
-                await NativePhotoCache.shared.remove(token: token, path: file.url)
-                throw URLError(.cannotDecodeContentData)
-            }
-            guard !Task.isCancelled else { return }
-            let cost = fetched.cgImage.map { $0.bytesPerRow * $0.height } ?? data.count
-            nativePhotoThumbs.setObject(fetched, forKey: identity as NSString, cost: cost)
             loaded = (identity, fetched)
         } catch { if !Task.isCancelled { failed = true } }
     }
@@ -1543,7 +1568,7 @@ private struct NativeRemotePhoto: View {
         opening = true
         defer { opening = false }
         do {
-            let data = try await bytes()
+            let data = try await Self.bytes(file: file, token: token)
             if let original = UIImage(data: data) { show(original) }
         } catch {
             loaded = nil
@@ -1710,24 +1735,23 @@ private struct NativeMealScreen: View {
     let didWrite: () -> Void
     @State private var today = ShanghaiDay.calendar.startOfDay(for: Date())
     @State private var historyDay: Date?
-    @State private var entries: [NativeMeal] = []
-    @State private var loadedDay: String?
+    @State private var records: [Date: [NativeMeal]] = [:]
     @State private var message = ""
     @State private var request = UUID()
     @State private var deleteCandidate: NativeMeal?
     @State private var firstRecordedDay: Date?
-    @State private var pageWidth: CGFloat = 0
-    @State private var slideOffset: CGFloat = 0
-    @State private var dayAnimation: Task<Void, Never>?
-    @GestureState private var dragOffset: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var lifecycle: HeartSceneLifecycle
     private let slots = [("breakfast", "早餐"), ("lunch", "午餐"), ("dinner", "晚餐")]
     private static let firstCheckIn = ShanghaiDay.parse("2026-12-04")!
     private var earliest: Date { min(today, Self.firstCheckIn, firstRecordedDay ?? Self.firstCheckIn) }
     private var date: Date { historyDay ?? today }
-    private var day: String { ShanghaiDay.encode(date) }
-    private var editable: Bool { historyDay == nil && loadedDay == day }
+    private var pageDates: [Date] {
+        let calendar = ShanghaiDay.calendar
+        let count = calendar.dateComponents([.day], from: earliest, to: today).day ?? 0
+        return (0...max(0, count)).compactMap { calendar.date(byAdding: .day, value: $0, to: earliest) }
+    }
+    private var selection: Binding<Date> { Binding(get: { date }, set: { select($0, animated: false) }) }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -1751,33 +1775,22 @@ private struct NativeMealScreen: View {
                     Button("重试") { Task { await load() } }.font(.caption)
                 }
             }
-            GeometryReader { bounds in
-                HStack(alignment: .top, spacing: 7) {
-                    memberCard(mine: true)
-                    memberCard(mine: false)
+            TabView(selection: selection) {
+                ForEach(pageDates, id: \.self) { pageDay in
+                    HStack(alignment: .top, spacing: 7) {
+                        memberCard(mine: true, for: pageDay)
+                        memberCard(mine: false, for: pageDay)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .allowsHitTesting(pageDay == date)
+                    .accessibilityHidden(pageDay != date)
+                    .tag(pageDay)
                 }
-                .frame(width: bounds.size.width, height: bounds.size.height)
-                .offset(x: dayAnimation == nil ? dragOffset : slideOffset)
-                .onAppear { pageWidth = bounds.size.width }
-                .onChange(of: bounds.size.width) { pageWidth = $0 }
             }
-            .clipped()
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .accessibilityIdentifier("meal.pager")
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
-        .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 24)
-            .updating($dragOffset) { swipe, offset, _ in
-                let movement = swipe.translation
-                guard !reduceMotion, dayAnimation == nil, abs(movement.width) > abs(movement.height) * 1.35 else { return }
-                let canTurn = movement.width > 0 ? date > earliest : date < today
-                offset = max(-90, min(90, movement.width * (canTurn ? 0.65 : 0.12)))
-            }
-            .onEnded { swipe in
-                let movement = swipe.translation
-                guard abs(movement.width) >= 48, abs(movement.width) > abs(movement.height) * 1.35 else { return }
-                moveDay(movement.width > 0 ? -1 : 1)
-            })
-        .onDisappear { dayAnimation?.cancel() }
         .task(id: "\(historyDay.map(ShanghaiDay.encode) ?? "today")-\(refresh)-\(lifecycle.phase == .active)") {
             guard lifecycle.phase == .active else { return }
             repeat {
@@ -1815,51 +1828,32 @@ private struct NativeMealScreen: View {
         if let target = ShanghaiDay.calendar.date(byAdding: .day, value: offset, to: date) { select(target) }
     }
 
-    private func select(_ target: Date) {
+    private func select(_ target: Date, animated: Bool = true) {
         let normalized = ShanghaiDay.calendar.startOfDay(for: target)
-        guard dayAnimation == nil, normalized >= earliest, normalized <= today, normalized != date else { return }
-        guard !reduceMotion, pageWidth > 0 else {
-            showDay(normalized)
-            return
-        }
-        let distance = normalized > date ? pageWidth : -pageWidth
-        slideOffset = dragOffset
-        dayAnimation = Task { @MainActor in
-            defer {
-                slideOffset = 0
-                dayAnimation = nil
-            }
-            do {
-                withAnimation(.easeIn(duration: 0.12)) { slideOffset = -distance }
-                try await Task.sleep(nanoseconds: 125_000_000)
-                showDay(normalized)
-                slideOffset = distance
-                try await Task.sleep(nanoseconds: 28_000_000)
-                withAnimation(.easeOut(duration: 0.20)) { slideOffset = 0 }
-                try await Task.sleep(nanoseconds: 205_000_000)
-            } catch { return }
-        }
-    }
-
-    private func showDay(_ normalized: Date) {
-        entries = []
-        loadedDay = nil
+        guard normalized >= earliest, normalized <= today, normalized != date else { return }
         message = ""
-        historyDay = normalized == today ? nil : normalized
+        if animated && !reduceMotion {
+            withAnimation(.easeOut(duration: 0.24)) { historyDay = normalized == today ? nil : normalized }
+        } else {
+            historyDay = normalized == today ? nil : normalized
+        }
     }
 
-    private func memberCard(mine: Bool) -> some View {
+    private func memberCard(mine: Bool, for pageDay: Date) -> some View {
         let name = NativeMember.name(mine: mine)
-        let canEdit = mine && editable
+        let entries = records[pageDay]
+        let canEdit = mine && pageDay == today && entries != nil
+        let day = ShanghaiDay.encode(pageDay)
         return VStack(alignment: .leading, spacing: 5) {
             Text(name).font(.subheadline.weight(.semibold)).foregroundColor(mine ? berry : ink)
                 .padding(.horizontal, 8).padding(.vertical, 4).frame(maxWidth: .infinity, alignment: .leading)
                 .background(mine ? blush : lavender, in: RoundedRectangle(cornerRadius: 10))
             ForEach(slots, id: \.0) { slot in
                 VStack(alignment: .leading, spacing: 2) {
-                    let entry = entries.first { $0.date == day && $0.meal == slot.0 && $0.mine == mine }
+                    let entry = entries?.first { $0.meal == slot.0 && $0.mine == mine }
                     Text(slot.1).font(.caption.weight(.semibold)).frame(height: 20)
-                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, canEdit: canEdit)
+                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, day: day,
+                             loaded: entries != nil, canEdit: canEdit)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -1870,9 +1864,10 @@ private struct NativeMealScreen: View {
         .accessibilityElement(children: .contain).accessibilityLabel(name)
     }
 
-    @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, canEdit: Bool) -> some View {
+    @ViewBuilder private func mealCell(_ entry: NativeMeal?, slot: String, label: String, day: String,
+                                       loaded: Bool, canEdit: Bool) -> some View {
         if let entry = entry {
-            let photo = NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, show: open)
+            let photo = NativeRemotePhoto(file: entry.photo, token: api.token, fillsCell: true, pagingTap: true, show: open)
                 .accessibilityLabel(label + "照片")
             if canEdit {
                 photo
@@ -1899,7 +1894,7 @@ private struct NativeMealScreen: View {
                 }.contentShape(Rectangle())
             }.accessibilityLabel("添加" + label + "打卡")
         } else {
-            Text(loadedDay == day ? "还没有打卡" : (message.isEmpty ? "正在读取…" : "未能读取")).font(.caption).foregroundColor(ink.opacity(0.55))
+            Text(loaded ? "还没有打卡" : (message.isEmpty ? "正在读取…" : "未能读取")).font(.caption).foregroundColor(ink.opacity(0.55))
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(card, in: RoundedRectangle(cornerRadius: 11))
         }
     }
@@ -1916,26 +1911,43 @@ private struct NativeMealScreen: View {
     }
 
     @MainActor private func load() async {
-        let requestedDay = historyDay
+        let requestedHistoryDay = historyDay
+        let calendar = ShanghaiDay.calendar
+        let limit = 5
+        let query: String
+        if let requestedHistoryDay = requestedHistoryDay,
+           let upper = calendar.date(byAdding: .day, value: 3, to: requestedHistoryDay) {
+            query = "/meals?limit=\(limit)&before=" + ShanghaiDay.encode(upper)
+        } else {
+            query = "/meals?limit=\(limit)"
+        }
         let ticket = UUID()
         request = ticket
-        var query = "/meals?limit=1"
-        if let requestedDay = requestedDay,
-           let next = ShanghaiDay.calendar.date(byAdding: .day, value: 1, to: requestedDay) {
-            query += "&before=" + ShanghaiDay.encode(next)
-        }
         do {
             let body: NativeMeals = try await api.json(query)
-            guard !Task.isCancelled, request == ticket, requestedDay == historyDay else { return }
+            guard !Task.isCancelled, request == ticket, requestedHistoryDay == historyDay else { return }
             guard let serverDay = ShanghaiDay.parse(body.today) else { throw URLError(.cannotParseResponse) }
             today = serverDay
             firstRecordedDay = ShanghaiDay.parse(body.firstDay)
-            let key = requestedDay.map(ShanghaiDay.encode) ?? body.today
-            entries = body.meals.filter { $0.date == key }
-            loadedDay = key
+            let center = requestedHistoryDay ?? serverDay
+            var updated = records.filter { abs(calendar.dateComponents([.day], from: center, to: $0.key).day ?? 0) <= 6 }
+            let grouped = Dictionary(grouping: body.meals, by: \.date)
+            for offset in -2...2 {
+                guard let nearby = calendar.date(byAdding: .day, value: offset, to: center),
+                      nearby >= earliest, nearby <= today else { continue }
+                updated[nearby] = grouped[ShanghaiDay.encode(nearby)] ?? []
+            }
+            records = updated
             message = ""
+            for offset in [-1, 1] {
+                guard let nearby = calendar.date(byAdding: .day, value: offset, to: center) else { continue }
+                for item in updated[nearby] ?? [] {
+                    guard !Task.isCancelled else { return }
+                    _ = try? await NativeRemotePhoto.loadThumbnail(file: item.photo, token: api.token)
+                }
+            }
         } catch {
-            if !Task.isCancelled && request == ticket && requestedDay == historyDay {
+            if !Task.isCancelled && request == ticket && requestedHistoryDay == historyDay {
                 message = "这一天的打卡未能加载。"
             }
         }

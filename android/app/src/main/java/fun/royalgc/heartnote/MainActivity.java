@@ -1647,7 +1647,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         main.removeCallbacks(refreshMeals);
         String credential = token;
         int request = ++mealRequest;
-        String path = "/meals?limit=1&before=" + date.plusDays(1);
+        String path = "/meals?limit=5&before=" + date.plusDays(3);
         pages.execute(() -> {
             try {
                 JSONObject data = HeartApi.request(path, credential, null);

@@ -121,7 +121,9 @@
             <button type="button" class="secondary" id="meal-next" aria-label="后一天">›</button>
           </div></div>
           <p id="meal-loading" class="meal-loading" aria-live="polite">正在加载…</p>
-          <ul id="meal-today" class="meal-members meal-today"></ul>
+          <div id="meal-today" class="meal-today" aria-label="按日期翻看打卡">
+            <div id="meal-track"></div>
+          </div>
           <div class="meal-recent" id="meal-recent" hidden><h2>最近记录</h2><div id="meal-history"></div></div>
           <button type="button" class="older" id="meal-older" hidden>查看更早记录</button>
           <input type="file" id="meal-camera-input" accept="image/*" capture="environment" hidden>
