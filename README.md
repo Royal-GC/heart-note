@@ -68,7 +68,14 @@ Windows 上使用 Playwright 时，用 `chromium.launch({ channel: 'chromium', h
 3. 从核对过的目标工作树运行 `ops/Deploy-HeartNote.ps1`。独立工作树若没有正确解析共享运维目录，传入 `-OperationsDirectory <RoyalGC-Services 的 _ops 目录>`。如果线上发布含有仓库以外的生产补丁，先核对差异，按本次变更叠加发布。脚本用已有 SSH 配置走 root，在服务端锁定部署、切换发布目录里的代码和资源，并在验证失败时回滚代码链接及配置。
 4. 确认 systemd 正常运行，本机 `127.0.0.1:8317/healthz` 和 HTTPS 源站 `/heart-note/api/healthz` 返回 `{"ok":true}`，线上页面对应目标发布，已有记录仍可读取。正式主页保持正常日志策略，验收从服务器使用脚本已有的源站检查，不另访问主站首页。心上铃服务端是 Python；只有同次改到需要 Node 的主站任务时，才分别核对本机和服务器 Node 版本及主站发布规则。
 
-## 本次 iPhone IPA 记录
+## iPhone IPA 构建记录
+
+### 2.9.1 (27)
+
+- 正式发布源码为 `870894c`。私有构建仓的快照为 `d885a6d`，单次手动打包成功。[Actions 运行 48229396804](https://github.com/Chaochao-test/heart-note111/actions/runs/48229396804)
+- 已校验主 App 与桌面组件的 arm64 架构、构建号和 Bundle ID。[v2.9.1 下载](https://github.com/Royal-GC/heart-note/releases/tag/v2.9.1)
+
+### 2.8.0 (16)
 
 - 2026-12-05，正式源码基线 `7f98b65`，版本 `2.8.0 (16)`。
 - 私有构建仓 `Chaochao-test/heart-note111`，构建快照 `71ffcf3`。手动运行一次，唯一的 `ipa` 任务通过。 [Actions 运行 47503630483](https://github.com/Chaochao-test/heart-note111/actions/runs/47503630483)
