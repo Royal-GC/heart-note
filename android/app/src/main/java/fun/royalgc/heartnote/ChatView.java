@@ -10,7 +10,15 @@ import static fun.royalgc.heartnote.HeartStyle.PAPER;
 import static fun.royalgc.heartnote.HeartStyle.WINE;
 import static fun.royalgc.heartnote.HeartStyle.WINE_INK;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.Drawable;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
@@ -587,7 +595,9 @@ final class ChatView extends LinearLayout {
 
         peerRead = newPeerRead;
         adapter.messages.clear();
-        adapter.messages.addAll(messages);
+        for (JSONObject message : messages) {
+            if (!"retracted".equals(message.optString("kind"))) adapter.messages.add(message);
+        }
         adapter.hasOlder = older;
         adapter.notifyDataSetChanged();
         empty.setVisibility(adapter.messages.isEmpty() ? VISIBLE : GONE);
@@ -602,6 +612,62 @@ final class ChatView extends LinearLayout {
         queueRead();
     }
 
+    void shatter(long sequence) {
+        if (!isShown() || !ValueAnimator.areAnimatorsEnabled()) return;
+        int visible = adapter.positionOf(sequence) - list.getFirstVisiblePosition();
+        if (visible < 0 || visible >= list.getChildCount()) return;
+        View bubble = list.getChildAt(visible).findViewWithTag("message");
+        if (bubble == null || bubble.getWidth() == 0) return;
+        int[] origin = new int[2];
+        int[] container = new int[2];
+        bubble.getLocationInWindow(origin);
+        list.getLocationInWindow(container);
+        JSONObject message = adapter.messageAt(adapter.positionOf(sequence));
+        int tint = message != null && message.optBoolean("mine") ? WINE : SHORTCUT_INK;
+        Shards shards = new Shards(new Rect(origin[0] - container[0], origin[1] - container[1],
+                origin[0] - container[0] + bubble.getWidth(), origin[1] - container[1] + bubble.getHeight()), tint);
+        shards.setBounds(0, 0, list.getWidth(), list.getHeight());
+        list.getOverlay().add(shards);
+        ValueAnimator effect = ValueAnimator.ofFloat(0, 1);
+        effect.setDuration(480);
+        effect.addUpdateListener(value -> {
+            shards.progress = (float) value.getAnimatedValue();
+            shards.invalidateSelf();
+        });
+        effect.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator animation) { list.getOverlay().remove(shards); }
+        });
+        effect.start();
+    }
+
+    private final class Shards extends Drawable {
+        private final Rect bubble;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private float progress;
+
+        Shards(Rect bubble, int tint) {
+            this.bubble = bubble;
+            paint.setColor(tint);
+        }
+
+        @Override public void draw(Canvas canvas) {
+            for (int index = 0; index < 52; index++) {
+                float column = ((index * 17) % 53) / 52f;
+                float row = ((index * 23) % 53) / 52f;
+                float spread = dp(18 + index % 7 * 6);
+                float x = bubble.left + column * bubble.width() + (column - .5f) * spread * progress;
+                float y = bubble.top + (.14f + row * .72f) * bubble.height() + (row - .58f) * spread * progress;
+                float side = dp(2 + index % 4);
+                paint.setAlpha(Math.round(220 * (1 - progress) * (.6f + row * .4f)));
+                canvas.drawRoundRect(x, y, x + side, y + side * .6f, 1, 1, paint);
+            }
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
     void queueRead() {
         removeCallbacks(readVisible);
         postDelayed(readVisible, 280);
@@ -614,7 +680,7 @@ final class ChatView extends LinearLayout {
         int first = list.getFirstVisiblePosition();
         for (int i = 0; i < list.getChildCount(); i++) {
             JSONObject message = adapter.messageAt(first + i);
-            if (message == null || message.optBoolean("mine")) continue;
+            if (message == null || message.optBoolean("mine") || "voice".equals(message.optString("kind"))) continue;
             View bubble = list.getChildAt(i).findViewWithTag("message");
             if (bubble != null && bubble.getHeight() > 0 && bubble.getLocalVisibleRect(visible)
                     && visible.height() >= Math.min(dp(64), (bubble.getHeight() + 1) / 2)) {
@@ -842,7 +908,8 @@ final class ChatView extends LinearLayout {
             }
 
             String time = currentTime == null ? "" : currentTime.format(TIME);
-            String receipt = mine && !removed ? (message.optLong("seq") <= peerRead ? "已读" : "已发送") : "";
+            boolean read = "voice".equals(kind) ? message.optBoolean("voiceRead") : message.optLong("seq") <= peerRead;
+            String receipt = mine && !removed ? (read ? "已读" : "已发送") : "";
             meta.setText(time + (time.isEmpty() || receipt.isEmpty() ? "" : "  ·  ") + receipt);
             meta.setTextColor(removed ? wallpaperText : outgoing ? 0xFFF7DCE7 : MUTED);
             meta.setVisibility(time.isEmpty() && receipt.isEmpty() ? GONE : VISIBLE);

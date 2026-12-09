@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.BaseAdapter;
@@ -148,7 +149,7 @@ final class AlbumsPage extends LinearLayout {
         add(vault, privateOlder, 5);
         body.addView(vault, new FrameLayout.LayoutParams(-1, -1));
 
-        meals = style.column();
+        meals = new MealSwipeLayout(context);
         meals.setPadding(dp(16), dp(6), dp(16), dp(10));
         LinearLayout calendar = new LinearLayout(context);
         calendar.setGravity(Gravity.CENTER_VERTICAL);
@@ -178,6 +179,42 @@ final class AlbumsPage extends LinearLayout {
 
         select(initialSection == MEALS ? MEALS : PRIVATE, false);
         showMeals("");
+    }
+
+    private final class MealSwipeLayout extends LinearLayout {
+        private float startX;
+        private float startY;
+
+        MealSwipeLayout(Context context) {
+            super(context);
+            setOrientation(VERTICAL);
+        }
+
+        private boolean horizontal(MotionEvent event, int threshold) {
+            float dx = Math.abs(event.getX() - startX);
+            return dx >= dp(threshold) && dx > Math.abs(event.getY() - startY) * 1.35f;
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                startX = event.getX();
+                startY = event.getY();
+            }
+            return event.getActionMasked() == MotionEvent.ACTION_MOVE && horizontal(event, 24);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                if (horizontal(event, 48)) {
+                    setDate(selectedDate.plusDays(event.getX() > startX ? -1 : 1));
+                } else {
+                    performClick();
+                }
+            }
+            return true;
+        }
+
+        @Override public boolean performClick() { return super.performClick(); }
     }
 
     int section() { return section; }

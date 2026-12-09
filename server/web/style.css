@@ -112,6 +112,16 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .meal-heading { display: flex; align-items: center; justify-content: space-between; gap: 7px; }
 .meal-heading { padding: 0 2px 7px; }
 .meal-heading output { color: var(--muted); font-size: 12px; }
+.meal-date-nav { display: flex; align-items: center; gap: 8px; }
+.meal-date-nav button { min-width: 36px; min-height: 36px; padding: 0; }
+#meal-today { touch-action: pan-y pinch-zoom; }
+.shatter-effect { position: fixed; pointer-events: none; z-index: 20; }
+.shatter-effect i { position: absolute; width: 4px; height: 2px; background: #a074a9; border-radius: 1px; animation: shatter-message .48s ease-out both; }
+.shatter-effect i:nth-child(3n) { width: 2px; background: #744768; }
+@keyframes shatter-message {
+  from { opacity: .92; transform: translate(0, 0); }
+  to { opacity: 0; transform: translate(var(--dx), var(--dy)) rotate(80deg) scale(.35); }
+}
 .meal-loading { color: var(--muted); margin: 10px 3px; font-size: 13px; }
 .meal-members { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
 .meal-today { margin-bottom: 14px; }

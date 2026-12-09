@@ -115,7 +115,11 @@
           <button type="button" class="older" id="vault-older" hidden>查看更早照片</button>
         </section>
         <section id="album-meals" aria-label="吃饭打卡" hidden>
-          <div class="meal-heading"><h2>今天吃什么</h2><output id="meal-date"></output></div>
+          <div class="meal-heading"><h2>吃饭打卡</h2><div class="meal-date-nav">
+            <button type="button" class="secondary" id="meal-prev" aria-label="前一天">‹</button>
+            <output id="meal-date" aria-live="polite"></output>
+            <button type="button" class="secondary" id="meal-next" aria-label="后一天">›</button>
+          </div></div>
           <p id="meal-loading" class="meal-loading" aria-live="polite">正在加载…</p>
           <ul id="meal-today" class="meal-members meal-today"></ul>
           <div class="meal-recent" id="meal-recent" hidden><h2>最近记录</h2><div id="meal-history"></div></div>

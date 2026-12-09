@@ -43,6 +43,7 @@ const chinaDateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shang
 const sendButtons = Array.from(document.querySelectorAll('[data-send]'));
 const allMessages = new Map();
 const retracted = new Set();
+const heardVoice = new Set();
 const photos = new Map();
 const supportedPhotos = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
 const photoLimit = 3 * 1024 * 1024;
@@ -72,6 +73,8 @@ let vaultHasOlder = false;
 let vaultCloudReady = false;
 let vaultBulkSession;
 let mealToday = chinaToday();
+let mealSelected = null;
+let mealFirst = '2026-12-04';
 let mealCursor = null;
 let mealHasLoadedOlder = false;
 let mealRequest;
@@ -298,6 +301,13 @@ function localDay(date) {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
 }
 
+function readReceipt(message) {
+  const read = message.kind === 'voice'
+    ? message.voiceRead || heardVoice.has(message.seq)
+    : message.seq <= roomState.peerRead;
+  return read ? '已读' : '已发送';
+}
+
 function messageNode(message) {
   const item = document.createElement('li');
   item.className = message.mine ? 'message mine' : 'message';
@@ -337,7 +347,7 @@ function messageNode(message) {
   if (message.mine) {
     const receipt = document.createElement('span');
     receipt.className = 'receipt';
-    receipt.textContent = message.seq <= roomState.peerRead ? '已读' : '已发送';
+    receipt.textContent = readReceipt(message);
     info.append(receipt);
   }
   if (message.kind !== 'retracted') {
@@ -979,15 +989,18 @@ function mealMemberCards(entries, isToday) {
 
 function renderMeals() {
   if (!isPhotoPane('meals')) return;
-  $('meal-date').textContent = mealToday;
+  const selected = mealSelected || mealToday;
+  $('meal-date').textContent = selected;
+  $('meal-prev').disabled = selected <= mealFirst;
+  $('meal-next').disabled = selected >= mealToday;
   mealObserver.disconnect();
   const today = $('meal-today');
   const history = $('meal-history');
   const sections = new Map();
   const records = Array.from(meals.values());
-  today.replaceChildren(mealMemberCards(records.filter((meal) => meal.date === mealToday), true));
+  today.replaceChildren(mealMemberCards(records.filter((meal) => meal.date === selected), selected === mealToday));
   for (const meal of records) {
-    if (meal.date === mealToday) continue;
+    if (meal.date === selected) continue;
     if (!sections.has(meal.date)) sections.set(meal.date, []);
     sections.get(meal.date).push(meal);
   }
@@ -1007,6 +1020,23 @@ function renderMeals() {
   $('meal-recent').hidden = !sections.size;
   $('meal-older').hidden = !mealCursor;
   for (const button of $('album-meals').querySelectorAll('[data-meal-photo]')) mealObserver.observe(button);
+}
+
+function moveMealDay(offset) {
+  const base = mealSelected || mealToday;
+  const date = new Date(Date.parse(base) + offset * 86400000).toISOString().slice(0, 10);
+  if (date < mealFirst || date > mealToday) return;
+  mealSelected = date === mealToday ? null : date;
+  renderMeals();
+  if (mealSelected && mealCursor && date < mealCursor) {
+    const session = token;
+    const until = new Date(Date.parse(date) + 86400000).toISOString().slice(0, 10);
+    void api('/meals?limit=1&before=' + until, { session }).then((page) => {
+      if (session !== token) return;
+      replaceMealEntries(page.meals.filter((meal) => meal.date === date), date, until);
+      if (mealSelected === date) renderMeals();
+    }).catch(() => { if (session === token && mealSelected === date) flash('暂时无法读取当天打卡。'); });
+  }
 }
 
 function replaceMealEntries(entries, minimum, maximum = null) {
@@ -1031,8 +1061,10 @@ async function loadMeals(older = false) {
   try {
     const page = await api(`/meals?limit=15${before ? `&before=${encodeURIComponent(before)}` : ''}`, { session, signal: controller.signal });
     if (session !== token || controller.signal.aborted) return;
-    const dateChanged = mealToday !== page.today;
+    const first = page.firstDay && page.firstDay < '2026-12-04' ? page.firstDay : '2026-12-04';
+    const dateChanged = mealToday !== page.today || first !== mealFirst;
     mealToday = page.today;
+    mealFirst = first;
     const unchanged = page.meals.every((meal) => meals.has(meal.id)) && page.meals.length === Array.from(meals.values()).filter((meal) => (!page.nextBefore || meal.date >= page.nextBefore) && (!before || meal.date < before)).length;
     replaceMealEntries(page.meals, page.nextBefore, before);
     if (before) mealHasLoadedOlder = true;
@@ -1238,7 +1270,18 @@ function closeVoice() {
 }
 
 function playLoadedVoice() {
-  void voicePlayer.play().catch((error) => {
+  const seq = voiceTrack?.seq;
+  const session = token;
+  void voicePlayer.play().then(() => {
+    const message = allMessages.get(seq);
+    if (session !== token || !message?.voice || message.mine || message.voiceRead || heardVoice.has(seq)) return;
+    void api('/messages/voice-read', { data: { seq }, session }).then((state) => {
+      if (session === token) {
+        heardVoice.add(seq);
+        applyState(state);
+      }
+    }).catch(() => {});
+  }).catch((error) => {
     if (error.name === 'NotAllowedError') flash('语音已加载，再点一下即可播放。');
     else if (error.name !== 'AbortError') flash(errorText(new Error('invalid_voice')));
   });
@@ -1443,8 +1486,34 @@ function normalizeMessage(message) {
   return message;
 }
 
+function shatterMessage(seq) {
+  if (currentTab !== 'chat' || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const bubble = findMessage(seq)?.querySelector('.bubble');
+  if (!bubble) return;
+  const rect = bubble.getBoundingClientRect();
+  const frame = viewport.getBoundingClientRect();
+  if (rect.bottom <= frame.top || rect.top >= frame.bottom) return;
+  const effect = document.createElement('div');
+  effect.className = 'shatter-effect';
+  effect.setAttribute('aria-hidden', 'true');
+  Object.assign(effect.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px' });
+  for (let index = 0; index < 48; index++) {
+    const shard = document.createElement('i');
+    const x = ((index * 17) % 49) / 48;
+    const y = ((index * 23) % 49) / 48;
+    const spread = 22 + index % 7 * 7;
+    Object.assign(shard.style, { left: x * 100 + '%', top: y * 100 + '%' });
+    shard.style.setProperty('--dx', (x - 0.5) * spread + 'px');
+    shard.style.setProperty('--dy', (y - 0.58) * spread + 'px');
+    effect.append(shard);
+  }
+  document.body.append(effect);
+  setTimeout(() => effect.remove(), 500);
+}
+
 function retractLocal(sequences) {
   for (const seq of sequences) {
+    if (!retracted.has(seq)) shatterMessage(seq);
     retracted.add(seq);
     const message = allMessages.get(seq);
     if (message?.photo) discardPhoto(message.photo.url);
@@ -1468,7 +1537,9 @@ async function syncRetractions() {
       const page = await api(`/retractions?after=${retractedCursor}`, { session });
       if (session !== token || page.version <= retractedCursor) return;
       retractedCursor = page.version;
-      retractLocal(page.retractions);
+      for (const seq of page.voiceReads || []) heardVoice.add(seq);
+      if (page.retractions.length) retractLocal(page.retractions);
+      else if (page.voiceReads?.length) displayMessages([], { refresh: true });
     }
   } catch {
     if (session === token && !document.hidden) retractionRetry = setTimeout(() => void syncRetractions(), 2800);
@@ -1536,7 +1607,7 @@ function displayMessages(newMessages, { older = false, initial = false, availabl
   if (available !== undefined) hasOlder = available;
   const newIncoming = newMessages.filter((message) => !message.mine && !allMessages.has(message.seq)).length;
   for (const message of newMessages) allMessages.set(message.seq, normalizeMessage(message));
-  const messages = [...allMessages.values()].sort((a, b) => a.seq - b.seq);
+  const messages = [...allMessages.values()].filter((message) => message.kind !== 'retracted').sort((a, b) => a.seq - b.seq);
   const today = localDay(new Date());
   const fragment = document.createDocumentFragment();
   let priorDay = '';
@@ -1632,10 +1703,13 @@ function openInbox(newToken, newInvite = '', restoreDraft = false) {
   mealCursor = null;
   mealHasLoadedOlder = false;
   mealToday = chinaToday();
+  mealSelected = null;
+  mealFirst = '2026-12-04';
   currentPhotoTab = 'meals';
   clearPhotos();
   closeVoice();
   retracted.clear();
+  heardVoice.clear();
   retractedCursor = 0;
   messageList.replaceChildren();
   $('empty').hidden = false;
@@ -1753,7 +1827,8 @@ function applyState(state) {
   updateAnniversary();
   if ((state.retractionVersion || 0) > retractedCursor) void syncRetractions();
   for (const item of messageList.querySelectorAll('.message.mine')) {
-    item.querySelector('.receipt').textContent = Number(item.dataset.seq) <= state.peerRead ? '已读' : '已发送';
+    const message = allMessages.get(Number(item.dataset.seq));
+    if (message) item.querySelector('.receipt').textContent = readReceipt(message);
   }
   if (keep) scrollLatest();
 }
@@ -1786,7 +1861,7 @@ async function readVisible() {
   const rect = viewport.getBoundingClientRect();
   if (rect.height < 1) return;
   let highest = readSent;
-  for (const item of messageList.querySelectorAll('.message:not(.mine)')) {
+  for (const item of messageList.querySelectorAll('.message:not(.mine):not([data-kind="voice"])')) {
     const bubble = item.querySelector('.bubble').getBoundingClientRect();
     const visible = Math.min(rect.bottom, bubble.bottom) - Math.max(rect.top, bubble.top);
     if (visible >= Math.min(24, bubble.height)) highest = Math.max(highest, Number(item.dataset.seq));
@@ -2103,6 +2178,22 @@ $('date-form').addEventListener('submit', async (event) => {
 });
 $('older').addEventListener('click', () => void loadOlder());
 $('meal-older').addEventListener('click', () => void loadMeals(true));
+$('meal-prev').addEventListener('click', () => moveMealDay(-1));
+$('meal-next').addEventListener('click', () => moveMealDay(1));
+let mealSwipe = null;
+$('meal-today').addEventListener('touchstart', (event) => {
+  mealSwipe = event.touches.length === 1 ? event.touches[0] : null;
+}, { passive: true });
+$('meal-today').addEventListener('touchcancel', () => { mealSwipe = null; });
+$('meal-today').addEventListener('touchend', (event) => {
+  const touch = event.changedTouches[0];
+  if (mealSwipe && touch?.identifier === mealSwipe.identifier) {
+    const dx = touch.clientX - mealSwipe.clientX;
+    const dy = touch.clientY - mealSwipe.clientY;
+    if (Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.35) moveMealDay(dx > 0 ? -1 : 1);
+  }
+  mealSwipe = null;
+}, { passive: true });
 $('meal-source-cancel').addEventListener('click', closeMealSource);
 $('meal-source-camera').addEventListener('click', () => {
   const source = closeMealSource();

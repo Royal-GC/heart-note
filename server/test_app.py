@@ -220,6 +220,39 @@ class ApiTests(unittest.TestCase):
         persisted, _ = reopened.read_messages(reopened.authenticate(second), None)
         self.assertEqual(persisted, [{**message, "mine": False}])
 
+    def test_quick_buttons_expire_without_expiring_typed_messages(self):
+        sender, receiver, _ = self.create_pair()
+        labels = ("在干嘛", "工作中", "晚安啦")
+        sent = [self.request("POST", "/messages", token=sender, body={"kind": "miss", "id": str(uuid.uuid4())})[1]["message"]]
+        for label in labels:
+            payload = {"kind": "note", "id": str(uuid.uuid4()), "text": label, "quick": True}
+            sent.append(self.request("POST", "/messages", token=sender, body=payload)[1]["message"])
+        typed = self.request("POST", "/messages", token=sender, body={"kind": "note", "id": str(uuid.uuid4()), "text": labels[0]})[1]["message"]
+        self.assertNotIn("expiresAt", typed)
+        self.store.expire_quick_messages(max(item["expiresAt"] for item in sent) - 86400)
+        self.assertEqual(self.request("GET", "/state", token=receiver)[1]["unread"], 5)
+        self.store.expire_quick_messages(max(item["expiresAt"] for item in sent))
+        _, page = self.request("GET", "/messages", token=receiver)
+        self.assertEqual([(m["kind"], m["text"]) for m in page["messages"]], [("retracted", "")] * 4 + [("note", labels[0])])
+        self.assertEqual(self.request("GET", "/state", token=receiver)[1]["unread"], 1)
+        self.assertEqual(self.request("GET", "/retractions", token=receiver)[1]["retractions"], [item["seq"] for item in sent])
+
+    def test_voice_is_unread_until_recipient_plays_it(self):
+        sender, receiver, _ = self.create_pair()
+        payload = {"id": str(uuid.uuid4()), "mime": "audio/mp4", "data": base64.b64encode(MP4).decode(), "durationMs": 1250}
+        _, sent = self.request("POST", "/voices", token=sender, body=payload)
+        seq = sent["message"]["seq"]
+        self.assertFalse(sent["message"]["voiceRead"])
+        _, text = self.request("POST", "/messages", token=sender, body={"kind": "note", "id": str(uuid.uuid4()), "text": "后面的文字"})
+        self.request("POST", "/state", token=receiver, body={"read": text["message"]["seq"]})
+        self.assertEqual(self.request("GET", "/state", token=receiver)[1]["unread"], 1)
+        self.assertEqual(self.request("POST", "/messages/voice-read", token=sender, body={"seq": seq})[0], 403)
+        status, state = self.request("POST", "/messages/voice-read", token=receiver, body={"seq": seq})
+        self.assertEqual((status, state["unread"]), (200, 0))
+        self.assertEqual(self.request("GET", "/retractions", token=sender)[1]["voiceReads"], [seq])
+        self.assertTrue(self.request("GET", "/messages", token=sender)[1]["messages"][0]["voiceRead"])
+        self.assertEqual(self.request("POST", "/messages/voice-read", token=receiver, body={"seq": seq})[1]["version"], state["version"])
+
     def test_wait_returns_messages_sent_after_the_poll_starts(self):
         first, second, _ = self.create_pair()
         poll_started = threading.Event()
@@ -505,7 +538,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(updated["state"]["version"], 3)
         self.assertEqual(self.request("GET", "/retractions", token=first), (200, {"retractions": [seq], "version": 1}))
         with closing(self.store.connect()) as db:
-            self.assertEqual(len(db.execute("SELECT data FROM photos").fetchone()[0]), 0)
+            self.assertIsNone(db.execute("SELECT 1 FROM photos").fetchone())
         self.assertEqual(self.request("POST", "/messages/retract", body={"seq": 2}, token=second)[0], 200)
         self.assertEqual(self.request("GET", "/retractions?after=1", token=first), (200, {"retractions": [2], "version": 2}))
         self.assertEqual(self.request("GET", "/retractions?after=2", token=first), (200, {"retractions": [], "version": 2}))
@@ -566,7 +599,7 @@ class ApiTests(unittest.TestCase):
                              (413, {"error": "voice_quota_exceeded"}))
             self.assertEqual(self.request("POST", "/messages/retract", body={"seq": original["seq"]}, token=first)[0], 200)
             with closing(self.store.connect()) as db:
-                self.assertEqual(tuple(db.execute("SELECT bytes, data, duration_ms FROM voices").fetchone()), (0, b"", 0))
+                self.assertIsNone(db.execute("SELECT 1 FROM voices").fetchone())
             self.assertEqual(self.request("GET", f"/voices/{voice['id']}", token=second), (404, {"error": "voice_not_found"}))
             self.assertEqual(self.request("POST", "/voices", body=voice, token=second), (409, {"error": "message_conflict"}))
             status, published = self.request("POST", "/voices", body=self.make_voice(), token=second)

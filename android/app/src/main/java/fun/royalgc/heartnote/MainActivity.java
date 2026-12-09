@@ -641,6 +641,14 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             }
             JSONObject reply = message.optJSONObject("reply");
             if (reply != null && retractedRows.contains(reply.optLong("seq"))) message = redactReply(message, reply);
+            JSONObject cached = history.get(seq);
+            if (cached != null && cached.optBoolean("voiceRead") && "voice".equals(message.optString("kind"))) {
+                try {
+                    message.put("voiceRead", true);
+                } catch (JSONException impossible) {
+                    throw new IllegalStateException(impossible);
+                }
+            }
             JSONObject previous = history.put(seq, message);
             changed |= previous == null || !previous.toString().equals(message.toString());
             if (advance) cursor = Math.max(cursor, seq);
@@ -828,6 +836,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             try {
                 JSONObject body = new JSONObject().put("id", id).put("kind", kind);
                 if (note) body.put("text", text);
+                if (quick) body.put("quick", true);
                 if (replyTo > 0) body.put("replyTo", replyTo);
                 JSONObject message = HeartApi.request("/messages", credential, body).getJSONObject("message");
                 main.post(() -> {
@@ -2104,7 +2113,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 java.io.File complete = cached;
                 main.post(() -> {
                     if (request == playRequest && activeSession(credential) && !retractedRows.contains(sequence)) {
-                        playCachedVoice(complete);
+                        playCachedVoice(complete, message, credential);
                     } else complete.delete();
                 });
             } catch (Exception error) {
@@ -2147,7 +2156,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
     }
 
-    private void playCachedVoice(java.io.File file) {
+    private void playCachedVoice(java.io.File file, JSONObject message, String credential) {
         MediaPlayer source = new MediaPlayer();
         try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
             source.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -2157,6 +2166,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 if (player == ready) {
                     try {
                         ready.start();
+                        markVoiceRead(message, credential);
                     } catch (IllegalStateException unusable) {
                         stopVoice();
                         if (chat != null) chat.showFeedback("语音暂时无法播放，可以再点一次");
@@ -2182,6 +2192,21 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         } finally {
             file.delete();
         }
+    }
+
+    private void markVoiceRead(JSONObject message, String credential) {
+        if (message.optBoolean("mine") || message.optBoolean("voiceRead")) return;
+        long sequence = message.optLong("seq");
+        states.execute(() -> {
+            try {
+                JSONObject state = HeartApi.request("/messages/voice-read", credential, json("seq", sequence));
+                main.post(() -> {
+                    if (activeSession(credential)) receiveState(state);
+                });
+            } catch (Exception ignored) {
+                // Playing the voice again retries its receipt.
+            }
+        });
     }
 
     private void stopVoice() {
@@ -2299,7 +2324,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     private void confirmRetraction(long seq) {
         new AlertDialog.Builder(this).setTitle("撤回这条消息？")
-                .setMessage("双方的对话里都会显示消息已撤回。")
+                .setMessage("这条消息会从双方的对话里消失。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("撤回", (dialog, index) -> retract(seq)).show();
     }
@@ -2333,12 +2358,18 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             try {
                 JSONObject result = HeartApi.request("/retractions?after=" + after, credential, null);
                 JSONArray rows = result.optJSONArray("retractions");
+                JSONArray receipts = result.optJSONArray("voiceReads");
                 long updated = result.optLong("version", after);
                 main.post(() -> {
                     if (!activeSession(credential)) return;
                     fetchingRetractions = false;
-                    if (rows != null && rows.length() > 0) {
+                    if (rows != null) {
                         for (int i = 0; i < rows.length(); i++) retractInMemory(rows.optLong(i));
+                    }
+                    if (receipts != null) {
+                        for (int i = 0; i < receipts.length(); i++) markVoiceInHistory(receipts.optLong(i));
+                    }
+                    if ((rows != null && rows.length() > 0) || (receipts != null && receipts.length() > 0)) {
                         renderMessages(false, false);
                     }
                     appliedRetractionVersion = Math.max(appliedRetractionVersion, updated);
@@ -2354,10 +2385,23 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         });
     }
 
+    private void markVoiceInHistory(long sequence) {
+        JSONObject item = history.get(sequence);
+        if (item == null || !"voice".equals(item.optString("kind"))) return;
+        JSONObject received = copyMessage(item);
+        try {
+            received.put("voiceRead", true);
+            history.put(sequence, received);
+        } catch (JSONException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     private void retractInMemory(long seq) {
         if (seq <= 0 || !retractedRows.add(seq)) return;
         JSONObject original = history.get(seq);
         if (original != null) {
+            if (chat != null && selectedTab == TAB_CHAT) chat.shatter(seq);
             JSONObject photo = original.optJSONObject("photo");
             if (photo != null) forgetPhoto("chat:" + photo.optString("id"), photo);
             history.put(seq, tombstone(original));
@@ -2383,6 +2427,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private static JSONObject tombstone(JSONObject message) {
         JSONObject result = copyMessage(message);
         result.remove("photo");
+        result.remove("voice");
         result.remove("reply");
         try {
             result.put("kind", "retracted").put("text", "");

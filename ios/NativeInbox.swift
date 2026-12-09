@@ -169,6 +169,7 @@ private struct NativeMessage: Decodable, Identifiable {
     let mine: Bool
     let photo: NativeFile?
     let voice: NativeFile?
+    let voiceRead: Bool?
     let reply: NativeReply?
 }
 private enum ChatTimestamp {
@@ -201,7 +202,11 @@ private struct NativeState: Decodable {
 }
 private struct NativeThread: Decodable { let messages: [NativeMessage]; let state: NativeState; let hasOlder: Bool? }
 private struct NativeMessageWrite: Decodable { let message: NativeMessage }
-private struct NativeRetractions: Decodable { let retractions: [Int]; let version: Int }
+private struct NativeRetractions: Decodable {
+    let retractions: [Int]
+    let voiceReads: [Int]?
+    let version: Int
+}
 private struct NativeRemove: Decodable { let removed: Bool? }
 private struct NativeMeal: Decodable, Identifiable {
     let id: String, date: String, meal: String
@@ -245,6 +250,7 @@ private struct ChatRowFrames: PreferenceKey {
     @Published var paired = false
     @Published var messages: [NativeMessage] = []
     @Published var revoked = Set<Int>()
+    @Published var heardVoice = Set<Int>()
     @Published var roomState: NativeState?
     @Published var hasOlder = false
     @Published var status: String?
@@ -289,7 +295,7 @@ private struct ChatRowFrames: PreferenceKey {
         token = stored
         paired = false
         quickRetries.removeAll()
-        messages = []; revoked = []; roomState = nil
+        messages = []; revoked = []; heardVoice = []; roomState = nil
         cursor = 0; retractionVersion = 0; visibleRead = 0; nextRead = 0
         begin()
     }
@@ -342,7 +348,7 @@ private struct ChatRowFrames: PreferenceKey {
     }
 
     func visible(_ item: NativeMessage) {
-        guard active, !item.mine, item.kind != "retracted", item.seq > nextRead else { return }
+        guard active, !item.mine, item.kind != "retracted", item.kind != "voice", item.seq > nextRead else { return }
         nextRead = item.seq
         scheduleRead()
     }
@@ -391,9 +397,19 @@ private struct ChatRowFrames: PreferenceKey {
     func retract(_ item: NativeMessage) async {
         do {
             let response: NativeMessageWrite = try await api.json("/messages/retract", ["seq": item.seq])
-            revoked.insert(item.seq)
+            applyRetractions([item.seq], connection: api)
             merge([response.message])
         } catch { status = error.localizedDescription }
+    }
+
+    func markVoiceRead(_ item: NativeMessage) async {
+        guard !item.mine, item.voiceRead != true, !heardVoice.contains(item.seq) else { return }
+        let connection = api
+        if let state: NativeState = try? await connection.json("/messages/voice-read", ["seq": item.seq]),
+           connection.token == token {
+            heardVoice.insert(item.seq)
+            merge(state)
+        }
     }
 
     func send(text: String = "", reply: Int? = nil, miss: Bool = false, data: Data? = nil, duration: Int? = nil, quick: Bool = false) async -> Bool {
@@ -410,6 +426,7 @@ private struct ChatRowFrames: PreferenceKey {
             path = "/messages"
             payload = ["kind": miss ? "miss" : "note"]
             if !miss { payload["text"] = text }
+            if quick { payload["quick"] = true }
         }
         let draftKey = data == nil ? "\(miss):\(reply ?? 0):\(text)" : nil
         let existingId = quick ? quickRetries[text] : (draftKey != nil && draftKey == retry?.0 ? retry?.1 : nil)
@@ -481,11 +498,8 @@ private struct ChatRowFrames: PreferenceKey {
                 while retractionVersion < (result.state.retractionVersion ?? 0) {
                     let history: NativeRetractions = try await connection.json("/retractions?after=\(retractionVersion)")
                     guard !Task.isCancelled else { return }
-                    let retracted = Set(history.retractions)
-                    for item in messages where retracted.contains(item.seq) {
-                        if let photo = item.photo { forgetNativePhoto(photo.url, token: connection.token) }
-                    }
-                    revoked.formUnion(retracted)
+                    applyRetractions(history.retractions, connection: connection)
+                    if let receipts = history.voiceReads { heardVoice.formUnion(receipts) }
                     guard history.version > retractionVersion else { break }
                     retractionVersion = history.version
                 }
@@ -509,6 +523,15 @@ private struct ChatRowFrames: PreferenceKey {
                 try? await Task.sleep(nanoseconds: UInt64(backoff) * 1_000_000_000)
             }
         }
+    }
+
+    private func applyRetractions(_ sequences: [Int], connection: NativeAPI) {
+        let changed = Set(sequences).subtracting(revoked)
+        guard !changed.isEmpty else { return }
+        for item in messages where changed.contains(item.seq) {
+            if let photo = item.photo { forgetNativePhoto(photo.url, token: connection.token) }
+        }
+        withAnimation(.easeOut(duration: 0.48)) { revoked.formUnion(changed) }
     }
 
     private func merge(_ arrived: [NativeMessage]) {
@@ -791,17 +814,19 @@ struct HeartNativeRoot: View {
     private func chatMessages(width: CGFloat, loadOlder: @escaping () -> Void) -> some View {
         LazyVStack(spacing: spacing) {
             if model.hasOlder { Button("查看更早的消息", action: loadOlder).font(.caption).buttonStyle(.bordered) }
-            if model.messages.isEmpty {
+            let visible = model.messages.filter { $0.kind != "retracted" && !model.revoked.contains($0.seq) }
+            if visible.isEmpty {
                 Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
             }
-            ForEach(model.messages, id: \.seq) { item in
+            ForEach(visible, id: \.seq) { item in
                 bubble(item, photoWidth: min(216, max(1, width - 90))).id(item.seq).background {
-                    if !item.mine && item.kind != "retracted" && !model.revoked.contains(item.seq) {
+                    if !item.mine && item.kind != "voice" {
                         GeometryReader { row in
                             Color.clear.preference(key: ChatRowFrames.self, value: [item.seq: row.frame(in: .named("chatViewport"))])
                         }
                     }
-                }
+                }.transition(reduceMotion ? .identity : .asymmetric(insertion: .identity,
+                                                                   removal: ShatterMessage.transition(mine: item.mine)))
             }
         }.padding(12)
     }
@@ -907,8 +932,12 @@ struct HeartNativeRoot: View {
                 } else if !revoked, let voice = item.voice {
                     Button {
                         Task {
-                            do { try audio.play(await model.api.file(voice.url)) }
-                            catch { model.status = "语音暂时无法播放。" }
+                            do {
+                                let data = try await model.api.file(voice.url)
+                                guard !model.revoked.contains(item.seq) else { return }
+                                try audio.play(data)
+                                await model.markVoiceRead(item)
+                            } catch { model.status = "语音暂时无法播放。" }
                         }
                     } label: { Label("\(max(1, (voice.durationMs ?? 0) / 1000)) 秒", systemImage: "waveform") }
                         .buttonStyle(.bordered)
@@ -923,7 +952,9 @@ struct HeartNativeRoot: View {
                 HStack(spacing: 5) {
                     Text(ChatTimestamp.label(item.at))
                     if item.mine && !revoked {
-                        Text((model.roomState?.peerRead ?? 0) >= item.seq ? "已读" : "已发送")
+                        let read = item.voice != nil ? (item.voiceRead == true || model.heardVoice.contains(item.seq))
+                                                     : (model.roomState?.peerRead ?? 0) >= item.seq
+                        Text(read ? "已读" : "已发送")
                     }
                 }.font(.caption2.monospacedDigit()).foregroundColor(outgoing ? .white.opacity(0.88) : muted)
             }
@@ -1639,6 +1670,44 @@ private struct NativeHomeScreen: View {
     }
 }
 
+private struct ShatterMessage: AnimatableModifier {
+    var progress: Double
+    let mine: Bool
+
+    var animatableData: Double {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    static func transition(mine: Bool) -> AnyTransition {
+        .modifier(active: Self(progress: 1, mine: mine), identity: Self(progress: 0, mine: mine))
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(max(0, 1 - progress * 2.6)).overlay {
+            Canvas { context, size in
+                guard progress > 0, progress < 1 else { return }
+                let width = Double(size.width)
+                let height = Double(size.height)
+                let span = min(180, width * 0.55)
+                let origin = mine ? width - span : 0
+                let tint = mine ? berry : lavender
+                for index in 0..<52 {
+                    let column = Double((index * 17) % 53) / 52
+                    let row = Double((index * 23) % 53) / 52
+                    let spread = 18 + Double(index % 7) * 6
+                    let x = origin + column * span + (column - 0.5) * spread * progress
+                    let y = (0.14 + row * 0.72) * height + (row - 0.58) * spread * progress
+                    let length = 2 + Double(index % 4) * 0.85
+                    let shard = CGRect(x: x, y: y, width: length, height: max(1, length * 0.58))
+                    context.fill(Path(roundedRect: shard, cornerRadius: 0.7),
+                                 with: .color(tint.opacity(sin(progress * Double.pi) * (0.6 + row * 0.4))))
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
+        }
+    }
+}
+
 private struct NativeMealScreen: View {
     let api: NativeAPI
     let refresh: Int
@@ -1689,6 +1758,12 @@ private struct NativeMealScreen: View {
             }.frame(maxHeight: .infinity)
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
+        .contentShape(Rectangle())
+        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { swipe in
+            let movement = swipe.translation
+            guard abs(movement.width) >= 48, abs(movement.width) > abs(movement.height) * 1.35 else { return }
+            moveDay(movement.width > 0 ? -1 : 1)
+        })
         .task(id: "\(historyDay.map(ShanghaiDay.encode) ?? "today")-\(refresh)-\(lifecycle.phase == .active)") {
             guard lifecycle.phase == .active else { return }
             repeat {
@@ -1706,7 +1781,7 @@ private struct NativeMealScreen: View {
 
     private func dateArrow(_ symbol: String, label: String, offset: Int, enabled: Bool) -> some View {
         Button {
-            if let target = ShanghaiDay.calendar.date(byAdding: .day, value: offset, to: date) { select(target) }
+            moveDay(offset)
         } label: {
             Image(systemName: symbol).font(.system(size: 13, weight: .semibold)).frame(width: 40, height: 36)
         }.accessibilityLabel(label).accessibilityIdentifier(offset < 0 ? "meal.previous" : "meal.next")
@@ -1720,6 +1795,10 @@ private struct NativeMealScreen: View {
                 .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(outlineColor).allowsHitTesting(false) }
                 .contentShape(Rectangle())
         }
+    }
+
+    private func moveDay(_ offset: Int) {
+        if let target = ShanghaiDay.calendar.date(byAdding: .day, value: offset, to: date) { select(target) }
     }
 
     private func select(_ target: Date) {

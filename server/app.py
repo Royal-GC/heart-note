@@ -13,7 +13,7 @@ from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from threading import Condition
+from threading import Condition, Thread
 from typing import NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
@@ -37,6 +37,8 @@ VOICE_ROOM_QUOTA = 25 * 1024 * 1024
 RETRACTION_PAGE_LIMIT = 200
 SQLITE_MAX_INTEGER = (1 << 63) - 1
 TYPING_TTL = 5.5
+QUICK_LIFETIME = 24 * 60 * 60
+QUICK_NOTES = {'在干嘛', '工作中', '晚安啦'}
 SHANGHAI_TIME = timezone(timedelta(hours=8))
 INVITE_LIFETIME = 48 * 60 * 60
 INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -81,7 +83,8 @@ CHAT_COLUMNS = {
     "rooms": {"state_version": "INTEGER NOT NULL DEFAULT 0", "anniversary": "TEXT",
               "retraction_version": "INTEGER NOT NULL DEFAULT 0"},
     "members": {"read_seq": "INTEGER NOT NULL DEFAULT 0", "typing_until": "REAL NOT NULL DEFAULT 0"},
-    "messages": {"reply_to": "INTEGER", "retract_version": "INTEGER NOT NULL DEFAULT 0"},
+    "messages": {"reply_to": "INTEGER", "retract_version": "INTEGER NOT NULL DEFAULT 0",
+                 "quick_expires_at": "REAL", "voice_read_version": "INTEGER NOT NULL DEFAULT 0"},
 }
 
 PHOTO_SCHEMA = """
@@ -197,6 +200,8 @@ def serialize_message(row, member_id):
         "at": row["at"],
         "mine": row["sender_id"] == member_id,
     }
+    if row["quick_expires_at"] is not None:
+        message["expiresAt"] = row["quick_expires_at"]
     if row["reply_seq"] is not None:
         message["reply"] = {
             "seq": row["reply_seq"],
@@ -208,6 +213,7 @@ def serialize_message(row, member_id):
         message["photo"] = {"id": row["photo_id"], "mime": row["photo_mime"], "bytes": row["photo_bytes"],
                             "url": f"{API_ROOT}/photos/{row['photo_id']}"}
     if row["voice_id"] is not None:
+        message["voiceRead"] = row["voice_read_version"] > 0
         message["voice"] = {"id": row["voice_id"], "mime": row["voice_mime"], "bytes": row["voice_bytes"],
                             "url": f"{API_ROOT}/voices/{row['voice_id']}", "durationMs": row["voice_duration"]}
     return message
@@ -235,7 +241,10 @@ def message_fields(body):
     text = text.strip()
     if kind == "note" and not text:
         raise ApiError(400, "invalid_message")
-    return client_id, kind, text, reply_target(body)
+    quick = body.get("quick", False)
+    if type(quick) is not bool or (quick and kind != "miss" and (kind != "note" or text not in QUICK_NOTES)):
+        raise ApiError(400, "invalid_message")
+    return client_id, kind, text, reply_target(body), quick or kind == "miss"
 
 
 def valid_sequence(value):
@@ -422,6 +431,8 @@ class Store:
                 "ON meal_entries(room_id, meal_day DESC) WHERE removed = 0"
             )
             db.execute("CREATE INDEX IF NOT EXISTS room_retractions ON messages (room_id, retract_version) WHERE retract_version > 0")
+            db.execute("CREATE INDEX IF NOT EXISTS room_voice_reads ON messages (room_id, voice_read_version) WHERE voice_read_version > 0")
+            db.execute("CREATE INDEX IF NOT EXISTS quick_expiration ON messages (quick_expires_at) WHERE quick_expires_at IS NOT NULL")
         self.home = LittleHomes(self.connect)
 
     def connect(self):
@@ -543,7 +554,8 @@ class Store:
         return {"invite": invite, "paired": False, "role": member["role"]}
 
     def post_message(self, member, body):
-        return self.publish_message(member, *message_fields(body))
+        client_id, kind, text, reply_to, quick = message_fields(body)
+        return self.publish_message(member, client_id, kind, text, reply_to, quick=quick)
 
     def post_photo(self, member, body):
         client_id, attachment, reply_to = photo_fields(body)
@@ -553,7 +565,7 @@ class Store:
         client_id, attachment, reply_to = voice_fields(body)
         return self.publish_message(member, client_id, "voice", "语音", reply_to, attachment)
 
-    def publish_message(self, member, client_id, kind, text, reply_to, attachment=None):
+    def publish_message(self, member, client_id, kind, text, reply_to, attachment=None, *, quick=False):
         room_id = member["room_id"]
         member_id = member["id"]
         with closing(self.connect()) as db, db:
@@ -567,6 +579,8 @@ class Store:
                     return {"message": serialize_message(previous, member_id)}
                 if (previous["kind"], previous["text"], previous["reply_to"]) != (kind, text, reply_to):
                     raise ApiError(409, "message_conflict")
+                if (previous["quick_expires_at"] is not None) != quick:
+                    raise ApiError(409, "message_conflict")
                 if attachment is not None and not self.same_attachment(db, previous, kind, attachment):
                     raise ApiError(409, "message_conflict")
                 return {"message": serialize_message(previous, member_id)}
@@ -579,9 +593,9 @@ class Store:
             ).fetchone()[0]
             at = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
             db.execute(
-                "INSERT INTO messages (room_id, seq, sender_id, client_id, kind, text, at, reply_to) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (room_id, seq, member_id, client_id, kind, text, at, reply_to),
+                "INSERT INTO messages (room_id, seq, sender_id, client_id, kind, text, at, reply_to, quick_expires_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (room_id, seq, member_id, client_id, kind, text, at, reply_to, time.time() + QUICK_LIFETIME if quick else None),
             )
             if attachment is not None:
                 self.save_attachment(db, room_id, seq, client_id, kind, attachment)
@@ -609,7 +623,9 @@ class Store:
 
     def save_attachment(self, db, room_id, seq, client_id, kind, attachment):
         table = ATTACHMENT_TABLES[kind]
-        if db.execute(f"SELECT 1 FROM {table} WHERE room_id = ? AND id = ?", (room_id, client_id)).fetchone():
+        if db.execute(f"SELECT 1 FROM {table} WHERE room_id = ? AND id = ?", (room_id, client_id)).fetchone() or db.execute(
+            "SELECT 1 FROM messages WHERE room_id = ? AND client_id = ? AND kind = 'retracted'", (room_id, client_id),
+        ).fetchone():
             raise ApiError(409, "message_conflict")
         used = db.execute(f"SELECT COALESCE(SUM(bytes), 0) FROM {table} WHERE room_id = ?", (room_id,)).fetchone()[0]
         quota = VOICE_ROOM_QUOTA if kind == "voice" else PHOTO_ROOM_QUOTA
@@ -797,41 +813,96 @@ class Store:
                 raise ApiError(403, "not_message_author")
             if current["kind"] == "retracted":
                 return {"message": serialize_message(current, member_id)}
-            db.execute(
-                "UPDATE rooms SET retraction_version = retraction_version + 1, state_version = state_version + 1 WHERE id = ?",
-                (room_id,),
-            )
-            version = db.execute("SELECT retraction_version FROM rooms WHERE id = ?", (room_id,)).fetchone()[0]
-            db.execute(
-                "UPDATE messages SET kind = 'retracted', text = '', reply_to = NULL, retract_version = ? "
-                "WHERE room_id = ? AND seq = ?",
-                (version, room_id, seq),
-            )
-            if current["photo_id"] is not None:
-                # Reserve the old URL without keeping its MIME type, bytes or quota.
-                db.execute("UPDATE photos SET mime = '', bytes = 0, data = X'' WHERE room_id = ? AND seq = ?", (room_id, seq))
-            if current["voice_id"] is not None:
-                db.execute(
-                    "UPDATE voices SET mime = '', bytes = 0, data = X'', duration_ms = 0 WHERE room_id = ? AND seq = ?",
-                    (room_id, seq),
-                )
+            self.remove_message_content(db, room_id, seq, current["kind"])
             retracted = db.execute(query, (room_id, seq)).fetchone()
         self.notify_update()
         return {"message": serialize_message(retracted, member_id)}
+
+    def next_message_change(self, db, room_id):
+        db.execute(
+            "UPDATE rooms SET retraction_version = retraction_version + 1, state_version = state_version + 1 WHERE id = ?",
+            (room_id,),
+        )
+        return db.execute("SELECT retraction_version FROM rooms WHERE id = ?", (room_id,)).fetchone()[0]
+
+    def remove_message_content(self, db, room_id, seq, kind):
+        version = self.next_message_change(db, room_id)
+        db.execute(
+            "UPDATE messages SET kind = 'retracted', text = '', reply_to = NULL, quick_expires_at = NULL, "
+            "voice_read_version = 0, retract_version = ? WHERE room_id = ? AND seq = ?",
+            (version, room_id, seq),
+        )
+        if kind in ATTACHMENT_TABLES:
+            db.execute(f"DELETE FROM {ATTACHMENT_TABLES[kind]} WHERE room_id = ? AND seq = ?", (room_id, seq))
+
+    def expire_quick_messages(self, now):
+        with closing(self.connect()) as db, db:
+            deadline = db.execute("SELECT MIN(quick_expires_at) FROM messages WHERE quick_expires_at IS NOT NULL").fetchone()[0]
+            if deadline is None or deadline > now:
+                return deadline
+            db.execute("BEGIN IMMEDIATE")
+            due = db.execute(
+                "SELECT room_id, seq, kind FROM messages WHERE quick_expires_at <= ? ORDER BY quick_expires_at, seq", (now,),
+            ).fetchall()
+            for room_id, seq, kind in due:
+                self.remove_message_content(db, room_id, seq, kind)
+            deadline = db.execute("SELECT MIN(quick_expires_at) FROM messages WHERE quick_expires_at IS NOT NULL").fetchone()[0]
+        if due:
+            self.notify_update()
+        return deadline
+
+    def expire_quick_loop(self):
+        while True:
+            with self.updated:
+                try:
+                    deadline = self.expire_quick_messages(time.time())
+                    delay = max(0, deadline - time.time()) if deadline is not None else 60
+                except sqlite3.Error:
+                    delay = 5
+                self.updated.wait(min(delay, 60))
+
+    def mark_voice_read(self, member, body):
+        seq = body.get("seq")
+        if not valid_sequence(seq):
+            raise ApiError(400, "invalid_message")
+        room_id = member["room_id"]
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            message = db.execute(
+                "SELECT kind, sender_id, voice_read_version FROM messages WHERE room_id = ? AND seq = ?", (room_id, seq),
+            ).fetchone()
+            if message is None or message["kind"] != "voice":
+                raise ApiError(404, "voice_not_found")
+            if message["sender_id"] == member["id"]:
+                raise ApiError(403, "invalid_state")
+            changed = message["voice_read_version"] == 0
+            if changed:
+                version = self.next_message_change(db, room_id)
+                db.execute("UPDATE messages SET voice_read_version = ? WHERE room_id = ? AND seq = ?", (version, room_id, seq))
+            state = self.serialize_state(self.room_state_row(db, member), time.time())
+        if changed:
+            self.notify_update()
+        return state
 
     def retractions(self, member, after):
         room_id = member["room_id"]
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
             rows = db.execute(
-                "SELECT seq, retract_version FROM messages WHERE room_id = ? AND retract_version > ? "
-                "ORDER BY retract_version LIMIT ?",
-                (room_id, after, RETRACTION_PAGE_LIMIT),
+                """SELECT seq, retract_version AS version, 0 AS voice FROM messages WHERE room_id = ? AND retract_version > ?
+                   UNION ALL
+                   SELECT seq, voice_read_version AS version, 1 AS voice FROM messages WHERE room_id = ? AND voice_read_version > ?
+                   ORDER BY version LIMIT ?""",
+                (room_id, after, room_id, after, RETRACTION_PAGE_LIMIT),
             ).fetchall()
-            version = rows[-1]["retract_version"] if rows else db.execute(
+            version = rows[-1]["version"] if rows else db.execute(
                 "SELECT retraction_version FROM rooms WHERE id = ?", (room_id,)
             ).fetchone()[0]
-        return {"retractions": [row["seq"] for row in rows], "version": version}
+        result = {"retractions": [row["seq"] for row in rows if not row["voice"]], "version": version}
+        voice_reads = [row["seq"] for row in rows if row["voice"]]
+        if voice_reads:
+            result["voiceReads"] = voice_reads
+        return result
 
     def read_messages(self, member, after, before=None):
         room_id = member["room_id"]
@@ -876,7 +947,8 @@ class Store:
                    COALESCE(peer.typing_until, 0) AS peer_typing_until,
                    (SELECT COUNT(*) FROM messages
                     WHERE room_id = room.id AND sender_id = peer.id
-                          AND seq > self.read_seq AND kind <> 'retracted') AS unread,
+                          AND (kind = 'voice' AND voice_read_version = 0
+                               OR kind NOT IN ('voice', 'retracted') AND seq > self.read_seq)) AS unread,
                    (SELECT MIN(typing_until) FROM members
                     WHERE room_id = room.id AND typing_until > 0) AS next_expiry
             FROM rooms AS room
@@ -1089,6 +1161,8 @@ class Handler(BaseHTTPRequestHandler):
                 return store.post_message(self.member(), self.read_json())
             if path == "/messages/retract":
                 return store.retract_message(self.member(), self.read_json())
+            if path == "/messages/voice-read":
+                return store.mark_voice_read(self.member(), self.read_json())
             if path == "/photos":
                 return store.post_photo(self.member(), self.read_json(PHOTO_BODY_LIMIT, "photo_too_large"))
             if path == "/voices":
@@ -1134,7 +1208,7 @@ class Handler(BaseHTTPRequestHandler):
                 wait = self.query_integer(query, "wait", 0, 25, clamp=True) if after is not None else 0
                 known_version = self.query_integer(query, "state", None, SQLITE_MAX_INTEGER)
                 return store.messages(member, after, wait, before, known_version)
-        if path in {"/rooms", "/join", "/room", "/messages", "/messages/retract", "/photos", "/voices", "/meals",
+        if path in {"/rooms", "/join", "/room", "/messages", "/messages/retract", "/messages/voice-read", "/photos", "/voices", "/meals",
                     "/meals/remove", "/retractions", "/state", "/healthz"}:
             raise ApiError(405, "method_not_allowed")
         raise ApiError(404, "not_found")
@@ -1300,6 +1374,8 @@ def main():
         from heart_apns import ApplePush
 
         store.apns = ApplePush(store.connect, os.environ)
+    store.expire_quick_messages(time.time())
+    Thread(target=store.expire_quick_loop, name="quick-message-expiry", daemon=True).start()
     with Server((args.host, args.port), store) as server:
         try:
             server.serve_forever()
