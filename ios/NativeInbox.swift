@@ -402,16 +402,6 @@ private struct ChatRowFrames: PreferenceKey {
         } catch { status = error.localizedDescription }
     }
 
-    func markVoiceRead(_ item: NativeMessage) async {
-        guard !item.mine, item.voiceRead != true, !heardVoice.contains(item.seq) else { return }
-        let connection = api
-        if let state: NativeState = try? await connection.json("/messages/voice-read", ["seq": item.seq]),
-           connection.token == token {
-            heardVoice.insert(item.seq)
-            merge(state)
-        }
-    }
-
     func send(text: String = "", reply: Int? = nil, miss: Bool = false, data: Data? = nil, duration: Int? = nil, quick: Bool = false) async -> Bool {
         guard !sending, paired else { return false }
         sending = true
@@ -555,6 +545,8 @@ private struct ChatRowFrames: PreferenceKey {
 }
 
 struct HeartNativeRoot: View {
+    static var windowBackground: UIColor { UIColor(paper) }
+
     @EnvironmentObject private var lifecycle: HeartSceneLifecycle
     private var phase: ScenePhase { lifecycle.phase }
     @StateObject private var model = NativeInboxModel()
@@ -624,8 +616,11 @@ struct HeartNativeRoot: View {
             model.foreground(value == .active)
             updateMessageAlerts(requestPermission: true)
             location.configure(token: model.paired ? model.token : "", active: value == .active)
-            if value != .active { finishVoiceHold(false) }
-            if value == .background { composing = false; audio.cancel() }
+            if value != .active {
+                composing = false
+                finishVoiceHold(false)
+            }
+            if value == .background { audio.cancel() }
         }
         .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
         .onChange(of: tab) { _ in updateMessageAlerts() }
@@ -936,7 +931,6 @@ struct HeartNativeRoot: View {
                                 let data = try await model.api.file(voice.url)
                                 guard !model.revoked.contains(item.seq) else { return }
                                 try audio.play(data)
-                                await model.markVoiceRead(item)
                             } catch { model.status = "语音暂时无法播放。" }
                         }
                     } label: { Label("\(max(1, (voice.durationMs ?? 0) / 1000)) 秒", systemImage: "waveform") }
@@ -954,7 +948,7 @@ struct HeartNativeRoot: View {
                     if item.mine && !revoked {
                         let read = item.voice != nil ? (item.voiceRead == true || model.heardVoice.contains(item.seq))
                                                      : (model.roomState?.peerRead ?? 0) >= item.seq
-                        Text(read ? "已读" : "已发送")
+                        Text(read ? "已读" : "未读")
                     }
                 }.font(.caption2.monospacedDigit()).foregroundColor(outgoing ? .white.opacity(0.88) : muted)
             }
@@ -1722,6 +1716,11 @@ private struct NativeMealScreen: View {
     @State private var request = UUID()
     @State private var deleteCandidate: NativeMeal?
     @State private var firstRecordedDay: Date?
+    @State private var pageWidth: CGFloat = 0
+    @State private var slideOffset: CGFloat = 0
+    @State private var dayAnimation: Task<Void, Never>?
+    @GestureState private var dragOffset: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var lifecycle: HeartSceneLifecycle
     private let slots = [("breakfast", "早餐"), ("lunch", "午餐"), ("dinner", "晚餐")]
     private static let firstCheckIn = ShanghaiDay.parse("2026-12-04")!
@@ -1752,18 +1751,33 @@ private struct NativeMealScreen: View {
                     Button("重试") { Task { await load() } }.font(.caption)
                 }
             }
-            HStack(alignment: .top, spacing: 7) {
-                memberCard(mine: true)
-                memberCard(mine: false)
-            }.frame(maxHeight: .infinity)
+            GeometryReader { bounds in
+                HStack(alignment: .top, spacing: 7) {
+                    memberCard(mine: true)
+                    memberCard(mine: false)
+                }
+                .frame(width: bounds.size.width, height: bounds.size.height)
+                .offset(x: dayAnimation == nil ? dragOffset : slideOffset)
+                .onAppear { pageWidth = bounds.size.width }
+                .onChange(of: bounds.size.width) { pageWidth = $0 }
+            }
+            .clipped()
         }
         .padding(.horizontal, 12).padding(.vertical, 4)
         .contentShape(Rectangle())
-        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { swipe in
-            let movement = swipe.translation
-            guard abs(movement.width) >= 48, abs(movement.width) > abs(movement.height) * 1.35 else { return }
-            moveDay(movement.width > 0 ? -1 : 1)
-        })
+        .simultaneousGesture(DragGesture(minimumDistance: 24)
+            .updating($dragOffset) { swipe, offset, _ in
+                let movement = swipe.translation
+                guard !reduceMotion, dayAnimation == nil, abs(movement.width) > abs(movement.height) * 1.35 else { return }
+                let canTurn = movement.width > 0 ? date > earliest : date < today
+                offset = max(-90, min(90, movement.width * (canTurn ? 0.65 : 0.12)))
+            }
+            .onEnded { swipe in
+                let movement = swipe.translation
+                guard abs(movement.width) >= 48, abs(movement.width) > abs(movement.height) * 1.35 else { return }
+                moveDay(movement.width > 0 ? -1 : 1)
+            })
+        .onDisappear { dayAnimation?.cancel() }
         .task(id: "\(historyDay.map(ShanghaiDay.encode) ?? "today")-\(refresh)-\(lifecycle.phase == .active)") {
             guard lifecycle.phase == .active else { return }
             repeat {
@@ -1803,7 +1817,31 @@ private struct NativeMealScreen: View {
 
     private func select(_ target: Date) {
         let normalized = ShanghaiDay.calendar.startOfDay(for: target)
-        guard normalized >= earliest, normalized <= today, normalized != date else { return }
+        guard dayAnimation == nil, normalized >= earliest, normalized <= today, normalized != date else { return }
+        guard !reduceMotion, pageWidth > 0 else {
+            showDay(normalized)
+            return
+        }
+        let distance = normalized > date ? pageWidth : -pageWidth
+        slideOffset = dragOffset
+        dayAnimation = Task { @MainActor in
+            defer {
+                slideOffset = 0
+                dayAnimation = nil
+            }
+            do {
+                withAnimation(.easeIn(duration: 0.12)) { slideOffset = -distance }
+                try await Task.sleep(nanoseconds: 125_000_000)
+                showDay(normalized)
+                slideOffset = distance
+                try await Task.sleep(nanoseconds: 28_000_000)
+                withAnimation(.easeOut(duration: 0.20)) { slideOffset = 0 }
+                try await Task.sleep(nanoseconds: 205_000_000)
+            } catch { return }
+        }
+    }
+
+    private func showDay(_ normalized: Date) {
         entries = []
         loadedDay = nil
         message = ""

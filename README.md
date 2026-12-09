@@ -31,6 +31,8 @@
 | 2.9.0 | 安卓 `versionCode=24`，iPhone `CFBundleVersion=26`。小家重绘竖屏全景和五处空间，加入逐帧门扇、两种楼梯结构、独立换装、家具草稿与冲突恢复，扩充厨房接力和双人休息。升级沿用已有配对和存档。 |
 | 2.9.1 | 安卓 `versionCode=25`，iPhone `CFBundleVersion=27`。撤回时双方的消息粉碎消失，服务端删除正文与附件。吃饭打卡左右滑动切换日期，四种快捷消息 24 小时后消失，语音在接收方播放后才标为已读。 |
 
+| 2.9.2 | 安卓 `versionCode=26`，iPhone `CFBundleVersion=28`。修复 iPhone 返回应用后底部偶尔空出键盘高度的问题，打卡翻日加入滑动过渡，消息回执统一用未读和已读，语音点开即记录已读。 |
+
 ## 主站项目更新日志
 
 每次发布《心上铃》新版本时，同步更新主站的[《心上铃》项目版本日志](https://royalgc.fun/projects/heart-note#project-changelog)。在主站仓库的 `royalgc-web/app/content/projects/heart-note.md` 中，把新版本加到「版本更新日志」顶部，沿用现有格式填写北京时间的发布日期、GitHub Release 链接和用户可见的改动。同步发布后打开项目页，确认新条目显示。

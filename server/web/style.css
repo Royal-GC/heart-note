@@ -114,6 +114,7 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .meal-heading output { color: var(--muted); font-size: 12px; }
 .meal-date-nav { display: flex; align-items: center; gap: 8px; }
 .meal-date-nav button { min-width: 36px; min-height: 36px; padding: 0; }
+#album-meals { overflow-x: clip; }
 #meal-today { touch-action: pan-y pinch-zoom; }
 .shatter-effect { position: fixed; pointer-events: none; z-index: 20; }
 .shatter-effect i { position: absolute; width: 4px; height: 2px; background: #a074a9; border-radius: 1px; animation: shatter-message .48s ease-out both; }

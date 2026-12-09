@@ -94,6 +94,42 @@ final class ChatControls: XCTestCase {
         XCTAssertFalse(dated.isHittable)
     }
 
+    func testReturningFromBackgroundRestoresNavigationAndDraft() {
+        let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
+        continueAfterFailure = false
+        app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession
+        app.launch()
+        let tab = app.buttons["tab.chat"]
+        XCTAssertTrue(tab.waitForExistence(timeout: 20))
+        let input = app.textViews["chat.draft"]
+        let keyboard = app.keyboards.firstMatch
+        let draft = "draft survives switching apps"
+        let restingBottom = tab.frame.maxY
+
+        input.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        if let existing = input.value as? String, !existing.isEmpty {
+            input.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        input.typeText(draft)
+        XCTAssertLessThan(tab.frame.maxY, restingBottom - 80)
+
+        for _ in 0..<3 {
+            XCUIDevice.shared.press(.home)
+            app.activate()
+            waitForDismissal(keyboard, in: app, after: "background")
+            let docked = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                tab.isHittable && abs(tab.frame.maxY - restingBottom) <= 2
+            }, object: tab)
+            let result = XCTWaiter.wait(for: [docked], timeout: 5)
+            if result != .completed { attachKeyboardSurface(app, name: "background-gap") }
+            XCTAssertEqual(result, .completed)
+            XCTAssertEqual(input.value as? String, draft)
+            input.tap()
+            XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        }
+    }
+
     func testSwitchingVoiceAndKeyboardKeepsNavigationVisible() {
         let app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
         app.launchEnvironment["HEARTNOTE_TEST_SESSION"] = fixtureSession

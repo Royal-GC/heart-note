@@ -2113,7 +2113,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 java.io.File complete = cached;
                 main.post(() -> {
                     if (request == playRequest && activeSession(credential) && !retractedRows.contains(sequence)) {
-                        playCachedVoice(complete, message, credential);
+                        playCachedVoice(complete);
                     } else complete.delete();
                 });
             } catch (Exception error) {
@@ -2156,7 +2156,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
     }
 
-    private void playCachedVoice(java.io.File file, JSONObject message, String credential) {
+    private void playCachedVoice(java.io.File file) {
         MediaPlayer source = new MediaPlayer();
         try (java.io.FileInputStream input = new java.io.FileInputStream(file)) {
             source.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
@@ -2166,7 +2166,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 if (player == ready) {
                     try {
                         ready.start();
-                        markVoiceRead(message, credential);
                     } catch (IllegalStateException unusable) {
                         stopVoice();
                         if (chat != null) chat.showFeedback("语音暂时无法播放，可以再点一次");
@@ -2192,21 +2191,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         } finally {
             file.delete();
         }
-    }
-
-    private void markVoiceRead(JSONObject message, String credential) {
-        if (message.optBoolean("mine") || message.optBoolean("voiceRead")) return;
-        long sequence = message.optLong("seq");
-        states.execute(() -> {
-            try {
-                JSONObject state = HeartApi.request("/messages/voice-read", credential, json("seq", sequence));
-                main.post(() -> {
-                    if (activeSession(credential)) receiveState(state);
-                });
-            } catch (Exception ignored) {
-                // Playing the voice again retries its receipt.
-            }
-        });
     }
 
     private void stopVoice() {

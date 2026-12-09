@@ -9,6 +9,7 @@ import static fun.royalgc.heartnote.HeartStyle.MUTED;
 import static fun.royalgc.heartnote.HeartStyle.PAPER;
 import static fun.royalgc.heartnote.HeartStyle.WINE;
 
+import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -89,6 +90,7 @@ final class AlbumsPage extends LinearLayout {
     private final LinearLayout mealRows;
     private LocalDate today = LocalDate.now(ChatView.ANNIVERSARY_ZONE);
     private LocalDate selectedDate = today;
+    private boolean slidingDay;
     private LocalDate firstDate = MEAL_START;
     private JSONArray entries = new JSONArray();
     private String mealNotice = "";
@@ -204,12 +206,21 @@ final class AlbumsPage extends LinearLayout {
         }
 
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+            if (slidingDay) return true;
+            if (event.getActionMasked() == MotionEvent.ACTION_MOVE && horizontal(event, 24)
+                    && ValueAnimator.areAnimatorsEnabled()) {
+                float movement = event.getX() - startX;
+                boolean canTurn = movement > 0 ? selectedDate.isAfter(firstDate) : selectedDate.isBefore(today);
+                mealRows.setTranslationX(Math.max(-dp(90), Math.min(dp(90), movement * (canTurn ? .65f : .12f))));
+            } else if (event.getActionMasked() == MotionEvent.ACTION_UP) {
                 if (horizontal(event, 48)) {
                     setDate(selectedDate.plusDays(event.getX() > startX ? -1 : 1));
                 } else {
+                    restoreMealPosition();
                     performClick();
                 }
+            } else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                restoreMealPosition();
             }
             return true;
         }
@@ -260,6 +271,11 @@ final class AlbumsPage extends LinearLayout {
     }
 
     private void select(int tab, boolean refresh) {
+        if (tab != MEALS && slidingDay) {
+            mealRows.animate().cancel();
+            mealRows.setTranslationX(0);
+            slidingDay = false;
+        }
         section = tab;
         vault.setVisibility(tab == PRIVATE ? VISIBLE : GONE);
         meals.setVisibility(tab == MEALS ? VISIBLE : GONE);
@@ -297,8 +313,30 @@ final class AlbumsPage extends LinearLayout {
 
     void mealFeedback(String text) { showMeals(text); }
 
+    private void restoreMealPosition() {
+        if (mealRows.getTranslationX() != 0) mealRows.animate().translationX(0).setDuration(140).start();
+    }
+
     private void setDate(LocalDate date) {
-        if (date.isAfter(today) || date.isBefore(firstDate) || date.equals(selectedDate)) return;
+        if (slidingDay) return;
+        if (date.isAfter(today) || date.isBefore(firstDate) || date.equals(selectedDate)) {
+            restoreMealPosition();
+            return;
+        }
+        if (!ValueAnimator.areAnimatorsEnabled() || mealRows.getWidth() == 0) {
+            showDate(date);
+            return;
+        }
+        slidingDay = true;
+        int distance = date.isAfter(selectedDate) ? mealRows.getWidth() : -mealRows.getWidth();
+        mealRows.animate().translationX(-distance).setDuration(120).withEndAction(() -> {
+            showDate(date);
+            mealRows.setTranslationX(distance);
+            mealRows.animate().translationX(0).setDuration(200).withEndAction(() -> slidingDay = false).start();
+        }).start();
+    }
+
+    private void showDate(LocalDate date) {
         selectedDate = date;
         entries = new JSONArray();
         showMeals("");

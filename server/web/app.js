@@ -75,6 +75,7 @@ let vaultBulkSession;
 let mealToday = chinaToday();
 let mealSelected = null;
 let mealFirst = '2026-12-04';
+let mealSliding = false;
 let mealCursor = null;
 let mealHasLoadedOlder = false;
 let mealRequest;
@@ -305,7 +306,7 @@ function readReceipt(message) {
   const read = message.kind === 'voice'
     ? message.voiceRead || heardVoice.has(message.seq)
     : message.seq <= roomState.peerRead;
-  return read ? '已读' : '已发送';
+  return read ? '已读' : '未读';
 }
 
 function messageNode(message) {
@@ -1022,10 +1023,31 @@ function renderMeals() {
   for (const button of $('album-meals').querySelectorAll('[data-meal-photo]')) mealObserver.observe(button);
 }
 
-function moveMealDay(offset) {
+async function moveMealDay(offset) {
   const base = mealSelected || mealToday;
   const date = new Date(Date.parse(base) + offset * 86400000).toISOString().slice(0, 10);
-  if (date < mealFirst || date > mealToday) return;
+  if (mealSliding || date < mealFirst || date > mealToday) return;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    showMealDay(date);
+    return;
+  }
+  mealSliding = true;
+  const cards = $('meal-today');
+  const direction = Math.sign(offset);
+  const session = token;
+  try {
+    await cards.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(' + (-direction * 100) + '%)' }],
+      { duration: 120, easing: 'ease-in', fill: 'forwards' }).finished.then(animation => animation.cancel());
+    if (session !== token || !isPhotoPane('meals')) return;
+    showMealDay(date);
+    await cards.animate([{ transform: 'translateX(' + (direction * 100) + '%)' }, { transform: 'translateX(0)' }],
+      { duration: 200, easing: 'ease-out' }).finished;
+  } finally {
+    mealSliding = false;
+  }
+}
+
+function showMealDay(date) {
   mealSelected = date === mealToday ? null : date;
   renderMeals();
   if (mealSelected && mealCursor && date < mealCursor) {
@@ -1270,18 +1292,7 @@ function closeVoice() {
 }
 
 function playLoadedVoice() {
-  const seq = voiceTrack?.seq;
-  const session = token;
-  void voicePlayer.play().then(() => {
-    const message = allMessages.get(seq);
-    if (session !== token || !message?.voice || message.mine || message.voiceRead || heardVoice.has(seq)) return;
-    void api('/messages/voice-read', { data: { seq }, session }).then((state) => {
-      if (session === token) {
-        heardVoice.add(seq);
-        applyState(state);
-      }
-    }).catch(() => {});
-  }).catch((error) => {
+  void voicePlayer.play().catch((error) => {
     if (error.name === 'NotAllowedError') flash('语音已加载，再点一下即可播放。');
     else if (error.name !== 'AbortError') flash(errorText(new Error('invalid_voice')));
   });

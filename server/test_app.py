@@ -237,7 +237,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/state", token=receiver)[1]["unread"], 1)
         self.assertEqual(self.request("GET", "/retractions", token=receiver)[1]["retractions"], [item["seq"] for item in sent])
 
-    def test_voice_is_unread_until_recipient_plays_it(self):
+    def test_voice_is_unread_until_recipient_opens_audio(self):
         sender, receiver, _ = self.create_pair()
         payload = {"id": str(uuid.uuid4()), "mime": "audio/mp4", "data": base64.b64encode(MP4).decode(), "durationMs": 1250}
         _, sent = self.request("POST", "/voices", token=sender, body=payload)
@@ -247,7 +247,12 @@ class ApiTests(unittest.TestCase):
         self.request("POST", "/state", token=receiver, body={"read": text["message"]["seq"]})
         self.assertEqual(self.request("GET", "/state", token=receiver)[1]["unread"], 1)
         self.assertEqual(self.request("POST", "/messages/voice-read", token=sender, body={"seq": seq})[0], 403)
-        status, state = self.request("POST", "/messages/voice-read", token=receiver, body={"seq": seq})
+        path = sent["message"]["voice"]["url"].removeprefix(API_ROOT)
+        self.assertEqual(self.request("GET", path, token=sender), (200, MP4))
+        self.assertEqual(self.request("HEAD", path, token=receiver), (200, b""))
+        self.assertEqual(self.request("GET", "/state", token=receiver)[1]["unread"], 1)
+        self.assertEqual(self.request("GET", path, token=receiver), (200, MP4))
+        status, state = self.request("GET", "/state", token=receiver)
         self.assertEqual((status, state["unread"]), (200, 0))
         self.assertEqual(self.request("GET", "/retractions", token=sender)[1]["voiceReads"], [seq])
         self.assertTrue(self.request("GET", "/messages", token=sender)[1]["messages"][0]["voiceRead"])

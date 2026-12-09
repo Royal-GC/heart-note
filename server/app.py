@@ -640,17 +640,21 @@ class Store:
         else:
             db.execute("INSERT INTO photos (room_id, seq, id, mime, bytes, data) VALUES (?, ?, ?, ?, ?, ?)", values)
 
-    def read_attachment(self, member, value, kind):
+    def read_attachment(self, member, value, kind, *, voice_opened=False):
         client_id = attachment_id(value)
         if client_id is None:
             raise ApiError(404, f"{kind}_not_found")
         table = ATTACHMENT_TABLES[kind]
         with closing(self.connect()) as db:
             attachment = db.execute(
-                f"SELECT mime, data FROM {table} WHERE room_id = ? AND id = ? AND bytes > 0", (member["room_id"], client_id)
+                f"SELECT a.mime, a.data, a.seq, m.sender_id, m.voice_read_version FROM {table} AS a "
+                "JOIN messages AS m ON m.room_id = a.room_id AND m.seq = a.seq "
+                "WHERE a.room_id = ? AND a.id = ? AND a.bytes > 0", (member["room_id"], client_id)
             ).fetchone()
         if attachment is None:
             raise ApiError(404, f"{kind}_not_found")
+        if voice_opened and attachment["sender_id"] != member["id"] and not attachment["voice_read_version"]:
+            self.mark_voice_read(member, {"seq": attachment["seq"]})
         return AttachmentPayload(attachment["mime"], attachment["data"])
 
     def list_meals(self, member, before, limit):
@@ -1180,7 +1184,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith(("/photos/", "/voices/")):
             if self.command in {"GET", "HEAD"}:
                 _, media, media_id = path.split("/", 2)
-                return store.read_attachment(self.member(), media_id, media.removesuffix("s"))
+                return store.read_attachment(self.member(), media_id, media.removesuffix("s"),
+                                             voice_opened=media == "voices" and self.command == "GET")
             raise ApiError(405, "method_not_allowed")
         if self.command == "GET":
             if path == "/room":

@@ -46,8 +46,12 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
     private var migration: LegacyInboxMigration?
     private let lifecycle = HeartSceneLifecycle()
 
-    func sceneDidBecomeActive(_ scene: UIScene) { lifecycle.phase = .active }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        lifecycle.phase = .active
+        window?.setNeedsLayout()
+    }
     func sceneWillResignActive(_ scene: UIScene) {
+        window?.endEditing(true)
         HeartMessageAlerts.shared.setBannerAllowed(false)
         lifecycle.phase = .inactive
     }
@@ -56,8 +60,7 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let screen = scene as? UIWindowScene else { return }
         let window = UIWindow(windowScene: screen)
-        let root = UIHostingController(rootView: HeartNativeRoot().environmentObject(lifecycle))
-        window.rootViewController = root
+        window.rootViewController = HeartSceneViewController(lifecycle: lifecycle)
         window.makeKeyAndVisible()
         self.window = window
         if options.notificationResponse?.actionIdentifier == UNNotificationDefaultActionIdentifier ||
@@ -82,6 +85,39 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func openChat() {
         DispatchQueue.main.async { NotificationCenter.default.post(name: HeartNativeSession.openChat, object: nil) }
+    }
+}
+
+/// UIKit supplies the keyboard boundary for the whole scene, including the tab bar.
+@MainActor
+private final class HeartSceneViewController: UIViewController {
+    private let host: UIViewController
+
+    init(lifecycle: HeartSceneLifecycle) {
+        let root = HeartNativeRoot().environmentObject(lifecycle).ignoresSafeArea(.keyboard, edges: .bottom)
+        let hosting = UIHostingController(rootView: root)
+        if #available(iOS 16.4, *) { hosting.safeAreaRegions = .container }
+        host = hosting
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = HeartNativeRoot.windowBackground
+        addChild(host)
+        let content = host.view!
+        content.backgroundColor = .clear
+        content.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            content.topAnchor.constraint(equalTo: view.topAnchor),
+            content.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+        host.didMove(toParent: self)
     }
 }
 

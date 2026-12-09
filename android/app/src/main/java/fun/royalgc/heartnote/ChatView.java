@@ -909,7 +909,7 @@ final class ChatView extends LinearLayout {
 
             String time = currentTime == null ? "" : currentTime.format(TIME);
             boolean read = "voice".equals(kind) ? message.optBoolean("voiceRead") : message.optLong("seq") <= peerRead;
-            String receipt = mine && !removed ? (read ? "已读" : "已发送") : "";
+            String receipt = mine && !removed ? (read ? "已读" : "未读") : "";
             meta.setText(time + (time.isEmpty() || receipt.isEmpty() ? "" : "  ·  ") + receipt);
             meta.setTextColor(removed ? wallpaperText : outgoing ? 0xFFF7DCE7 : MUTED);
             meta.setVisibility(time.isEmpty() && receipt.isEmpty() ? GONE : VISIBLE);

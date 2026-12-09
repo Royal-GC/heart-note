@@ -211,7 +211,8 @@ struct HeartDraftEditor: UIViewRepresentable {
         private func focusWhenAttached() {
             guard window != nil, !isFirstResponder else { return }
             DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.wantsFocus, self.window != nil, !self.isFirstResponder else { return }
+                guard let self = self, self.wantsFocus, let window = self.window, window.isKeyWindow,
+                      window.windowScene?.activationState == .foregroundActive, !self.isFirstResponder else { return }
                 self.becomeFirstResponder()
             }
         }
