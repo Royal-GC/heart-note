@@ -2,13 +2,17 @@ name: HeartControls
 settings:
   base:
     IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+    SWIFT_VERSION: "5.0"
+    ENABLE_DEBUG_DYLIB: NO
 targets:
   HeartNote:
     type: application
     platform: iOS
     sources:
       - path: sim-source
-        excludes: ["Info.plist", "*.png", "*.entitlements", "Widgets"]
+        excludes: ["Info.plist", "*.entitlements", "OfflineWidget.js", "Widgets"]
+      - path: sim-source/OfflineWidget.js
+        buildPhase: resources
       - path: SceneIcons
         buildPhase: resources
       - path: HomeScene
@@ -22,8 +26,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote
         INFOPLIST_FILE: sim-source/Info.plist
         PRODUCT_NAME: HeartNote
-        TARGETED_DEVICE_FAMILY: "1"
-        CODE_SIGNING_ALLOWED: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: sim-source/HeartNote.entitlements
   HeartNoteWidgets:
     type: app-extension
@@ -37,8 +40,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote.widgets
         INFOPLIST_FILE: sim-source/Widgets/Info.plist
         PRODUCT_NAME: HeartNoteWidgets
-        TARGETED_DEVICE_FAMILY: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGN_ENTITLEMENTS: sim-source/Widgets/HeartNoteWidgets.entitlements
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
   Controls:
@@ -53,6 +57,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: fun.royalgc.heartnote.controls
         TEST_TARGET_NAME: HeartNote
 schemes:
+  HeartNote:
+    build:
+      targets:
+        HeartNote: all
   Controls:
     build:
       targets:

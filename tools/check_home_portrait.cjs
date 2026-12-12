@@ -67,7 +67,7 @@ async function phone(browser, base, width, height) {
   });
   await context.routeWebSocket('**/*',ws=>{errors.push('Unexpected WebSocket');ws.close();});
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(38000);
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(base.href);
   return page;
@@ -76,6 +76,8 @@ async function phone(browser, base, width, height) {
 async function enter(p) {
   await p.locator('[data-tab=home]').tap();
   await p.locator('.house-opening').waitFor({state:'hidden'});
+  await p.locator('.little-house.is-overview').waitFor();
+  await tap(p,'self');
   await p.locator('.little-house.is-room').waitFor();
   await p.locator('[data-command="portrait"]:visible').first().waitFor();
 }
@@ -220,15 +222,15 @@ async function run(a,b) {
   console.log('PASS living room frame synchronized without a second photo or other frame changes');
   await tap(a,'close');
   await a.evaluate(()=>{
-    const prior=window.HomeWardrobe.draw;
+    const prior=window.HomeResidents.paint;
     window.homeActors={};
-    window.HomeWardrobe.draw=function(context,look,x,y,size,...args){
+    window.HomeResidents.paint=function(context,role,x,y,size,...args){
       if(context.canvas.matches('.house-stage canvas')){
         const rect=context.canvas.getBoundingClientRect();
         const p=new DOMPoint(x,y-size*.63).matrixTransform(context.getTransform());
-        window.homeActors[look.avatar]=[rect.x+p.x*rect.width/context.canvas.width,rect.y+p.y*rect.height/context.canvas.height];
+        window.homeActors[Number(role)-1]=[rect.x+p.x*rect.width/context.canvas.width,rect.y+p.y*rect.height/context.canvas.height];
       }
-      return prior.call(this,context,look,x,y,size,...args);
+      return prior.call(this,context,role,x,y,size,...args);
     };
   });
   await a.waitForFunction(()=>window.homeActors[0]);

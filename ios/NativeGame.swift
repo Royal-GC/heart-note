@@ -27,9 +27,12 @@ struct NativeGame: UIViewRepresentable {
     let didLoad: (Bool) -> Void
     private static let handler = "heartHomeAPI"
     private static let widgetActions: Set<String> = ["note", "read", "cook", "enjoy"]
-    private static let photoAssets: Set<String> = [
-        "figures", "people", "head-layers", "tailoring", "layer-hills", "layer-trees",
-        "plate-living", "plate-terrace", "plate-balcony", "plate-bedroom", "plate-kitchen"
+    private static let modelAssets: Set<String> = [
+        "bob", "chao-base", "chao-beanie", "chao-beret",
+        "chao-bucket", "chao-rig-body", "flower", "knit-chao",
+        "mary-jane", "pants", "pinafore", "shirt",
+        "sneaker", "sock", "tuft", "xuan-base",
+        "xuan-beanie", "xuan-beret", "xuan-bucket", "xuan-rig-body"
     ]
     fileprivate static var page: URL? {
         Bundle.main.url(forResource: "home", withExtension: "html", subdirectory: "HomeScene")
@@ -72,6 +75,7 @@ struct NativeGame: UIViewRepresentable {
     (() => {
         const native = window.webkit.messageHandlers.heartHomeAPI;
         window.heartHomePhotoAsset = async name => native.postMessage({photoAsset:name});
+        window.heartHomeModelAsset = async name => native.postMessage({modelAsset:name});
         const original = window.fetch.bind(window);
         let count = 0;
         window.fetch = async (path, options = {}) => {
@@ -114,21 +118,6 @@ struct NativeGame: UIViewRepresentable {
         func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             if action.request.url?.absoluteString == "heartnote://meals", view.url == NativeGame.page { owner.openMeals(); decisionHandler(.cancel); return }
-            #if os(iOS)
-            if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame == true,
-               action.sourceFrame.isMainFrame, let page = NativeGame.page,
-               view.url == page, action.sourceFrame.request.url == page,
-               let target = action.request.url?.absoluteString,
-               let portrait = ["heartnote://studio/chao": "chao", "heartnote://studio/xuan": "xuan"][target],
-               let url = URL(string: "https://royalgc.fun/heart-note/knit-room/assets/compact-tripo/index.html?look=story&portrait=" + portrait) {
-                decisionHandler(.cancel)
-                UIApplication.shared.open(url, options: [:]) { [weak view] opened in
-                    guard !opened, let view = view, view.url == page else { return }
-                    view.evaluateJavaScript("window.heartHomeStudioFailed?.()", completionHandler: nil)
-                }
-                return
-            }
-            #endif
             decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == NativeGame.page ? .allow : .cancel)
         }
 
@@ -153,17 +142,18 @@ struct NativeGame: UIViewRepresentable {
                   let arguments = message.body as? [String: String] else { replyHandler(nil, "Invalid source"); return }
             if let id = arguments["cancel"] { pending[id]?.cancel(); replyHandler(true, nil); return }
             // Keep the export canvas origin-clean without enabling broad file URL access.
-            if let name = arguments["photoAsset"] {
-                guard arguments.count == 1, NativeGame.photoAssets.contains(name) else {
-                    replyHandler(nil, "Unknown photo asset"); return
+            if let name = arguments["photoAsset"] ?? arguments["modelAsset"] {
+                let model = arguments["modelAsset"] != nil
+                guard arguments.count == 1, (model ? NativeGame.modelAssets.contains(name) : name == "manor") else {
+                    replyHandler(nil, "Unknown scene asset"); return
                 }
-                let url = page.deletingLastPathComponent().appendingPathComponent("home-" + name + ".webp")
+                let url = page.deletingLastPathComponent().appendingPathComponent("home-" + name + (model ? ".glb" : ".webp"))
                 Task {
                     let encoded = await Task.detached(priority: .userInitiated) {
                         (try? Data(contentsOf: url))?.base64EncodedString()
                     }.value
-                    guard let encoded = encoded else { replyHandler(nil, "Photo asset unavailable"); return }
-                    replyHandler("data:image/webp;base64," + encoded, nil)
+                    guard let encoded = encoded else { replyHandler(nil, "Scene asset unavailable"); return }
+                    replyHandler(model ? encoded : "data:image/webp;base64," + encoded, nil)
                 }
                 return
             }

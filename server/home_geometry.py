@@ -39,8 +39,14 @@ def problems(place, items):
         return all(abs(x-ox) >= rx or abs(y-oy) >= ry for _, ox, oy, rx, ry in obstacles)
 
     open_cells = {(i,j) for i in range(16) for j in range(16) if clear(i*25+12.5, j*25+12.5)}
-    home = (11,13)
-    seen = {home} if home in open_cells else set()
+    # A saved layout may already have an occupied landing. Keep validating
+    # the rest of its routes without moving a single stored piece.
+    home = (11, 13)
+    if home not in open_cells:
+        issues['route', 'entry'] = 1
+        home = min(open_cells, default=None,
+                   key=lambda p: ((p[0]-11)**2 + (p[1]-13)**2, *p))
+    seen = {home} if home is not None else set()
     queue = list(seen)
     while queue:
         i,j = queue.pop()

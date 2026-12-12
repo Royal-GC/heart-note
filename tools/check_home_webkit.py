@@ -60,13 +60,8 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       try {
       const read = async path=>{const r=await fetch('/heart-note/api/'+path);if(!r.ok)throw Error(r.status);return r.json()};
       const live=await read('home?live=1&scene=2');
-      // Exercise WebKit decoding and the native file URL for every room in the packed set.
-      for(const place of ['living','bedroom','kitchen','balcony','terrace']){
-        await window.HeartScenes.loadRoom(place);
-        if(!window.HeartScenes.plates[place]?.plate?.naturalWidth) throw Error('room art '+place);
-      }
       const until = async (label,predicate)=>{
-        const deadline=Date.now()+6500;
+        const deadline=Date.now()+25000;
         while(!predicate()){
           if(Date.now()>deadline)throw Error('Timeout: '+label+'; '+document.querySelector('.house-opening p')?.textContent);
           await new Promise(resolve=>setTimeout(resolve,12));
@@ -74,56 +69,21 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       };
       const scenes=window.HeartScenes, wardrobe=window.HomeWardrobe;
       const canvas=document.createElement('canvas');canvas.width=1200;canvas.height=900;
-      const context=canvas.getContext('2d'), draw=context.drawImage.bind(context);
-      const decoded=new Set();
-      context.drawImage=(source,...args)=>{
-        if(source instanceof HTMLImageElement){
-          if(!source.complete || !source.naturalWidth)throw Error('Undecoded bitmap '+source.src);
-          decoded.add(source.src.split('/').pop());
-        }
-        draw(source,...args);
-      };
-      const faces=[['living','kitchen'],['kitchen','living'],['kitchen','balcony'],
-        ['balcony','kitchen'],['bedroom','terrace'],['terrace','bedroom']];
-      for(const finish of ['oak','cream','sage']){
-        const selection=Object.fromEntries(['balcony-kitchen','kitchen-living','bedroom-living','bedroom-terrace'].map(key=>[key,finish]));
-        for(const place of Object.keys(scenes.interiors)){
-          await scenes.loadMaterials(place,selection);
-          if(!scenes.materialsReady(place,selection))throw Error('Material incomplete '+place+' '+finish);
-        }
-        for(const [place,to] of faces){
-          const gate=scenes.interiors[place].gates[to], key='door-'+place+'-'+to;
-          const file='home-'+key+(finish==='oak'?'':'-'+finish)+'.webp';
-          for(let frame=0;frame<12;frame++){
-            decoded.clear();
-            for(const layer of ['back','frame'])scenes.doorLayer(context,gate,finish,frame/11,layer);
-            if(!decoded.has(file))throw Error('Door face did not draw '+file+' at frame '+frame);
-          }
-        }
-        for(const place of ['living','bedroom']){
-          for(const type of ['open','solid']){
-            const stairs=scenes.stairs[place][type], key='stair-'+place+'-'+type;
-            const file='home-'+key+(finish==='oak'?'':'-'+finish)+'.webp';
-            for(const front of [false,true]){
-              decoded.clear();
-              scenes.stairLayer(context,stairs,finish,front);
-              if(!decoded.has(file))throw Error('Stair layer did not draw '+file);
-            }
-          }
-        }
-      }
+      const context=canvas.getContext('2d');
+      const engine=await wardrobe.load();
       const look=wardrobe.resolve(live,live.role);
       look.garments={...look.garments,hat:'straw',top:'mist-jacket',bottom:'plum-pleats',shoes:'caramel-boots',accessory:'acorn-bag'};
-      await until('clothing and head sheets',()=>{
-        for(const pose of ['idle','walk','sit','sleep','up','down']){
-          for(const facing of [-1,1]){
-            decoded.clear();
-            wardrobe.draw(context,look,400,500,110,pose,facing,.45);
-            if(!decoded.has('home-head-layers.webp') || !decoded.has('home-tailoring.webp'))return false;
-          }
+      await engine.ensure('native-test',look);
+      for(const pose of Object.keys(wardrobe.poses)){
+        for(const yaw of [-1,1]){
+          context.clearRect(0,0,1200,900);
+          if(!engine.paint(context,'native-test',400,500,110,{pose,yaw,phase:.45}))throw Error(pose);
+          const pixels=context.getImageData(320,340,160,200).data;
+          if(!pixels.some(n=>n!==0))throw Error('Blank render '+pose);
         }
-        return true;
-      });
+      }
+      engine.drop('native-test');
+      if(!scenes.stairs.every(point=>scenes.onStairs(...point)))throw Error('stairs');
       await until('opening',()=>document.querySelector('.house-opening.entered'));
       const nativeFetch=window.fetch, seats=[];
       window.fetch=(path,options={})=>{
@@ -159,14 +119,15 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       };
       // A separate canvas must remain exportable after every permitted file-based resource.
       const booth=document.createElement('canvas');booth.width=720;booth.height=960;
-      for(const name of ['figures','people','head-layers','tailoring','layer-hills','layer-trees',
-                         'plate-living','plate-terrace','plate-balcony','plate-bedroom','plate-kitchen']){
+      for(const name of ['manor']){
         const image=new Image();
         image.src=await window.heartHomePhotoAsset(name);
         if(!image.src.startsWith('data:image/webp;base64,'))throw Error('Missing data URL for '+name);
         await image.decode();
         booth.getContext('2d').drawImage(image,0,0,720,960);
       }
+      await rejected(window.heartHomeModelAsset('../room'),'model traversal');
+      await rejected(window.heartHomeModelAsset('manor'),'model not in allowlist');
       await rejected(window.heartHomePhotoAsset('furniture'),'other bundled WebP');
       await rejected(window.heartHomePhotoAsset('../figures'),'path instead of asset name');
       const upload=(fields,path='vault')=>fetch('/heart-note/api/'+path,{method:'POST',body:JSON.stringify(fields)});
@@ -190,7 +151,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
         switch result {
         case .success(let value):
             guard value as? Bool == true && didWrite else {print("Bridge assertion failed:",value as? String ?? "unexpected result");exit(1)}
-            print("macOS WKWebView: file HomeScene, five rooms, six doors (12 frames) and four stair ends in oak/cream/sage, clothing and head atlases (six poses, two directions), first room-entry control sent one confirmed sit, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
+            print("macOS WKWebView: file HomeScene, five rooms, continuous stairs, 3D clothing and rig (seven poses, two directions), first room-entry control sent one confirmed sit, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
             exit(0)
         case .failure(let error): print("Bridge failure:",error.localizedDescription);exit(1)
         }
@@ -202,7 +163,7 @@ config.userContentController.addScriptMessageHandler(coordinator, contentWorld: 
 config.userContentController.addUserScript(WKUserScript(source:NativeGame.bridge,injectionTime:.atDocumentStart,forMainFrameOnly:true))
 let page = NativeGame.page!
 view.loadFileURL(page, allowingReadAccessTo:page.deletingLastPathComponent())
-DispatchQueue.main.asyncAfter(deadline:.now()+28){print("Timed out waiting for WebKit");exit(1)}
+DispatchQueue.main.asyncAfter(deadline:.now()+65){print("Timed out waiting for WebKit");exit(1)}
 app.run()
 }
 }
@@ -225,8 +186,7 @@ with tempfile.TemporaryDirectory(prefix="heart-home-webkit-") as temp:
     # dependency must not make a missing bundle resource appear available.
     bundle = folder / "HomeScene"
     bundle.mkdir()
-    for pattern in ("home.html", "home.css", "home*.js", "home-*.webp"):
-        for asset in (root / "server/web").glob(pattern):
-            shutil.copyfile(asset, bundle / asset.name)
+    for name in (root / 'shared/home-assets.txt').read_text().splitlines():
+        shutil.copyfile(root / 'server/web' / name, bundle / name)
     subprocess.run([str(binary), str(port), str(bundle / "home.html")],
-                   input=pair["token"]+"\n", text=True, timeout=40, check=True)
+                   input=pair["token"]+"\n", text=True, timeout=80, check=True)

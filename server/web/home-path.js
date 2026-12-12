@@ -91,6 +91,20 @@ window.HeartFloor = (() => {
     }
     return {points:smooth,x:best.cell[0],y:best.cell[1],reached:!!interaction || best.cell.every((cell,i)=>cell===dest[i])};
   }
+  function nearestCell(x,y,clear){
+    if(clear(x,y))return [x,y];
+    let best=null,score=Infinity;
+    for(let i=0;i<size;i++)for(let j=0;j<size;j++){
+      const d=(x-i)**2+(y-j)**2;
+      if(d<score && clear(i,j)){score=d;best=[i,j];}
+    }
+    return best;
+  }
+  function landing(point,items){
+    const cell=nearestCell(grid(point[0]),grid(point[1]),(i,j)=>!items.some(p=>
+      Math.abs(center(i)-p.x)<p.radius[0] && Math.abs(center(j)-p.y)<p.radius[1]));
+    return cell?cell.map(center):point;
+  }
   function layoutIssues(place, items) {
     const rules=window.HeartGeometry, issues=new Map(), obstacles=[];
     const record=(key,n)=>{if(n>0)issues.set(key,n);};
@@ -105,7 +119,9 @@ window.HeartFloor = (() => {
     }
     const clear=(x,y)=>obstacles.every(([,ox,oy,rx,ry])=>Math.abs(x-ox)>=rx||Math.abs(y-oy)>=ry);
     const queue=[],seen=new Set();
-    if(clear(287.5,337.5)){queue.push([11,13]);seen.add(219);}
+    const seed=nearestCell(11,13,(i,j)=>clear(25*i+12.5,25*j+12.5));
+    if(!clear(287.5,337.5))record('route/entry',1);
+    if(seed){queue.push(seed);seen.add(index(...seed));}
     for(let n=0;n<queue.length;n++){
       const [i,j]=queue[n];
       for(const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
@@ -123,5 +139,5 @@ window.HeartFloor = (() => {
     }
     return issues;
   }
-  return {footprint,route,center,grid,layoutIssues,hitPiece};
+  return {footprint,route,center,grid,layoutIssues,hitPiece,landing};
 })();

@@ -689,6 +689,7 @@ struct HeartNativeRoot: View {
             NativeHomeScreen(token: model.token, draftNavigation: homeDraftNavigation, openMeals: { tab = .photos; photoTab = .meals },
                              didWrite: { model.refreshWidgets(force: true) })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
         }
     }
 
@@ -1185,9 +1186,9 @@ struct HeartNativeRoot: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     anniversaryCard
+                    WidgetHealth(anniversary: model.roomState?.anniversary) { model.refreshWidgets(force: true) }
                     HeartLocationSettings(model: location)
                     chatAppearance
-                    widgetGuide
                     reminders
                 }.padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 8)
             }
@@ -1302,26 +1303,6 @@ struct HeartNativeRoot: View {
         case .provisional: return "系统当前为安静递送，可在通知设置中开启横幅和声音。"
         default: return "此 iPhone 尚未授权消息通知。"
         }
-    }
-
-    private var widgetGuide: some View {
-        let extensionBundle = Bundle.main.builtInPlugInsURL?.appendingPathComponent("HeartNoteWidgets.appex")
-        let executable = extensionBundle.flatMap { Bundle(url: $0)?.executableURL }
-        return DisclosureGroup {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("回到主屏幕，长按空白处，在添加小组件中搜索「心上铃」。可选纪念日、吃饭打卡和小家门牌。")
-                if executable == nil {
-                    Text("此安装包缺少小组件扩展。请用完整版 IPA 覆盖安装，签名时保留小组件扩展。")
-                } else if !HeartWidgetSnapshotStore.canShare {
-                    Text("当前签名无法共享数据。请为心上铃和小组件使用同一签名团队，并加入同一 App Group。")
-                }
-            }.font(.footnote).foregroundColor(muted).padding(.top, 8)
-        } label: {
-            Label("iPhone 小组件", systemImage: "square.grid.2x2").font(.headline)
-        }
-            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(card, in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
     }
 
     private func cameraPermission() async -> Bool {

@@ -72,10 +72,14 @@ install -m 0644 "$stage/server/home_geometry.py" "$stage/server/home_geometry.js
 install -m 0644 "$stage/server/heart_vault.py" "$target/heart_vault.py"
 install -m 0644 "$stage/server/heart_apns.py" "$target/heart_apns.py"
 for asset in index.html app.js style.css push.js push.css sw.js notifications.html notifications.webmanifest \
-    heart-note.webmanifest push-icon.png push-icon-large.png home.css home.html; do
+    heart-note.webmanifest push-icon.png push-icon-large.png; do
     install -m 0644 "$stage/server/web/$asset" "$target/web/$asset"
 done
-install -m 0644 "$stage"/server/web/home*.js "$stage"/server/web/home-*.webp "$target/web/"
+while IFS= read -r name || [[ -n "$name" ]]; do
+    name=${name%$'\r'}
+    [[ "$name" =~ ^home(-[a-z0-9-]+)?[.](js|css|html|webp|glb)$ ]] || exit 1
+    install -m 0644 "$stage/server/web/$name" "$target/web/$name"
+done < "$stage/shared/home-assets.txt"
 /usr/bin/python3 -I -B -c 'import sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/app.py"
 /usr/bin/python3 -I -B -c 'import cryptography, sys; path = sys.argv[1]; compile(open(path, "rb").read(), path, "exec")' "$target/heart_push.py"
 systemd-analyze verify "$stage/ops/heart-note.service"

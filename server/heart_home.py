@@ -56,10 +56,10 @@ FURNITURE = {
     "accent": ("lamp", "plant", "flowers", "bookcase"),
 }
 DEFAULT_FURNITURE = {
-    "bedroom": {"seat": ["bed", 0, 1], "table": ["desk", 1, 0], "accent": ["lamp", 0, 2]},
-    "kitchen": {"table": ["range", 1, 0], "accent": ["flowers", 0, 2]},
+    "bedroom": {"seat": ["bed", 1, 1], "table": ["desk", 2, 0], "accent": ["lamp", 0, 0]},
+    "kitchen": {"table": ["dining", 1, 1], "accent": ["flowers", 0, 2]},
     "living": {"seat": ["loveseat", 0, 1], "table": ["coffee", 2, 1], "accent": ["bookcase", 0, 0]},
-    "balcony": {"seat": ["armchair", 0, 1], "table": ["dining", 1, 0], "accent": ["plant", 0, 0]},
+    "balcony": {"seat": ["armchair", 0, 1], "table": ["coffee", 2, 0], "accent": ["plant", 1, 0]},
     "terrace": {"seat": ["armchair", 1, 1]},
 }
 POSES = ("idle", "sit", "sleep", "wave")

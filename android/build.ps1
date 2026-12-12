@@ -78,13 +78,11 @@ try {
         }
     }
     $webSource = Join-Path $PSScriptRoot '..\server\web'
-    $houseFiles = Get-ChildItem -LiteralPath $webSource -File | Where-Object {
-        $_.Name -match '^home(?:-[a-z0-9-]+)?\.js$|^home-[a-z0-9-]+\.webp$|^home\.(html|css)$'
+    $houseFiles = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../shared/home-assets.txt')
+    foreach ($name in $houseFiles) {
+        if ($name -cnotmatch '^home(?:-[a-z0-9-]+)?[.](js|css|html|webp|glb)$') { throw "Invalid home asset $name" }
+        Copy-Item -LiteralPath (Join-Path $webSource $name) -Destination $houseAssets
     }
-    foreach ($houseAsset in $houseFiles) {
-        Copy-Item -LiteralPath $houseAsset.FullName -Destination $houseAssets
-    }
-    $link += @('-A', $assets)
     $unsigned = Join-Path $working 'unsigned.apk'
     Invoke-Tool $Aapt ($link + @('-o', $unsigned))
 
@@ -99,6 +97,13 @@ try {
 
     $apk = [System.IO.Compression.ZipFile]::Open($unsigned, [System.IO.Compression.ZipArchiveMode]::Update)
     try {
+        # Windows AAPT2 can emit assets/home\name. Android AssetManager
+        # requires a slash even when Windows ZIP readers display both alike.
+        foreach ($resource in Get-ChildItem -LiteralPath $assets -Recurse -File) {
+            $relative = [IO.Path]::GetRelativePath($assets, $resource.FullName).Replace('\', '/')
+            $entryName = "assets/$relative"
+            [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk, $resource.FullName, $entryName) | Out-Null
+        }
         foreach ($dexFile in Get-ChildItem -LiteralPath $dex -Filter 'classes*.dex' -File) {
             [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($apk, $dexFile.FullName, $dexFile.Name) | Out-Null
         }
@@ -154,6 +159,12 @@ try {
         'sign', '--ks', $keystore, '--ks-pass', "env:$passwordEnvironment", '--ks-key-alias', $keyAlias,
         '--v4-signing-enabled', 'false', '--out', $signed, $aligned
     )
+    $verify = [System.IO.Compression.ZipFile]::OpenRead($signed)
+    try {
+        foreach ($name in $houseFiles) {
+            if ($null -eq $verify.GetEntry("assets/home/$name")) { throw "Missing Android scene resource $name" }
+        }
+    } finally { $verify.Dispose() }
     Invoke-Tool $ApkSigner @('verify', '--print-certs', $signed)
     Invoke-Tool $ZipAlign @('-c', '-P', '16', '4', $signed)
     New-Item -ItemType Directory -Path (Split-Path -Parent $OutputApk) -Force | Out-Null

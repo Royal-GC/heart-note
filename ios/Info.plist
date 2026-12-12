@@ -9,9 +9,8 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>HeartNote</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>2.10.0</string>
-    <key>CFBundleVersion</key><string>30</string>
-    <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+    <key>CFBundleShortVersionString</key><string>2.11.0</string>
+    <key>CFBundleVersion</key><string>31</string>
     <key>LSRequiresIPhoneOS</key><true/>
     <key>MinimumOSVersion</key><string>15.0</string>
     <key>NSPhotoLibraryAddUsageDescription</key><string>把你选择的聊天照片保存到系统相册。</string>
@@ -33,7 +32,6 @@
         </dict></array></dict>
     </dict>
     <key>UIBackgroundModes</key><array><string>location</string></array>
-    <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
     <key>UISupportedInterfaceOrientations~ipad</key>

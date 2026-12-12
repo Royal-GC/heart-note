@@ -346,7 +346,8 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-picks .house-thumb { filter: drop-shadow(0 2px 2px #745b3c2e); }
 .house-thumb { display: block; width: 100%; max-width: 60px; aspect-ratio: 1; margin: 0 auto 3px; background-repeat: no-repeat; }
 .house-thumb.furniture { background-image: url('home-props.webp'); }
-.house-thumb.person { background-image: url('home-people.webp'); }
+
+
 .house-strip { display: flex; gap: 6px; overflow-x: auto; padding: 1px 0 4px; }
 .house-strip button { flex: none; }
 .house-drawer .house-placement-hint { color: var(--house-muted); font-size: 0.75rem; }
@@ -566,16 +567,10 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   --button-rim: #bd9178;
   --button-edge: #a27763;
 }
-.wardrobe-icon, .wardrobe-blank, .wardrobe-choices .house-thumb {
+.wardrobe-blank, .wardrobe-choices .house-thumb {
   width: min(100%, 42px);
   aspect-ratio: 1;
   margin: 0 auto 3px;
-}
-.wardrobe-icon {
-  display: block;
-  background-image: url('home-wearables.webp');
-  background-repeat: no-repeat;
-  background-size: 400% 400%;
 }
 .wardrobe-blank {
   display: grid;
@@ -597,13 +592,17 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   z-index: 5;
   display: grid;
   place-items: center;
-  background: radial-gradient(ellipse at 45% 35%, #fff9e8, #efe1c8 77%, #ddc9ad);
+  background: linear-gradient(#35190826,#35190842), #edd1a2 url('home-manor.webp') 71% center / cover no-repeat;
   color: #574433;
   text-align: center;
   transition: opacity .29s ease, visibility .29s;
 }
 .house-opening.entered { visibility: hidden; opacity: 0; pointer-events: none; }
-.opening-card { width: min(74%, 245px); padding: 20px 12px; }
+.opening-card {
+  width: min(74%, 245px); padding: 20px 12px;
+  border: 1px solid #fff8e8; border-radius: 25px;
+  background: #fff8eefa; box-shadow: 0 6px 25px #491f0f38;
+}
 .opening-card h2 { margin: 18px 0 5px; font-size: 1.375rem; font-weight: 700; }
 .opening-card p { margin: 0 0 14px; color: #735f4c; font-size: 0.8125rem; }
 .opening-card progress { width: 152px; height: 5px; overflow: hidden; appearance: none; border: 0; border-radius: 8px; background: #ddceb2; accent-color: #92734f; }
@@ -756,7 +755,21 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .wardrobe-choices button canvas { width: 42px; height: 40px; }
 .wardrobe-closet { max-height: 60%; overflow-y: auto; }
 .wardrobe-tabs button, .wardrobe-playback button, .wardrobe-actions button { min-height: 44px; }
-.is-decorating .house-stage { bottom: var(--editing-inset, 13rem); }
+.is-decorating .house-stage { bottom: var(--editing-inset, 0px); }
+.is-decorating .house-controls {
+  /* Keep the entire scrollport above the home indicator, not just its last row. */
+  inset: auto 0 0;
+  max-width: none;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: linear-gradient(var(--house-paper), var(--house-paper)) center bottom / 100% env(safe-area-inset-bottom, 0px) no-repeat;
+}
+.is-decorating .house-drawer {
+  border-radius: 19px 19px 0 0;
+  border-bottom: 4px solid var(--house-paper);
+  padding: 10px max(var(--house-right), (100% - 610px) / 2) 10px max(var(--house-left), (100% - 610px) / 2);
+  animation: none;
+}
+.is-decorating .house-status { margin-inline: var(--house-left) var(--house-right); }
 /* Room view. Keep the floor free for walking and furniture taps. */
 .house-head svg,.house-rail svg {
   display:block;
@@ -945,3 +958,37 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .house-drawer button[data-command="rug-save"] { width:100%; margin-top:9px; }
 .house-drawer button[data-command="rug-save"]:enabled { background:#42654d; color:#fff9ed; box-shadow:0 2px 0 #2c4633; }
 .house-drawer button[data-command="rugs"] { background:#f6e3dc; color:#873d38; }
+
+/* Live fitting and the camera in the connected house. */
+.wardrobe-preview canvas { touch-action: none; pointer-events: auto; cursor: grab; }
+.wardrobe-preview canvas:active { cursor: grabbing; }
+.wardrobe-preview .wardrobe-studio { font-size: .765rem; background: #fff7eaec; color:#674632; min-height:30px; margin:0 auto; border:1px solid #e5cbaa; box-shadow:none; }
+.wardrobe-tone { width: 24px; height: 24px; display: block; border: 2px solid #fff9eb; border-radius: 50%; margin: 0 auto 3px; box-shadow: 0 1px 3px #68492440,inset 1px 1px 3px #735c392a; }
+.wardrobe-progress { position:absolute; top:45%; left:50%; transform:translate(-50%,-50%); white-space:nowrap; z-index:3; }
+.house-room-name [data-command="scale-house"] { background: #fff0d9; padding: 3px 9px; min-height:44px; min-width:44px; margin:-1px -1px -1px 6px; font-size:.78rem; border:1px solid #ebc794; border-radius:22px; box-shadow:none; }
+.is-overview .house-room-name { padding-right: 0; }
+.is-travelling .house-rail, .is-travelling .house-tools { visibility:hidden; }
+.is-travelling .house-rooms { opacity:.48; }
+
+/* Keep shortcuts out of the walking area in shallow, wide viewports. */
+@media (orientation:landscape), (max-height:620px) {
+  .little-house:not(.has-panel) .house-controls {
+    inset:0; max-width:none; padding:0 var(--house-right) var(--house-bottom) var(--house-left);
+    justify-content:flex-end; align-items:center;
+  }
+  .house-rooms { width:min(100%,465px); padding:4px; }
+  .house-rooms .house-room-floor { display:none; }
+  .house-rooms button { min-height:44px; padding:2px; }
+  .house-rooms .house-thumb { width:23px; height:23px; }
+  .little-house:not(.has-panel) .house-tools {
+    position:absolute; left:var(--house-left); top:max(65px,calc(env(safe-area-inset-top) + 63px));
+    flex-direction:column; align-items:flex-start; justify-content:flex-start;
+    max-height:calc(100% - 130px); gap:5px;
+  }
+  .house-tools button { font-size:.75rem; padding-inline:9px; }
+  .house-rail { right:var(--house-right); }
+}
+@media (max-height:620px) and (max-width:520px) {
+  .house-rooms button { flex-direction:column; font-size:.6875rem; }
+  .house-tools .house-thumb { width:20px; flex-basis:20px; }
+}

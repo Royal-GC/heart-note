@@ -21,6 +21,34 @@ class LayoutSafetyTests(unittest.TestCase):
     def arrange(self, who, pieces, revision):
         return self.home.change(who, dict(action='arrange', place='living', pieces=pieces, version=revision), expanded=True)
 
+    def test_each_room_starts_with_clear_corridors_and_reciprocal_doors(self):
+        from home_geometry import CATALOG, placements, problems
+        from heart_home import DEFAULT_FURNITURE
+        links = CATALOG["doors"]
+        self.assertEqual(set(links), set(DEFAULT_FURNITURE))
+        self.assertEqual(sum(map(len, links.values())), 8)
+        for room, neighbors in links.items():
+            with self.subTest(room=room):
+                self.assertEqual(problems(room, placements({}, room, DEFAULT_FURNITURE)), {})
+                for neighbor, (x, y) in neighbors.items():
+                    self.assertIn(room, links[neighbor])
+                    self.assertTrue(min(x, 400-x) <= 30)
+                    self.assertTrue(0 <= y <= 400)
+                    if {room, neighbor} == {"living", "bedroom"}:
+                        self.assertGreater(x, 350)
+                    else:
+                        self.assertNotEqual(x < 200, links[neighbor][room][0] < 200)
+
+    def test_legacy_blocked_start_does_not_disable_door_checks(self):
+        from home_geometry import problems
+        occupied = {"seat": ["armchair", 285, 335, False]}
+        issues = problems("living", occupied)
+        self.assertIn(("route", "entry"), issues)
+        self.assertNotIn(("route", "kitchen"), issues)
+        self.assertNotIn(("route", "bedroom"), issues)
+        self.assertIn(("door", "table", "bedroom"),
+                      problems("living", dict(occupied, table=["desk", 356, 305, False])))
+
     def test_merged_independent_changes_cannot_wall_off_both_doors(self):
         wall = {f'extra{i}': ['bed', x, 238, False] for i, x in enumerate((50,150,250,350))}
         left, right = list(wall), list(wall)

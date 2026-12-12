@@ -67,11 +67,10 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
     photo.setAttribute('aria-label',places[place].name+' · '+poses[pose]);
     update('正在取景…');
     try{
-      const [plate,far,trees,figures,tailoring,heads]=await Promise.all([
-        'plate-'+place,'layer-hills','layer-trees','figures','tailoring','head-layers'
-      ].map(sheet));
-      if(closed || ticket!==serial)return;
-      const wardrobe=window.HomeWardrobe.forPortrait({figures,tailoring,'head-layers':heads});
+      const engine=await window.HomeWardrobe.load();
+      if(closed||ticket!==serial)return;
+      const [background]=await Promise.all([sheet('manor'),...looks.map((look,i)=>engine.ensure('photo'+i,look))]);
+      if(closed||ticket!==serial)return;
       const c=photo.getContext('2d');
       c.save();
       try{
@@ -79,13 +78,13 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
         c.fillStyle='#fff8e8';c.fillRect(0,0,1200,900);
         c.save();
         c.beginPath();c.rect(24,24,1152,764);c.clip();
-        // Pull the back wall closer, leaving the doorway and stair cutouts outside the print.
         const [cx,cy,scale]={
-          living:[539,416,1.83],kitchen:[596,420,1.58],bedroom:[640,420,1.72],
-          balcony:[505,414,1.40],terrace:[678,423,1.36]
+          living:[910,685,2.62],kitchen:[513,659,2.49],bedroom:[798,296,2.57],
+          balcony:[183,639,3.24],terrace:[193,328,3.21]
         }[place];
         c.translate(600,406);c.scale(scale,scale);c.translate(-cx,-cy);
-        window.HeartScenes.paintBase(c,{place},true,{plate,far,trees},light,true);
+        c.drawImage(background,0,0,1402,1122);
+        window.HeartScenes.light(c,light,0);
         c.restore();
         const shade=c.createLinearGradient(0,24,0,788);
         shade.addColorStop(0,'#713e2818');shade.addColorStop(.45,'#fffde21c');shade.addColorStop(1,'#67321122');
@@ -99,7 +98,9 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
           const shadow=c.createRadialGradient(0,0,12,0,0,157);
           shadow.addColorStop(0,'#63372577');shadow.addColorStop(1,'#63372500');
           c.fillStyle=shadow;c.fillRect(-160,-160,320,320);c.restore();
-          wardrobe.draw(c,look,x,y,size,pose,i && pose!=='walk'?-1:1,i?-.88:.92);
+          const index=swapped?looks.length-1-i:i;
+          const yaw=pose==='walk'?.70:i?-.25:.25;
+          if(!engine.paint(c,'photo'+index,x,y,size,{pose,yaw,phase:i?4.28:1.18,detail:true}))throw Error('models');
         });
         c.fillStyle='#995a4d';
         c.beginPath();c.moveTo(66,862);c.bezierCurveTo(12,829,56,802,66,828);
@@ -159,5 +160,5 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
     await compose();
   }
   void compose();
-  return {act,busy:()=>pending,dispose(){closed=true;uploadTask?.abort();assets.clear();}};
+  return {act,busy:()=>pending,dispose(){closed=true;uploadTask?.abort();assets.clear();for(let i=0;i<looks.length;i++)window.HomeResidents?.drop('photo'+i);}};
 };

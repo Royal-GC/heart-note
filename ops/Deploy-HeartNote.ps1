@@ -42,17 +42,17 @@ $files = @(
     'server/web/heart-note.webmanifest',
     'server/web/push-icon.png',
     'server/web/push-icon-large.png',
-    'server/web/home.css',
-    'server/web/home.html',
+    'shared/home-assets.txt',
     'ops/deploy-remote.sh',
     'ops/heart-note.service',
     'ops/nginx-heart-note.conf',
     'ops/nginx-heart-note-zones.conf'
 )
 
-$files += @(Get-ChildItem -LiteralPath (Join-Path $packageRoot 'server/web') -File |
-    Where-Object { $_.Name -match '^home(?:-[a-z0-9-]+)?\.js$|^home-[a-z0-9-]+\.webp$' } |
-    ForEach-Object { 'server/web/' + $_.Name })
+$files += @(Get-Content -LiteralPath (Join-Path $packageRoot 'shared/home-assets.txt') | ForEach-Object {
+    if ($_ -cnotmatch '^home(?:-[a-z0-9-]+)?[.](js|css|html|webp|glb)$') { throw "Invalid home asset $_" }
+    'server/web/' + $_
+})
 
 try {
     & $tar -czf $localBundle -C $packageRoot @files

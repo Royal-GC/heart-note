@@ -6,7 +6,7 @@
 
 在已安装 `cryptography` 的 Python 环境中，从仓库根目录运行 `python3 tools/play_home.py --local-album --port 8318`。用两个独立浏览器会话打开 [本机试玩入口](http://127.0.0.1:8318/heart-note/)，一端创建配对，另一端输入邀请码，然后分别进入「小家」。本地试玩使用临时 SQLite 和内存相册，退出服务后清理，无需生产账号。
 
-美术、玩法、存档和原生端的验证范围见[按报告章节列出的验收记录](docs/home-overhaul.md)。针对上一轮试玩反馈的改动和画面见[第二版补丁复测](docs/home-review-r2.md)。
+2.11 的资源构建、空间关系、存档兼容和小组件测试见[立体小家与 iPhone 小组件](docs/home-2.11.md)。此前版本的美术、玩法、存档和原生端的验证范围见[按报告章节列出的验收记录](docs/home-overhaul.md)。针对上一轮试玩反馈的改动和画面见[第二版补丁复测](docs/home-review-r2.md)。
 
 ## 换对话交接
 
@@ -30,10 +30,10 @@
 
 | 2.9.0 | 安卓 `versionCode=24`，iPhone `CFBundleVersion=26`。小家重绘竖屏全景和五处空间，加入逐帧门扇、两种楼梯结构、独立换装、家具草稿与冲突恢复，扩充厨房接力和双人休息。升级沿用已有配对和存档。 |
 | 2.9.1 | 安卓 `versionCode=25`，iPhone `CFBundleVersion=27`。撤回时双方的消息粉碎消失，服务端删除正文与附件。吃饭打卡左右滑动切换日期，四种快捷消息 24 小时后消失，语音在接收方播放后才标为已读。 |
-
 | 2.9.2 | 安卓 `versionCode=26`，iPhone `CFBundleVersion=28`。修复 iPhone 返回应用后底部偶尔空出键盘高度的问题，打卡翻日加入滑动过渡，消息回执统一用未读和已读，语音点开即记录已读。 |
 | 2.9.3 | 安卓 `versionCode=27`，iPhone `CFBundleVersion=29`。打卡采用跟手的连续分页，预加载相邻日期的照片，滑动和点开照片使用独立手势。 |
 | 2.10.0 | 安卓 `versionCode=28`，iPhone `CFBundleVersion=30`。小家从上次的房间打开，可直接换装、比心、布置地毯和拍双人合影。合影可保存到共享相册并挂进相框。 |
+| 2.11.0 | 安卓 `versionCode=29`，iPhone `CFBundleVersion=31`。小家用同一幅两层剖面场景连接五处空间，3D 骨骼人物走过房门和楼梯。iPhone 设置页可检查小组件安装和共享情况。 |
 
 ## 主站项目更新日志
 
@@ -41,11 +41,11 @@
 
 ## iPhone 完整 IPA
 
-1. 从正式仓指定提交取 `ios/`、`shared/icons/`、`server/web/home.html`、`server/web/home*.js`、`server/web/home.css` 和 `server/web/home-*.webp`。在已有私有构建仓的分支上同步这些文件和 `.github/workflows/ios.yml`。构建仓只用于打包，正式源码与提交历史留在主仓。不要复制 `.git`、服务端数据库、签名材料、生产环境配置或私密内容。
-2. 确认构建仓工作流只配置 `workflow_dispatch`，仅含一个 `ipa` 任务，runner 为 `macos-15-intel`。先把工作流放到构建仓默认分支，再手动发起一次，例如 `gh workflow run ios.yml --repo Chaochao-test/heart-note111 --ref <构建分支>`。用 `gh run view <运行编号> --repo Chaochao-test/heart-note111` 查看结果。发布打包用单次额度，跳过 push 自动触发和模拟器任务，查看结果时别另开构建或重复运行。
+1. 从正式提交同步 `ios/`、`shared/icons/`、`shared/home-assets.txt`、清单内的 `server/web/` 文件、`ops/ios-ui/{project.yml,generate.sh,stage.sh,device.sh}` 和 `.github/workflows/ios.yml` 到已有私有构建仓的专用分支。正式源码与提交历史留在主仓。不要复制服务端数据库、签名材料、生产环境配置或私密信息。
+2. 发布工作流仅手动触发，包含一个 `macos-15` 上的 `ipa` 任务。默认分支已有同名工作流时运行 `gh workflow run ios.yml --repo Chaochao-test/heart-note111 --ref <构建分支>`。使用 `gh run view <运行编号> --repo Chaochao-test/heart-note111` 查看结果。发布任务与模拟器验收分开，查看结果时不要重复发起构建。
 3. 下载 `HeartNote-unsigned-IPA` 工件中的 `HeartNote-unsigned.ipa`。工件保留 30 天，下载后核对 ZIP 完整性、主 App 与扩展的 arm64 架构、版本号及 bundle ID，并记录 SHA-256。主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上。确认包与指定源码提交对应，避免把同版本号的旧工件当成本次产物。
 
-真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。需要使用桌面组件时，让两侧的签名都包含 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。签名工具需保留 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和三种桌面组件跳转；IPA 构建成功仅表示已生成可签名的包。
+真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。需要同步数据时，让两侧的签名都包含 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。签名工具需保留 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和三种桌面组件跳转。IPA 构建成功仅表示已生成可签名的包。
 
 iPhone 前台提醒、声音和图标角标使用系统通知权限，可从 App 的消息提醒设置开启。安卓桌面是否显示数字角标取决于桌面启动器的支持。
 

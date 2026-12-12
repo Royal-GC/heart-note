@@ -53,7 +53,7 @@ private struct HeartTimeline: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HeartTimelineEntry>) -> Void) {
         let now = Date()
-        let snapshot = HeartWidgetSnapshotStore.read()
+        let snapshot = HeartWidgetSnapshotStore.readForTimeline()
         let start = ShanghaiDay.calendar.startOfDay(for: now)
         let midnights = (1...7).compactMap { ShanghaiDay.calendar.date(byAdding: .day, value: $0, to: start) }
         let entries = ([now] + midnights).map { HeartTimelineEntry(date: $0, snapshot: snapshot) }
@@ -118,7 +118,12 @@ private struct HeartWidgetView: View {
                 if snapshot.peerCooking { smallText("对方备好了食材") }
             }
         } else {
-            smallText("打开 App 同步")
+            if HeartWidgetSnapshotStore.canShare {
+                smallText("打开 App 同步")
+            } else {
+                smallText("轻点前往" + destination.title)
+                smallText("未开通数据共享")
+            }
         }
     }
 

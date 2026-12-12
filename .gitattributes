@@ -1,1 +1,9 @@
 *.sh text eol=lf
+server/web/home*.js text eol=lf
+server/web/home*.html text eol=lf
+server/web/home*.css text eol=lf
+server/web/*.glb binary
+shared/home-assets.txt text eol=lf
+ios/OfflineWidget.js text eol=lf
+# Generated bundle embeds Three.js shader literals. Review client/home3d instead.
+server/web/home-residents.js text eol=lf -diff linguist-generated=true

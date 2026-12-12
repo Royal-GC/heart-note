@@ -1,81 +1,182 @@
 'use strict';
 
-(() => {
-  // All points are in artwork pixels. Only the camera maps them to a viewport.
-  const rectangle = (l,t,r,b) => [[l,t],[r,t],[r,b],[l,b]];
-  function room(left,top,right,bottom,footY) {
-    const width=right-left;
-    return {areas:[rectangle(left,top,right,bottom)], mark:[(left+right)/2,top+(bottom-top)*.56],
-      focus:[(left+right)/2,(top+bottom)/2,width],
-      floor:[left+width*.13,footY,width*.19,-.4,-1,(bottom-footY)*.19]};
+// One continuous cutaway. World units are pixels at the artist's calibration
+// size. Furniture, touch projection, residents and routes use the same planes.
+window.HeartScenes=(()=>{
+  const width=1402,height=1122;
+  const rooms={
+    balcony:{floor:[109,685,45,-.1,-8,30],focus:[206,700],bounds:[30,472,332,842],size:111,mark:[194,592]},
+    kitchen:{floor:[352,714,78,-.2,-2,46],focus:[508,731],bounds:[332,470,693,945],size:129,mark:[518,560]},
+    living:{floor:[717,724,95,-.45,-2,46],focus:[919,741],bounds:[693,470,1129,955],size:138,mark:[903,560]},
+    bedroom:{floor:[461,367,181,0,-2,18.5],focus:[804,342],bounds:[395,166,1344,460],size:125,mark:[815,246]},
+    terrace:{floor:[76,369,68,0,0,16],focus:[248,332],bounds:[15,220,395,460],size:113,mark:[254,285]},
+  };
+  const frames={living:[899,512,62,46],bedroom:[1104,293,75,56],balcony:[263,660,52,40]};
+  function project(place,x,y,z=0){
+    const [ox,oy,xx,xy,yx,yy]=rooms[place].floor;
+    return [ox+x*xx+y*yx,oy+x*xy+y*yy-z];
   }
-  const overview={
-    balcony:room(18,682,239,994,926), kitchen:room(250,658,568,990,913),
-    living:room(585,662,940,994,920), bedroom:room(54,377,652,629,568),
-    terrace:room(663,390,934,631,567)
+  function unproject(place,sx,sy){
+    const [ox,oy,xx,xy,yx,yy]=rooms[place].floor,det=xx*yy-xy*yx;
+    return [((sx-ox)*yy-(sy-oy)*yx)/det,(xx*(sy-oy)-xy*(sx-ox))/det];
+  }
+  const link=(a,b)=>[a,b].sort().join('-');
+  // From the first rounded nosing to the flush edge of the upper floor.
+  // These are the centers of actual treads, traversed in reverse when descending.
+  const stairs=[[1244,842],[1246,816],[1250,794],[1255,772],[1258,752],[1261,730],
+    [1263,709],[1262,688],[1260,668],[1258,646],[1253,624],[1248,602],[1240,583],
+    [1234,564],[1225,545],[1216,526],[1207,509],[1196,491],[1186,475],[1178,459]];
+  function onStairs(x,y){
+    if(y<448||y>860)return false;
+    let i=0;
+    while(i<stairs.length-1 && y<(stairs[i][1]+stairs[i+1][1])/2)i++;
+    // The lower treads fan outwards. Leave the adjacent window and wall alone.
+    const halfWidth=66+(stairs.length-1-i)*1.97;
+    return Math.abs(x-stairs[i][0])<=halfWidth;
+  }
+  const links={
+    'balcony-kitchen':{start:'balcony',path:[[269,759],[305,769],[339,778]],at:[323,767],width:64},
+    'kitchen-living':{start:'kitchen',path:[[664,868],[691,867],[714,878]],at:[693,867],width:64},
+    'bedroom-terrace':{start:'bedroom',path:[[450,386],[418,388],[392,389],[368,389]],at:[397,390],width:70},
+    'bedroom-living':{start:'living',path:[[1097,874],[1168,873],[1232,866],...stairs,[1175,439]],at:[1225,693],width:140}
   };
-  const door=(opening,hinge,reverse,motif)=>({opening,hinge,reverse,motif,arch:true});
-  const interiors={
-    living:{floor:[115,552,249,-4,-6,71],entry:[600,557],light:[705,292],fire:[803,465],
-      gates:{kitchen:door([42,229,205,539],'left',true,'arch'),bedroom:{stairs:'living'}}},
-    kitchen:{floor:[106,522,255,-14,-4,76],entry:[640,526],light:[749,282],
-      gates:{balcony:door([27,230,180,548],'left',true,'garden'),living:door([1000,228,1160,549],'right',false,'arch')}},
-    bedroom:{floor:[246,530,229,2,-10,71],entry:[650,589],light:[845,300],
-      gates:{living:{stairs:'bedroom'},terrace:door([1002,204,1161,534],'right',false,'diamond')}},
-    balcony:{floor:[153,535,245,-3,-7,74],entry:[707,567],gates:{kitchen:door([982,175,1153,534],'right',false,'garden')}},
-    terrace:{floor:[167,559,231,-4,-13,69],entry:[620,548],gates:{bedroom:door([43,195,190,565],'left',true,'diamond')}}
-  };
-  const frameSpots={living:[663,238,87,66],bedroom:[886,346,100,77],balcony:[742,398,90,69]};
-  const windowBox={living:[232,107,401,347],bedroom:[435,173,331,275],kitchen:[467,108,275,236],
-    balcony:[260,26,550,322],terrace:[241,74,977,290]};
-  const sceneImages=new Map();
-  function load(name) {
-    if(!sceneImages.has(name)){
-      const image=new Image();
-      const promise=new Promise((resolve,reject)=>{
-        const timeout=setTimeout(()=>reject(new Error(name)),6500);
-        image.onload=async()=>{
-          try{if(image.decode)await image.decode();resolve(image);}catch(error){reject(error);}
-          finally{clearTimeout(timeout);}
-        };
-        image.onerror=()=>{clearTimeout(timeout);reject(new Error(name));};
-        image.src='home-'+name+'.webp';
-      }).catch(error=>{sceneImages.delete(name);throw error;});
-      sceneImages.set(name,promise);
+  // Every passage has a single hinge or stairwell in both directions.
+  function course(from,to,stand,land){
+    const key=link(from,to),gate=links[key],backward=from!==gate.start;
+    const steps=backward?[...gate.path].reverse():gate.path;
+    const nodes=[project(from,...stand),...steps,project(to,...land)];
+    const cumulative=[0];
+    for(let i=1;i<nodes.length;i++){
+      const dx=nodes[i][0]-nodes[i-1][0],dy=nodes[i][1]-nodes[i-1][1];
+      cumulative.push(cumulative[i-1]+Math.max(.01,Math.hypot(dx,dy*1.32)));
     }
-    return sceneImages.get(name);
+    const length=cumulative[cumulative.length-1];
+    function sample(t){
+      const at=Math.max(0,Math.min(length,t*length));
+      let i=1;
+      while(i<nodes.length-1 && cumulative[i]<at)i++;
+      const a=nodes[i-1],b=nodes[i],ratio=(at-cumulative[i-1])/(cumulative[i]-cumulative[i-1]);
+      const dy=b[1]-a[1],dx=b[0]-a[0];
+      const climbing=stairs.includes(a)&&stairs.includes(b);
+      const rise=climbing?Math.max(0,Math.min(1,(ratio-.08)/.78)):ratio;
+      const gait=rise*rise*(3-2*rise);
+      return {x:a[0]+dx*ratio,y:a[1]+dy*(climbing?gait:ratio),
+        pose:climbing?(backward?'down':'up'):'walk',climbing,
+        yaw:Math.atan2(dx,dy*1.8),phase:climbing?(i-1+ratio)*Math.PI:at/17,
+        gate:key,open:Math.min(1,t*4,(1-t)*4)};
+    }
+    return {sample,length,nodes,stairs:key==='bedroom-living'};
   }
-  const plates={};
-  async function loadFinish(key,finish){
-    if(!['oak','cream','sage'].includes(finish))throw new Error('fixture finish');
-    const texture=await load(finish==='oak'?key:key+'-'+finish);
-    installed.set(key+':'+finish,texture);
-    return texture;
+  function glow(c,x,y,r,inside,edge='#ffba4100',flat=1){
+    c.save();c.translate(x,y);c.scale(1,flat);
+    const halo=c.createRadialGradient(0,0,0,0,0,r);
+    halo.addColorStop(0,inside);halo.addColorStop(1,edge);
+    c.fillStyle=halo;c.fillRect(-r,-r,2*r,2*r);c.restore();
   }
-  function roomFinishes(place,selection){
-    return Object.entries(interiors[place].gates).flatMap(([to,gate])=>{
-      const finish=selection?.[[place,to].sort().join('-')] || 'oak';
-      const keys=gate.stairs?['stair-'+place+'-solid','stair-'+place+'-open']:[gate.art];
-      return keys.map(key=>[key,finish]);
-    });
+  const lamps={bedroom:[1051,261],living:[994,532],kitchen:[513,588]};
+  function light(c,mode,now,lights={}){
+    if(mode!=='day'){
+      const night=mode==='night',shade=c.createLinearGradient(0,0,0,height);
+      shade.addColorStop(0,night?'#111742a6':'#a5486052');
+      shade.addColorStop(.57,night?'#271e493f':'#dc6c2828');
+      shade.addColorStop(1,night?'#1114409c':'#92485a55');
+      c.fillStyle=shade;c.fillRect(0,0,width,height);
+      c.save();c.globalCompositeOperation='screen';
+      for(const [x,y] of [[466,260],[1050,260],[817,529],[995,529],[411,914],[943,914]]){
+        glow(c,x,y,night?74:43,night?'#ffab37ce':'#ffbe4973');
+        glow(c,x,y,18,'#ffffbddb');
+      }
+      c.restore();
+    }
+    for(const [room,[x,y]] of Object.entries(lamps)){
+      if(lights[room]){
+        glow(c,x,y,138,'#ffea7ba3');
+        glow(c,x,y+144,142,'#ffc44566',undefined,.28);
+      }
+    }
+    c.save();c.globalCompositeOperation='screen';
+    glow(c,907,664,75+Math.sin(now/130)*8,'#ff98218a');
+    glow(c,916,727,94,'#ff9e265a',undefined,.26);
+    c.restore();
   }
-  function materialsReady(place,selection){
-    return roomFinishes(place,selection).every(([key,finish])=>installed.has(key+':'+finish));
+  function path(c,points){
+    c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();
   }
-  async function loadMaterials(place,selection){
-    await Promise.all(roomFinishes(place,selection).map(([key,finish])=>loadFinish(key,finish)));
+  function layer(c,image,outline,dx=0,dy=0){
+    c.save();path(c,outline);c.clip();c.drawImage(image,dx,dy,width,height);c.restore();
   }
-  async function loadRoom(place,selection) {
-    const [plate,far,trees,vine]=await Promise.all(['plate-'+place,'layer-hills','layer-trees','layer-vine'].map(load));
-    // A room becomes playable only after both end types and all its door faces decode.
-    const keys=Object.values(interiors[place].gates).flatMap(gate=>
-      gate.stairs?['stair-'+place+'-solid','stair-'+place+'-open']:[gate.art]);
-    await Promise.all(keys.map(key=>{
-      if(!window.HomeFixtureAtlas?.[key])throw new Error(key);
-      return loadFinish(key,'oak');
-    }));
-    await loadMaterials(place,selection);
-    plates[place]={plate,far,trees,vine};
+  const rail=[[1106,825],[1114,806],[1115,713],[1124,697],[1120,677],[1136,653],[1153,670],
+    [1170,638],[1164,564],[1141,516],[1100,472],[1071,453],[1084,452],[1123,478],[1155,516],
+    [1181,551],[1194,593],[1195,637],[1190,676],[1183,716],[1172,758],[1152,797],[1149,825]];
+  const french=[[397,250],[406,236],[439,220],[441,445],[399,421]];
+  const stone=[[298,612],[342,610],[343,748],[320,755],[297,751]];
+  const pillar=[[676,596],[706,591],[706,739],[676,739]];
+  function threshold(c,key,finish,passage){
+    const gate=links[key],open=passage?.gate===key?passage.open:0;
+    if(gate.width>80)return;
+    // Polished inlay, running in the depth direction, flush with both rooms.
+    const [x,y]=gate.at;
+    c.save();c.translate(x,y);
+    c.transform(1,0,key==='balcony-kitchen'?-.45:-.08,.44,0,0);
+    const w=key==='bedroom-terrace'?57:75;
+    const paint={oak:['#85482c','#eaba7d'],cream:['#c99861','#fff4c7'],sage:['#426154','#a2b383']}[finish];
+    const wood=c.createLinearGradient(-7,0,7,0);
+    wood.addColorStop(0,paint[0]);wood.addColorStop(.2,paint[1]);wood.addColorStop(.72,paint[1]);wood.addColorStop(1,paint[0]);
+    c.fillStyle=wood;c.globalAlpha=finish==='oak'?.68:.92;c.fillRect(-6,-w,12,w*2);
+    c.fillStyle='#754222';for(const v of [-.8,0,.8]){c.beginPath();c.arc(0,w*v,2.2,0,Math.PI*2);c.fill();}
+    if(open>0)glow(c,0,0,53,'rgba(255,239,162,'+open*.72+')');
+    c.restore();
+  }
+  function fixtures(c,model,passage){
+    for(const key in links){
+      const finish=model.fixtures?.[key]||'oak';
+      threshold(c,key,finish,passage);
+      const paths={
+        'bedroom-living':[rail,[[1348,830],[1355,706],[1374,684],[1397,702],[1396,842]]],
+        'bedroom-terrace':[french,[[356,245],[392,263],[393,402],[355,385]]],
+        'balcony-kitchen':[stone], 'kitchen-living':[pillar]
+      }[key];
+      if(finish!=='oak'){
+        c.save();c.globalCompositeOperation='color';
+        c.fillStyle=finish==='sage'?'#6d8f76':'#f8e2c0';
+        for(const p of paths){path(c,p);c.fill();}
+        c.restore();
+      }
+    }
+    if(model.stairType==='open'){
+      c.save();
+      for(let i=1;i<stairs.length;i++){
+        const [x,y]=stairs[i],span=55+(19-i)*1.82;
+        c.fillStyle='#46281cb0';c.fillRect(x-span,y+4,span*2,6);
+        c.fillStyle='#ffdb9c';c.fillRect(x-span,y+2,span*2,2);
+      }
+      c.restore();
+    }
+  }
+  function foreground(c,image,passage,camera){
+    // Occluders are traced against the same artwork. The doorway and stair
+    // exist once even when the player pans all the way across the building.
+    if(passage?.gate==='bedroom-living'&&passage.y>470)layer(c,image,rail);
+    if(passage?.gate==='bedroom-terrace')layer(c,image,french);
+    if(passage?.gate==='balcony-kitchen'&&passage.y<753)layer(c,image,stone);
+    if(passage?.gate==='kitchen-living'&&passage.y<740)layer(c,image,pillar);
+    layer(c,image,[[9,358],[31,372],[91,386],[143,389],[198,382],[241,397],[278,421],[278,453],[10,454]]);
+    const drift=Math.max(-8,Math.min(8,(camera.w/2-camera.x)/camera.scale*.018-12));
+    const front=[[0,837],[36,849],[74,887],[112,857],[180,859],[256,913],[377,944],[397,894],[414,872],[439,917],
+      [481,944],[575,1009],[779,1009],[897,933],[940,875],[968,920],[1040,922],[1157,937],
+      [1257,900],[1315,912],[1402,839],[1402,1122],[0,1122]];
+    layer(c,image,front,drift,0);
+  }
+  function motes(c,now){
+    if(!now)return;
+    c.save();c.globalCompositeOperation='screen';
+    for(let i=1;i<=27;i++){
+      const a=i*731.72+now/2300;
+      const x=98+(i*187)%1200+Math.cos(a)*15,y=196+(i*197)%666+Math.sin(a*.9)*23;
+      c.globalAlpha=.26+.23*Math.sin(a*1.3);c.fillStyle='#fff8c7';
+      c.beginPath();c.arc(x,y,1.5+i%3*.6,0,Math.PI*2);c.fill();
+    }
+    c.restore();
   }
   // Design at textile scale once. The normal floor projection handles perspective in each room.
   const rugArt=new Map();
@@ -156,118 +257,6 @@
     c.drawImage(rug(style),-1.36,-1.15,2.72,2.3);
     c.restore();
   }
-  function paintSky(c,light,x,y,w,h) {
-    if(light==='day')return;
-    const night=light==='night';
-    const sky=c.createLinearGradient(0,0,0,y+h);
-    sky.addColorStop(0,night?'#182245':'#a77798');
-    sky.addColorStop(.62,night?'#303e6dde':'#f9956199');
-    sky.addColorStop(1,night?'#57587aa0':'#ffce722a');
-    c.fillStyle=sky;c.fillRect(0,0,1200,900);
-    if(!night)return;
-    for(let i=0;i<33;i++){
-      const sx=x+w*((i*983)%101)/101,sy=y+h*((i*643)%77)/130;
-      c.fillStyle=i%4?'#fff6c3c4':'#ffe8ac';
-      c.beginPath();c.arc(sx,sy,i%4?1:1.9,0,Math.PI*2);c.fill();
-    }
-    c.save();c.translate(x+w*.62,y+h*.27);
-    const glow=c.createRadialGradient(0,0,9,0,0,47);
-    glow.addColorStop(0,'#fff1cb77');glow.addColorStop(1,'#fff1cb00');
-    c.fillStyle=glow;c.fillRect(-47,-47,94,94);
-    c.fillStyle='#fff5cf';c.beginPath();c.arc(0,0,16,0,Math.PI*2);c.fill();c.restore();
-  }
-  function paintBase(c,scene,reduced,art=plates[scene.place],light='day',lit=false,height=900) {
-    const {plate,far,trees}=art;
-    const [x,y,w,h]=windowBox[scene.place];
-    const shift=reduced?0:(scene.w/2-scene.x)/scene.scale-600;
-    const dy=reduced?0:(scene.h/2-scene.y)/scene.scale-450;
-    // Overscan inside the architecture alpha mask. Fixed geometry always stays at factor 1.
-    c.drawImage(far,x-w*.7+shift*.78,y-h*.42+dy*.75,w*2.4,h*1.95);
-    c.drawImage(trees,x-w*.6+shift*.44,y+h*.40+dy*.44,w*2.2,h*.73);
-    paintSky(c,light,x,y,w,h);
-    c.drawImage(plate,0,0,1200,900);
-    if(height>900){
-      // Extend only the empty foreground. Registration of every usable floor tile is unchanged.
-      c.save();c.translate(0,1800);c.scale(1,-1);
-      const extra=height-900;
-      c.drawImage(plate,0,plate.naturalHeight*(900-extra)/900,plate.naturalWidth,
-        plate.naturalHeight*extra/900,0,900-extra,1200,extra);
-      c.restore();
-    }else lightRoom(c,scene.place,light,lit,height);
-  }
-  function lightRoom(c,place,light,lit,height){
-    if(light!=='day'){
-      const night=light==='night';
-      const tint=c.createLinearGradient(0,0,0,height);
-      tint.addColorStop(0,night?'#141b4a80':'#b74d2e42');
-      tint.addColorStop(.6,night?'#28245063':'#ffb65530');
-      tint.addColorStop(1,night?'#29203e91':'#bb5b4436');
-      c.fillStyle=tint;c.fillRect(0,0,1200,height);
-      const [lx,ly]=interiors[place].light || [610,390];
-      const r=lit?575:260;
-      const glow=c.createRadialGradient(lx,ly,5,lx,ly,r);
-      glow.addColorStop(0,lit?'#ffc3698f':'#ffbc6031');
-      glow.addColorStop(1,'#ffbd5100');
-      c.fillStyle=glow;c.fillRect(0,0,1200,height);
-    }
-  }
-  function drawVine(c,scene,reduced) {
-    const shift=reduced?0:(scene.w/2-scene.x)/scene.scale-600;
-    const outside=['terrace','balcony'].includes(scene.place);
-    const x=outside?957:1030, width=outside?300:210;
-    c.drawImage(plates[scene.place].vine,x-shift*.045,-42,width,width*2/3);
-  }
-  const installed=new Map();
-  // All native and web entries sample the same finish art, including file: WebViews.
-  function surface(key,finish){
-    return installed.get(key+':'+finish) || installed.get(key+':oak');
-  }
-  function drawPart(c,key,part,finish){
-    if(part==null)return;
-    const [sx,sy,w,h,x,y]=window.HomeFixtureAtlas[key].sprites[part];
-    c.drawImage(surface(key,finish),sx,sy,w,h,x,y,w,h);
-  }
-  const stairs={};
-  for(const [place,room] of Object.entries(interiors)){
-    for(const [to,gate] of Object.entries(room.gates)){
-      if(gate.opening){gate.art='door-'+place+'-'+to;continue;}
-      stairs[place]={};
-      for(const type of ['solid','open']){
-        const key='stair-'+place+'-'+type,path=window.HomeFixtureAtlas?.[key]?.path || [];
-        stairs[place][type]={key,path,open:type==='open'};
-      }
-      gate.path=stairs[place].solid.path;
-    }
-  }
-  function doorLayer(c,gate,finish,amount,part) {
-    const key=gate.art,art=window.HomeFixtureAtlas[key];
-    const frameIndex=Math.round(Math.max(0,Math.min(1,amount))*11);
-    const [leaf,handle,shadow]=art.frames[frameIndex];
-    const [reveal,jamb,sill]=art.fixed;
-    const [l,t,r,b]=gate.opening;
-    c.save();c.translate(l,t);c.scale((r-l)/184,(b-t)/366);
-    if(part==='frame'){
-      drawPart(c,key,jamb,finish);drawPart(c,key,sill,finish);
-    }else{
-      if(part==='back'){
-        drawPart(c,key,reveal,finish);drawPart(c,key,shadow,'oak');
-      }
-      drawPart(c,key,leaf,finish);drawPart(c,key,handle,'oak');
-    }
-    c.restore();
-  }
-  function stairLayer(c,stair,finish,front){
-    const key=stair.key,art=window.HomeFixtureAtlas[key];
-    if(front){drawPart(c,key,art.rail,finish);return;}
-    const [x,y]=stair.path[0];
-    if(key.startsWith('stair-living')){
-      c.save();c.translate(x+12,y+10);c.scale(1,.18);
-      const shadow=c.createRadialGradient(0,0,7,0,0,103);
-      shadow.addColorStop(0,'#40271f63');shadow.addColorStop(1,'#40271f00');
-      c.fillStyle=shadow;c.fillRect(-103,-103,206,206);c.restore();
-    }
-    drawPart(c,key,art.rear,finish);drawPart(c,key,art.base,finish);drawPart(c,key,art.sides,finish);
-    for(const step of art.steps)drawPart(c,key,step,finish);
-  }
-  window.HeartScenes={paintRug,rug,lightRoom,overview,interiors,frameSpots,plates,loadRoom,loadFinish,loadMaterials,materialsReady,paintBase,drawVine,doorLayer,stairs,stairLayer};
+
+  return {width,height,rooms,frames,project,unproject,stairs,onStairs,links,course,light,lamps,fixtures,foreground,motes,rug,paintRug};
 })();

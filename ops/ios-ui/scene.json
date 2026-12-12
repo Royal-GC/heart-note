@@ -1,0 +1,149 @@
+{
+  "revision": 0,
+  "role": "1",
+  "today": "2026-12-12",
+  "wateredToday": false,
+  "paired": true,
+  "lights": {},
+  "furniture": {
+    "bedroom": {
+      "seat": [
+        "bed",
+        1,
+        1
+      ],
+      "table": [
+        "desk",
+        2,
+        0
+      ],
+      "accent": [
+        "lamp",
+        0,
+        0
+      ]
+    },
+    "kitchen": {
+      "table": [
+        "dining",
+        1,
+        1
+      ],
+      "accent": [
+        "flowers",
+        0,
+        2
+      ]
+    },
+    "living": {
+      "seat": [
+        "loveseat",
+        0,
+        1
+      ],
+      "table": [
+        "coffee",
+        2,
+        1
+      ],
+      "accent": [
+        "bookcase",
+        0,
+        0
+      ]
+    },
+    "balcony": {
+      "seat": [
+        "armchair",
+        0,
+        1
+      ],
+      "table": [
+        "coffee",
+        2,
+        0
+      ],
+      "accent": [
+        "plant",
+        1,
+        0
+      ]
+    },
+    "terrace": {
+      "seat": [
+        "armchair",
+        1,
+        1
+      ]
+    }
+  },
+  "positions": {
+    "1": "living",
+    "2": "bedroom"
+  },
+  "bodyAvatars": {
+    "1": 0,
+    "2": 1
+  },
+  "features": {},
+  "garments": {
+    "1": {
+      "hat": "default",
+      "top": "default",
+      "shoes": "default",
+      "accessory": "default",
+      "bottom": "default",
+      "dress": "default"
+    },
+    "2": {
+      "hat": "default",
+      "top": "default",
+      "shoes": "default",
+      "accessory": "default",
+      "bottom": "default",
+      "dress": "default"
+    }
+  },
+  "avatars": {
+    "1": 0,
+    "2": 1
+  },
+  "outfits": {},
+  "boyRole": "1",
+  "identityKnown": true,
+  "draftScope": "local-fixture",
+  "careTotal": 0,
+  "waves": {},
+  "decor": {},
+  "actors": {},
+  "flips": {},
+  "layoutVersions": {},
+  "supper": null,
+  "frame": null,
+  "frames": {
+    "living": null,
+    "bedroom": null,
+    "balcony": null
+  },
+  "fixtures": {},
+  "stairType": "solid",
+  "rugs": {
+    "bedroom": "none",
+    "kitchen": "none",
+    "living": "daisy",
+    "balcony": "none",
+    "terrace": "none"
+  },
+  "journal": [],
+  "bouquet": null,
+  "relayVersion": 1,
+  "mealHistory": [],
+  "locationAt": {},
+  "readThrough": {},
+  "notes": [],
+  "olderNotes": false,
+  "online": [
+    "1",
+    "2"
+  ]
+}

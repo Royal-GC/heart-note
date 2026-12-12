@@ -74,6 +74,15 @@ enum HeartWidgetSnapshotStore {
         return UserDefaults(suiteName: suite)
     }
 
+    private static let lastReadKey = "heart-widget-read-v1"
+    static var lastExtensionRead: Date? { sharedDefaults?.object(forKey: lastReadKey) as? Date }
+
+    static func readForTimeline() -> HeartWidgetSnapshot? {
+        guard let value = read() else { return nil }
+        sharedDefaults?.set(Date(), forKey: lastReadKey)
+        return value
+    }
+
     static func read() -> HeartWidgetSnapshot? {
         guard let bytes = sharedDefaults?.data(forKey: key) else { return nil }
         return try? JSONDecoder().decode(HeartWidgetSnapshot.self, from: bytes)
@@ -89,6 +98,7 @@ enum HeartWidgetSnapshotStore {
     @discardableResult static func clear() -> Bool {
         guard let defaults = sharedDefaults, defaults.object(forKey: key) != nil else { return false }
         defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: lastReadKey)
         return true
     }
 }

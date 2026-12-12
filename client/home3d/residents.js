@@ -1,0 +1,267 @@
+import * as THREE from 'three';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js';
+import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {prepareWardrobe, addLayer, dress} from './knit-fit.js';
+import {storySheets} from './story-features.js';
+import {applyFace} from './face-ink.js';
+import {applyHair} from './hair-ink.js';
+import {bindRig,attachGarment,move} from './movement.js';
+import fit from './fit.json';
+import outfit from './outfit.json';
+import motion from './motions.json';
+
+// All measurements use the approved short-neck Tripo bodies and fitted complete
+// garments. IDs of old outfits stay in the shared save and resolve into real parts.
+const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+const assets=new Map(), jobs=[];
+let transfers=0;
+const cache=new Map();
+const queue=async fn=>{
+  if(transfers>=3) await new Promise(resume=>jobs.push(resume));
+  else transfers++;
+  try{return await fn();}finally{if(jobs.length)jobs.shift()();else transfers--;}
+};
+async function read(name){
+  if(window.heartHomeModelAsset){
+    const data=atob(await window.heartHomeModelAsset(name)),bytes=new Uint8Array(data.length);
+    for(let i=0;i<data.length;i++)bytes[i]=data.charCodeAt(i);
+    return bytes.buffer;
+  }
+  const response=await fetch('home-'+name+'.glb');
+  if(!response.ok)throw Error('Missing model '+name);
+  return response.arrayBuffer();
+}
+async function textureSize(object){
+  // Keep GPU textures bounded even when the two residents share no garments.
+  const maps=new Set();
+  object.traverse(mesh=>{if(mesh.isMesh&&mesh.material.map)maps.add(mesh.material.map);});
+  for(const map of maps){
+    const image=map.image;
+    const f=768/Math.max(image.width,image.height);
+    if(f>=1)continue;
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.round(image.width*f);canvas.height=Math.round(image.height*f);
+    const brush=canvas.getContext('2d');
+    brush.imageSmoothingQuality='high';
+    brush.drawImage(image,0,0,canvas.width,canvas.height);
+    image.close?.();map.image=canvas;map.needsUpdate=true;
+  }
+}
+function get(name){
+  if(!assets.has(name))assets.set(name,queue(async()=>{
+    let data;
+    for(let n=0;n<2;n++){
+      try{data=await read(name);break;}catch(err){if(n)throw err;}
+    }
+    const {scene}=await loader.parseAsync(data,'');
+    await textureSize(scene);
+    scene.traverse(mesh=>{
+      if(!mesh.isMesh)return;
+      const m=mesh.material;
+      mesh.frustumCulled=false;
+      mesh.material=new THREE.MeshBasicMaterial({map:m.map,color:m.color,side:THREE.DoubleSide,toneMapped:false});
+      m.dispose();
+    });
+    return scene;
+  }).catch(e=>{assets.delete(name);throw e;}));
+  return assets.get(name);
+}
+
+const features = {
+  chao: {eyeY:.341, eyeGap:.427, eyeWidth:.208, eyeHeight:.224, browY:.522, browWidth:.195, browHeight:.050, browGap:.434, mouthY:.152, mouthWidth:.123, mouthHeight:.022},
+  xuan: {eyeY:.355, eyeGap:.442, eyeWidth:.221, eyeHeight:.225, browY:.554, browWidth:.18, browHeight:.060, browGap:.435, mouthY:.159, mouthWidth:.118, mouthHeight:.021},
+};
+const hairFits = {
+  crop: [-.004,.074,-.170,1.298,1.112,1.412,-Math.PI/2-.077,.147],
+  bob:  [.002,-.042,-.169,1.398,1.190,1.301,-Math.PI/2-.257,.070],
+};
+const chaoCrop = [-.004,.019,-.185,1.298,1.285,1.412,-Math.PI/2-.077,.170];
+const clips={chaoCrop:[-.353,.665,.353],crop:[-.353,.635,.339],bob:[-.302,.647,.320]};
+function mount(source,fit){
+  const [x,y,z,w,h,d,yaw=-Math.PI/2,pitch=0]=fit;
+  const pivot=new THREE.Group(), frame=new THREE.Group();
+  frame.add(source.clone());frame.rotation.y=yaw;
+  const bounds=new THREE.Box3().setFromObject(frame,true);
+  const size=bounds.getSize(new THREE.Vector3()),mid=bounds.getCenter(new THREE.Vector3());
+  frame.position.set(-mid.x,-bounds.min.y,-mid.z);
+  pivot.add(frame);pivot.scale.set(w/size.x,h/size.y,d/size.z);
+  pivot.rotation.x=pitch;pivot.position.set(x,y,z);
+  return pivot;
+}
+function resolve(look){
+  const a=look.avatar||0, g=look.garments;
+  const id=a%2?'xuan':'chao', f=look.features?.face??a;
+  const source=f%2?'xuan':'chao';
+  const hairIndex=look.features?.hair??a;
+  const hair=hairIndex%2?'bob':'crop';
+  const hat=g.hat==='default'?(['none','none','bucket','none','none','beret'][a]):
+    ({'straw':'bucket','moss-beret':'beret','berry-bonnet':'beanie','star-cap':'beanie'}[g.hat]||'none');
+  const clip=g.accessory==='default'?a===1?'cherry-pin':null:g.accessory;
+  const color=({'mist-jacket':'sky','sage-vest':'mint','cable-cardigan':'oat','rose-cape':'rose'})[g.top]
+      ||['sky','oat','oat','violet','honey','mint'][a];
+  const single=g.dress && g.dress!=='default';
+  const skirt=g.dress==='daisy-dress'||(!single&&(g.bottom==='plum-pleats'||(g.bottom==='default'&&a===1&&g.top==='default')));
+  const shirtOnly=skirt||single||g.top===null;
+  const shoe=g.shoes==='default'?(a%2?'mary-jane':'sneaker'):
+    g.shoes===null?null:['berry-maryjanes','caramel-boots'].includes(g.shoes)?'mary-jane':'sneaker';
+  const worn=['shirt',...(!shirtOnly?['knit']:[]),skirt?'pinafore':'pants','sock',...(shoe?[shoe]:[])];
+  return {id,hat,hair,clip,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
+    hairIndex,shoe,g,skirt,single,bottom:g.bottom};
+}
+function tint(node,rgb){
+  if(rgb)node?.traverse(m=>{if(m.isMesh)m.material.color.setRGB(...rgb);});
+}
+let sheets,engine,scene,camera,surface,unavailable=false;
+function init(){
+  if(engine)return;
+  surface=document.createElement('canvas');
+  surface.className='home-webgl';
+  engine=new THREE.WebGLRenderer({canvas:surface,alpha:true,antialias:true,powerPreference:'low-power'});
+  engine.setClearColor(0,0);
+  scene=new THREE.Scene();
+  const sun=new THREE.DirectionalLight(0xfff4e4,1.11);
+  sun.position.set(-1.65,3.5,4);
+  const rim=new THREE.DirectionalLight(0xf0f3ff,.3);
+  rim.position.set(2,1,-2);
+  scene.add(new THREE.HemisphereLight(0xfffcf5,0xe2d1bf,1.62),sun,rim);
+  camera=new THREE.OrthographicCamera(-.58,.58,.58,-.58,.01,12);
+  sheets=storySheets();
+  surface.addEventListener('webglcontextlost',e=>{
+    e.preventDefault();unavailable=true;
+    window.dispatchEvent(new CustomEvent('home-renderer-lost'));
+  });
+  surface.addEventListener('webglcontextrestored',()=>{
+    unavailable=false;
+    for(const e of cache.values())e.frame='';
+    window.dispatchEvent(new CustomEvent('home-renderer-restored'));
+  });
+}
+
+async function assemble(look){
+  const {id,hat,hair,hairIndex,clip,worn,color,eye,source,g,single}=resolve(look);
+  const [rig,base,wig,cap,pin,...layers]=await Promise.all([
+    get(id+'-rig-body'),get(id+'-base'),get(hair==='crop'?'tuft':'bob'),
+    hat==='none'?null:get(id+'-'+hat),clip?get('flower'):null,
+    ...worn.map(s=>get(s==='knit'?'knit-chao':s))
+  ]);
+  const root=new THREE.Group(),head=new THREE.Group(),body=cloneRig(rig);
+  const role={id,root,body,head,knitFit:outfit[id],color,features:{eyes:eye,mouth:eye}};
+  const scale=id==='chao'?.238:.236;
+  const f=fit[id];
+  body.rotation.y=f.yaw;
+  body.scale.setScalar(f.scale);
+  body.position.set(-f.neck[0]*f.scale,-motion[id].floor*f.scale,-f.neck[2]*f.scale);
+  body.traverse(m=>{if(m.isMesh){
+    m.material=m.material.clone();
+    m.material.color.setRGB(...(id==='chao'?[.99,1.46,2.06]:[1,1.48,2.12]));
+  }});
+  role.headY=(f.neck[1]-f.floor)*f.scale-f.overlap+.0045;
+  head.position.set(0,role.headY,-(id==='chao'?.018:.031)*scale);
+  head.scale.setScalar(scale);
+  const form=base.clone();
+  form.scale.set(...(id==='chao'?[1.038,.982,.966]:[1.04,1.022,.968]));
+  head.add(form);root.add(body,head);
+  role.face=applyFace(form,sheets,{id,noseY:.271,skin:0xffdfc9,softness:.731,nose:.25,blush:.432,
+    selected:{eyes:eye,brows:source,mouth:eye},...features[id]});
+  role.face.setHair(hair);
+  const raised=id==='chao'&&hair==='crop'&&!cap;
+  const pose=raised?[...chaoCrop]:[...hairFits[hair]];
+  if(cap){pose[4]*=.96;pose[5]*=.95;}
+  const locks=mount(wig,pose);
+  if(hair==='crop'&&!cap)locks.rotation.z=-.02;
+  head.add(applyHair(locks,hair,hat,hairIndex));
+  if(cap){
+    const hatModel=cap.clone();
+    hatModel.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
+    hatModel.scale.set(1.405,1.15,1.41);hatModel.position.set(0,-.032,.015);
+    tint(hatModel,{'moss-beret':[.67,1.14,.72],'star-cap':[.71,.7,1.36],'berry-bonnet':[1.21,.46,.61]}[g.hat]);
+    head.add(hatModel);
+  }
+  if(pin){
+    const badge=pin.clone();
+    badge.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
+    const badgeOnHead=!cap&&clip!=='acorn-bag';
+    if(badgeOnHead){
+      badge.rotation.set(-.14,-2.24,0);badge.position.set(...clips[raised?'chaoCrop':hair]);
+      badge.scale.setScalar(hair==='bob'?.258:.219);head.add(badge);
+    }else{
+      badge.rotation.set(-.19,-Math.PI/2,0);
+      badge.position.set(-.044,id==='chao'?.428:.407,worn.includes('knit')?.100:.073);
+      badge.scale.setScalar(.046);root.add(badge);
+    }
+    tint(badge,{'lavender':[.74,.57,1.35],'wheat-scarf':[1.23,.84,.48],'acorn-bag':[1.21,.46,.47]}[clip]);
+  }
+  bindRig(role);prepareWardrobe(role);
+  worn.forEach((item,i)=>{
+    addLayer(role,item,layers[i]);role.worn.add(item);
+    attachGarment(role,item);
+  });
+  dress(role,'fitted',false);
+  tint(role.layers.pants,single?[.25,.38,.67]:g.bottom==='denim-shorts'?[.37,.69,1.22]:g.bottom===null?[.92,.9,.98]:null);
+  tint(role.layers.pinafore,g.bottom==='plum-pleats'&& !single?[.60,.79,1.95]:null);
+  tint(role.layers.sneaker,{'cream-slippers':[1.52,1.29,1.05],'sage-wellies':[.76,1.35,.77]}[g.shoes]);
+  tint(role.layers['mary-jane'],g.shoes==='berry-maryjanes'?[1.39,.62,1.43]:null);
+  return role;
+}
+
+function release(role){
+  if(!role)return;
+  role.root.removeFromParent();
+  role.root.traverse(m=>{if(m.isMesh){m.material.dispose();m.skeleton?.dispose();}});
+}
+function ensure(slot,look){
+  init();
+  const key=JSON.stringify(look);
+  let current=cache.get(slot);
+  if(current?.key===key)return current.pending;
+  release(current?.role);
+  const record={key,frame:'',canvas:current?.canvas||document.createElement('canvas')};
+  cache.set(slot,record);
+  record.pending=assemble(look).then(role=>{
+    if(cache.get(slot)===record)record.role=role;else release(role);
+  }).catch(e=>{if(cache.get(slot)===record)cache.delete(slot);throw e;});
+  return record.pending;
+}
+function drop(slot){
+  release(cache.get(slot)?.role);
+  cache.delete(slot);
+}
+function paint(ctx,slot,x,y,height,opts={}){
+  const record=cache.get(slot),role=record?.role;
+  if(!role || unavailable)return false;
+  const {pose='idle',yaw=.2,phase=0,now=0,lean=0}=opts;
+  // Keep one current live render per subject. The room's light and camera can
+  // redraw without re-skinning an unchanged actor. Any pose, face, view or
+  // outfit change re-renders the real model with the same WebGL depth buffer.
+  const step=opts.detail?1/80:1/20;
+  const bucket=opts.detail?768:height*ctx.getTransform().a>255?432:288;
+  const key=[pose,Math.round(yaw/step),Math.round(phase*9),lean,Math.round(now/920),
+      now>0&&now%4700<124,bucket].join('/');
+  const output=record.canvas;
+  const nominal=role.id==='chao'?.834:.786;
+  const center=pose==='sit'?.179:pose==='sleep'?.002:.404;
+  if(record.frame!==key){
+    if(surface.width!==bucket)engine.setSize(bucket,bucket,false);
+    move(role,pose,phase,yaw,lean,now);
+    camera.position.set(0,center+(pose==='sleep'?2.42:pose==='sit'?1.38:.62),5);
+    camera.lookAt(0,center,0);
+    scene.add(role.root);
+    engine.render(scene,camera);
+    scene.remove(role.root);
+    if(output.width!==bucket){output.width=bucket;output.height=bucket;}
+    const c=output.getContext('2d');
+    c.clearRect(0,0,bucket,bucket);
+    c.drawImage(surface,0,0);
+    record.frame=key;
+    record.triangles=engine.info.render.triangles;
+    record.pose=pose;
+  }
+  const side=height*1.16/nominal;
+  ctx.drawImage(output,x-side/2,y-side*(.5+center/1.16),side,side);
+  return true;
+}
+window.HomeResidents={ensure,drop,paint,stats:()=>Array.from(cache,([slot,r])=>({
+  slot,meshes:r.role?.root.children.length||0,triangles:r.triangles,pose:r.pose,rig:!!r.role?.bones,
+  ready:!!r.role&& !unavailable
+}))};

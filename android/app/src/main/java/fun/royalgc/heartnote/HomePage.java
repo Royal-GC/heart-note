@@ -1,9 +1,7 @@
 package fun.royalgc.heartnote;
 
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
 import android.content.Context;
-import android.content.Intent;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
@@ -23,7 +21,6 @@ import org.json.JSONObject;
 
 final class HomePage extends FrameLayout {
     private static final String HOME_URL = HeartApi.SITE + "home.html";
-    private static final String STUDIO_URL = HeartApi.SITE + "knit-room/assets/compact-tripo/index.html?look=story&portrait=";
     private final Supplier<String> token;
     private final Runnable openMeals;
     private final TextView status;
@@ -117,17 +114,6 @@ final class HomePage extends FrameLayout {
                     post(openMeals);
                     return true;
                 }
-                if (fromHome && loaded && !failed && request.hasGesture() && !request.isRedirect()
-                        && ("heartnote://studio/chao".equals(target) || "heartnote://studio/xuan".equals(target))) {
-                    String portrait = "heartnote://studio/chao".equals(target) ? "chao" : "xuan";
-                    try {
-                        getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(STUDIO_URL + portrait))
-                                .addCategory(Intent.CATEGORY_BROWSABLE));
-                    } catch (ActivityNotFoundException | SecurityException unavailable) {
-                        browser.evaluateJavascript("window.heartHomeStudioFailed?.()", null);
-                    }
-                    return true;
-                }
                 return !allowed(request.getUrl());
             }
 
@@ -181,13 +167,14 @@ final class HomePage extends FrameLayout {
         else if (name.equals("home.css")) mime = "text/css";
         else if (name.matches("home(?:-[a-z0-9-]+)?[.]js")) mime = "application/javascript";
         else if (name.matches("home-[a-z0-9-]+[.]webp")) mime = "image/webp";
+        else if (name.matches("home-[a-z0-9-]+[.]glb")) mime = "model/gltf-binary";
         else return null;
         try {
             InputStream data = getContext().getAssets().open("home/" + name);
-            return new WebResourceResponse(mime, name.endsWith(".webp") ? null : "UTF-8", 200, "OK",
-                    Collections.singletonMap("Content-Security-Policy", "default-src 'self'; img-src 'self' blob:; object-src 'none'; frame-src 'none'"), data);
+            return new WebResourceResponse(mime, (name.endsWith(".webp") || name.endsWith(".glb")) ? null : "UTF-8", 200, "OK",
+                    Collections.singletonMap("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; img-src 'self' blob: data:; object-src 'none'; frame-src 'none'"), data);
         } catch (IOException unavailable) {
-            // Let the scene loader recover with its matching legacy set.
+            // Missing assets must not silently load a different version from the network.
             return new WebResourceResponse(mime, null, 404, "Not Found", Collections.emptyMap(), null);
         }
     }
