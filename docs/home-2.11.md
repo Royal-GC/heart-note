@@ -28,13 +28,15 @@ node tools/check_offline_widget.cjs
 
 ```sh
 node tools/check_home_wardrobe.cjs http://127.0.0.1:8318/heart-note/
+node tools/check_home_scenes.cjs 8318 output/playwright/passages
 node tools/check_home_mobile.cjs 8318 output/playwright/mobile
+node tools/test_home_piece_masks.cjs
 node tools/test_home_editor.cjs 8318 output/playwright/editor
 node tools/test_home_first_seat.cjs 8318
 node tools/test_home_relay.cjs 8318 output/playwright/relay
 ```
 
-2.11 验收覆盖 320 × 568 至 1540 × 700 的八种视口、双指缩放、极限拖动、四边透明度、门路往返、楼梯逐级命中和家具操作。另测大字、键盘与短屏安全区，试衣间的七种动作、四顶帽子和六套造型，以及合影保存中断后的幂等重试。旧版房间贴图和 2D 剪影的历史截图仅用来查看当时版本。
+2.11 验收覆盖 320 × 568 至 1540 × 700 的八种视口、双指缩放、极限拖动、四边透明度、门路往返、楼梯逐级命中和家具操作。另测大字、键盘与短屏安全区，试衣间的七种动作、四顶帽子和六套造型，以及合影保存中断后的幂等重试。`check_home_scenes.cjs` 在下载背景和模型时模拟断线，点击重试后沿画面中的门槛和楼梯完成八次双向通行，每次都用另一端的会话核实人物位置。旧版分房间贴图和 2D 剪影的截图仅用来查看当时版本。
 
 ## iPhone 原生小组件
 
