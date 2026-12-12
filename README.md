@@ -74,6 +74,12 @@ Windows 上使用 Playwright 时，用 `chromium.launch({ channel: 'chromium', h
 
 ## iPhone IPA 构建记录
 
+### 2.10.0 (30)
+
+- [发布源码](https://github.com/Royal-GC/heart-note/tree/6a52a149489266cb662d5084c176cd5615a1e697) 与构建快照 `baf75c4` 的 113 个打包输入一致。[Actions 运行 48961084191](https://github.com/Chaochao-test/heart-note111/actions/runs/48961084191) 已生成 [v2.10.0 的未签名 IPA](https://github.com/Royal-GC/heart-note/releases/tag/v2.10.0)。主应用与桌面组件均为 arm64，构建号 30。APK 构建号 28，证书与 v2.9.3 一致。两包均核对了 77 份小家资源。
+- 安装包 SHA-256 为 `9d45ad897dc9c98d797c9978e7e27d5b681bdfc821edd81316c2508121864e6e`（APK）和 `13a3b2d957a534afd7178a0aa07a996cbd19cfa6d1ab7bca622bb3d2a85e807b`（IPA）。
+- 在安装了 Playwright Core 和 Python 依赖的环境中执行 `node tools/check_home_portrait.cjs` 可用临时配对复测地毯、换装、合影断线重试与挂相框。两端真机覆盖安装、应用跳转和 iPhone 相册写入仍待实测。
+
 ### 2.9.3 (29)
 
 - 正式发布源码为 `6df60b4`。私有构建仓的快照为 `e9ac3f9`。[Actions 运行 48237862585](https://github.com/Chaochao-test/heart-note111/actions/runs/48237862585)
