@@ -81,8 +81,16 @@ install -m 0644 "$stage"/server/web/home*.js "$stage"/server/web/home-*.webp "$t
 systemd-analyze verify "$stage/ops/heart-note.service"
 
 nginx_changed=0
-if ! cmp -s "$stage/ops/nginx-heart-note.conf" "$snippet"; then
-    install -m 0644 "$stage/ops/nginx-heart-note.conf" "$snippet"
+# Preserve the separately published fitting room when upgrading the main app.
+candidate="$stage/heart-note-site.conf"
+cp "$stage/ops/nginx-heart-note.conf" "$candidate"
+studio_include="include $home/knit-room/current/preview.conf;"
+if [[ -f "$home/knit-room/current/preview.conf" && -f "$snippet" ]] &&
+    grep -Fxq "$studio_include" "$snippet" && ! grep -Fxq "$studio_include" "$candidate"; then
+    printf '\n%s\n' "$studio_include" >>"$candidate"
+fi
+if ! cmp -s "$candidate" "$snippet"; then
+    install -m 0644 "$candidate" "$snippet"
     nginx_changed=1
 fi
 if ! cmp -s "$stage/ops/nginx-heart-note-zones.conf" "$zones"; then

@@ -28,7 +28,7 @@ def request(route, body, token=None):
 
 
 sources = [
-    "import AppKit\nimport WebKit",
+    "import AppKit\nimport ImageIO\nimport WebKit",
     between(inbox, "final class HeartNoRedirect", "struct NativeAPI"),
     'enum NativeAPI { static let base = "http://127.0.0.1:" + CommandLine.arguments[1] + "/heart-note/api" }',
     "enum HeartNativeSession {\n" + between(inbox, "    static func valid", "    static func album") + "}",
@@ -113,7 +113,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
         }
       }
       const look=wardrobe.resolve(live,live.role);
-      look.garments={...look.garments,top:'mist-jacket',bottom:'plum-pleats',shoes:'caramel-boots',accessory:'acorn-bag'};
+      look.garments={...look.garments,hat:'straw',top:'mist-jacket',bottom:'plum-pleats',shoes:'caramel-boots',accessory:'acorn-bag'};
       await until('clothing and head sheets',()=>{
         for(const pose of ['idle','walk','sit','sleep','up','down']){
           for(const facing of [-1,1]){
@@ -153,10 +153,40 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const list=await read('vault');
       const photo=await fetch('/heart-note/api/vault/photos/'+list.photos[0].id);
       const png=new Uint8Array(await photo.arrayBuffer());
+      const rejected=async (request,label)=>{
+        try { await request; } catch { return; }
+        throw Error('Native bridge allowed '+label);
+      };
+      // A separate canvas must remain exportable after every permitted file-based resource.
+      const booth=document.createElement('canvas');booth.width=720;booth.height=960;
+      for(const name of ['figures','people','head-layers','tailoring','layer-hills','layer-trees',
+                         'plate-living','plate-terrace','plate-balcony','plate-bedroom','plate-kitchen']){
+        const image=new Image();
+        image.src=await window.heartHomePhotoAsset(name);
+        if(!image.src.startsWith('data:image/webp;base64,'))throw Error('Missing data URL for '+name);
+        await image.decode();
+        booth.getContext('2d').drawImage(image,0,0,720,960);
+      }
+      await rejected(window.heartHomePhotoAsset('furniture'),'other bundled WebP');
+      await rejected(window.heartHomePhotoAsset('../figures'),'path instead of asset name');
+      const upload=(fields,path='vault')=>fetch('/heart-note/api/'+path,{method:'POST',body:JSON.stringify(fields)});
+      const capture={id:photoID,mime:'image/jpeg',data:booth.toDataURL('image/jpeg',.92).split(',')[1]};
+      if(capture.data.length<32768)throw Error('Expected a photo larger than the ordinary write limit');
+      await rejected(upload(capture,'home?scene=2'),'oversize home request');
+      await rejected(upload(capture,'vault?extra=1'),'query in upload path');
+      await rejected(upload({...capture,mime:'image/png'}),'wrong MIME');
+      await rejected(upload({...capture,id:'00000000-0000-0000-0000-000000000000'}),'non-v4 UUID');
+      await rejected(upload({...capture,data:'bm90LWEtanBlZw=='}),'invalid JPEG');
+      await rejected(upload({...capture,extra:'unexpected'}),'unexpected field');
+      const saved=await upload(capture);
+      if(!saved.ok || (await saved.json()).photo.id!==photoID)throw Error('Photo upload failed');
+      const jpeg=await fetch('/heart-note/api/vault/photos/'+photoID);
+      if(jpeg.headers.get('Content-Type')!=='image/jpeg' ||
+         (await jpeg.arrayBuffer()).byteLength!==atob(capture.data).length)throw Error('Photo readback failed');
       return !!live.role && notes.notes[0].text==='WebKit 回环验证' && photo.headers.get('Content-Type')==='image/png' && png[0]===137 && png[1]===80;
       }catch(error){return String(error.message || error)}
     """
-    view.callAsyncJavaScript(script, arguments: ["noteID": UUID().uuidString.lowercased()], in: nil, in: .page) { result in
+    view.callAsyncJavaScript(script, arguments: ["noteID": UUID().uuidString.lowercased(), "photoID": UUID().uuidString.lowercased()], in: nil, in: .page) { result in
         switch result {
         case .success(let value):
             guard value as? Bool == true && didWrite else {print("Bridge assertion failed:",value as? String ?? "unexpected result");exit(1)}

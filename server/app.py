@@ -1108,7 +1108,7 @@ class Handler(BaseHTTPRequestHandler):
             result = {"error": code}
             if exc.current is not None:
                 result["current"] = exc.current
-            conflicts = {"house_cell_occupied", "house_layout_changed", "house_kitchen_busy",
+            conflicts = {"house_cell_occupied", "house_layout_changed", "house_rug_changed", "house_kitchen_busy",
                          "house_flowers_wait", "house_seat_taken", "house_seat_changed"}
             self.send_json(409 if code in conflicts else 400, result)
         except ValueError:

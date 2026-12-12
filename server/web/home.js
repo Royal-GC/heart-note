@@ -18,6 +18,8 @@
   };
   const styles = ['雾蓝毛衣','杏桃背带裙','奶油连帽衫','淡紫开衫','杏色夹克','紫贝雷帽'];
   const wardrobe=window.HomeWardrobe;
+  const rugNames={daisy:'雏菊',indigo:'靛蓝',sage:'青格',none:'不铺'};
+  let rugChoice=null;
   const fixtureFinishes={oak:'暖橡木',cream:'奶油白',sage:'鼠尾草绿'};
   const fixtureKey=(from,to)=>[from,to].sort().join('-');
   const furnitureIds = Object.values(categories).flatMap(({items}) => items.map(([id]) => id));
@@ -162,16 +164,27 @@
         <button type="button" data-command="retry" hidden>重新加载</button></div></section>
       <header class="house-head">
         <div class="house-room-name">
-          <button type="button" data-command="overview" aria-label="返回小家全景" title="返回全景" hidden>‹</button>
+          <button type="button" data-command="overview" aria-label="返回小家全景" title="返回全景" hidden>
+            <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#ffefc9" d="M5 15 L16 5 27 15V27H5Z"/><path fill="#da886e" d="M2 14 16 2 30 14 28 18 16 8 4 18Z"/><path fill="#8bb097" d="M12 27V20a4 4 0 0 1 8 0v7Z"/></svg>
+          </button>
           <h2>小家</h2>
         </div>
         <div class="house-view-actions">
           <button type="button" class="house-peer" data-command="find" hidden></button>
-          <button type="button" data-command="wardrobe">衣橱</button>
-          <button type="button" data-command="decorate" hidden>布置</button>
           <button type="button" data-command="more" aria-label="更多互动" title="更多互动" hidden>···</button>
         </div>
       </header>
+      <nav class="house-rail" aria-label="小家工具">
+        <button type="button" data-command="wardrobe">
+          <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#e59ea7" d="M12 5 3 10l2 10 6-2-2 12q9 3 18 0l-2-12 6 2 2-10-9-5Z"/><path fill="#fff3d2" d="M12 5q6 4 12 0-2 14-6 6-4 8-6-6Z"/><path d="M14 21q4-5 8 0v3q-4 5-8 0Z" fill="#fff0cb"/></svg>衣橱
+        </button>
+        <button type="button" data-command="decorate" hidden>
+          <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#97b6a3" d="M6 22V11q0-6 6-6h12q6 0 6 6v11Z"/><path fill="#ffdfa8" d="M10 11l7-1 1 8-7 1Z"/><path fill="#b6ceaf" d="M3 17q4-5 7 0v4h16v-4q4-5 7 0v8q0 3-4 3H7q-4 0-4-3Z"/><path d="M8 28v3m20-3v3M10 21v3m16-3v3"/></svg>布置
+        </button>
+        <button type="button" data-command="portrait">
+          <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#df956e" d="M6 8h6l2-4h8l2 4h6q4 0 4 5v13q0 4-4 4H6q-4 0-4-4V13q0-5 4-5Z"/><path fill="#ffe0a2" d="M2 14h32v10H2Z"/><circle cx="18" cy="19" r="9" fill="#fff8dc"/><circle cx="18" cy="19" r="6" fill="#668988"/><path stroke="#fff8dc" d="m15 18 2-2m10-5h3"/></svg>合影
+        </button>
+      </nav>
       <div class="house-stage"><canvas aria-label="小家全景，点房间进入。房内可点地板走动，点家具使用。"></canvas></div>
       <fieldset class="house-controls" aria-label="小家操作">
         <div class="house-status" role="status"></div>
@@ -188,7 +201,7 @@
   const drawer=target.querySelector('.house-drawer'), status=target.querySelector('.house-status');
   const heading=target.querySelector('.house-room-name h2'), tools=target.querySelector('.house-tools');
   const prop=name=>target.querySelector(`[data-command="${name}"]`);
-  let active=false, credential='', nativePlatform='', generation=0, model=null;
+  let entering=false, active=false, credential='', nativePlatform='', generation=0, model=null;
   let currentRoom='living', overview=true, panel='', slot='seat', notice='';
   let camera=null, transition=null, frame=0, hits=[], trails={}, drag=null;
   let selected='seat', ambientTimer=0;
@@ -567,13 +580,14 @@
   }
   function dimensions(scene) {
     if(scene.layered && scene.mode==='overview')return [960,1440];
+    if(scene.layered && scene.mode==='interior')return [1200,1070];
     return scene.wide?[1200,900]:[500,scene.mode==='interior'?900:750];
   }
   function sceneSpriteScale(scene) {
     return scene.mode==='interior'?(scene.wide?2.48:1.48):scene.wide?1.33:1;
   }
   function standingSize(scene) {
-    return scene.mode==='interior'?60:49;
+    return scene.mode==='interior'?72:49;
   }
   function frameScene(scene,w,h,scale,cx,cy,dx=0,dy=0) {
     const [imageWidth,imageHeight]=dimensions(scene);
@@ -584,6 +598,11 @@
   }
   function cameraTarget(w,h,scene=desiredScene()) {
     const [imageWidth,imageHeight]=dimensions(scene);
+    if(panel==='rugs' && scene.mode==='interior'){
+      const [x,y]=projectFloor(currentRoom,scene,2,2.45);
+      const scale=Math.min(w/(scene.wide?805:320),h/470);
+      return frameScene(scene,w,h,scale,x,y-75,panX,panY);
+    }
     if(panel==='decorate' && scene.mode!=='overview' && draft){
       const corners=[[0,0],[0,4],[4,0],[4,4]].map(([x,y])=>projectFloor(draft.place,scene,x,y));
       const xs=corners.map(p=>p[0]),ys=corners.map(p=>p[1]);
@@ -636,6 +655,7 @@
   function animateCamera() {
     const to=desiredScene();
     const from=camera;
+    if(entering){transition=null;draw();return;}
     if(from && !sameScene(from,to) && !reduced.matches){
       let snapshot=null;
       if(transition){
@@ -690,6 +710,10 @@
       const ratio=Math.min(picture.width/innerW,picture.height/innerH);
       ctx.drawImage(picture,(picture.width-innerW*ratio)/2,(picture.height-innerH*ratio)/2,
         innerW*ratio,innerH*ratio,-innerW/2,-innerH/2,innerW,innerH);
+    }else if(portraitReady && !framePhoto(place)){
+      // A tiny painted view of the cottage until the couple chooses a photograph.
+      const sw=portraitCottage.naturalWidth,sh=sw*innerH/innerW;
+      ctx.drawImage(portraitCottage,0,0,sw,sh,-innerW/2,-innerH/2,innerW,innerH);
     }else{
       ctx.fillStyle='#bbcaab';
       ctx.fillRect(-innerW/2,-innerH/2,innerW,innerH);
@@ -765,6 +789,13 @@
     const detailed=drawingCamera.mode!=='overview';
     const spriteScale=sceneSpriteScale(drawingCamera);
     paintedGates(place,now);
+    if(model?.rugs && drawingCamera.layered){
+      const [,,xx,xy,yx,yy]=floorFor(place,drawingCamera);
+      const style=panel==='rugs' && place===currentRoom?rugChoice.style:model.rugs[place];
+      scenes.paintRug(ctx,style,local(2,2.45),[xx,xy],[yx,yy]);
+    }
+    if(detailed && drawingCamera.layered)
+      scenes.lightRoom(ctx,place,houseLight(),model?.lights[place],dimensions(drawingCamera)[1]);
     drawPhotoFrame(place,drawingCamera.mode==='interior');
     if(detailed){wallObject(place);drawPlacement(place);}
     let moving=drawFloorMark(place,now);
@@ -853,13 +884,13 @@
         actorPoints[obj.role]=[px,py];
         ctx.save();ctx.translate(px,py);
         const away=obj.role!==model.role && !model.online?.includes(obj.role);
-        if(away) ctx.globalAlpha=.64;
+        if(away) ctx.globalAlpha=.82;
         const size=bedRest?pieceSize(seated.id)*spriteScale*bedRest.scale:
           (seated?(detailed?56:47):standingSize(drawingCamera))*spriteScale;
         ctx.save();
         if(bedRest)ctx.rotate(bedRest.slope*bedFlip);
         ctx.fillStyle=bedRest?'#67493838':'#533f572d';ctx.beginPath();
-        ctx.ellipse(0,1,bedRest?size*.39:10,bedRest?size*.049:3.5,0,0,Math.PI*2);ctx.fill();
+        ctx.ellipse(0,1,bedRest?size*.39:size*.16,bedRest?size*.049:size*.032,0,0,Math.PI*2);ctx.fill();
         ctx.restore();
         const stride=reduced.matches?0:Math.sin(now/74), bounce=obj.moving?Math.abs(stride):0;
         const bob=reduced.matches?0:obj.moving?-bounce*3:Math.sin(now/620+Number(obj.role))*.55;
@@ -876,24 +907,20 @@
         wardrobe.draw(ctx,wardrobe.resolve(model,obj.role),0,bedRest?0:2+bob,size,pose,facing,obj.moving?stride:0);
         ctx.restore();
         if(detailed) {
+          if(!panel && !obj.moving){
+            const headY=py-size*(bedRest?.56:seated?.90:1);
+            const headX=px+(bedRest?bedRest.facing*bedFlip*(-size*.22):0);
+            zone(obj.role===model.role?'wardrobe':'greet',headX-size*.23,headY-16,
+              size*.46,16+size*(seated?.39:.86),[obj.x,obj.y]);
+          }
           const label=pose==='sleep'?' · zZ':pose==='wave'?' · ♡':'';
           ctx.translate(bedRest?bedRest.facing*bedFlip*(-size*.22):seated?(obj.role==='1'?-5:5):0,
             -size*(bedRest?.56:seated?.90:1));
-          ctx.scale(.54*spriteScale,.54*spriteScale);rectangleLabel(memberName(obj.role)+label,0,0);
+          const labelScale=clamp(.78/drawingCamera.scale,.65,1.55);
+          ctx.scale(labelScale,labelScale);rectangleLabel(memberName(obj.role)+label,0,0);
         }
         ctx.restore();
       }
-    }
-    for(const [role,wave] of Object.entries(model?.waves || {})){
-      const age=(Date.now()-Date.parse(wave.at))/1000,from=actorPoints[role];
-      if(!from || wave.place!==place || age<-.5 || age>=3.2)continue;
-      const other=actorPoints[role==='1'?'2':'1'];
-      const to=other || [from[0]+8,from[1]-8];
-      const t=reduced.matches?0:clamp(age/2.3,0,1);
-      ctx.save();
-      ctx.globalAlpha=clamp((3.2-age)/.6,0,1);
-      drawHeart(from[0]+(to[0]-from[0])*t,from[1]+(to[1]-from[1])*t-58-Math.sin(t*Math.PI)*12,5.2);
-      ctx.restore();moving||=!reduced.matches;
     }
     if(detailed && panel!=='decorate')for(const [to,label,point] of roomExits(place)){
       const gate=gateFor(drawingCamera,place,to);
@@ -905,10 +932,30 @@
       const halfWidth=Math.max(22/scale,(ctx.measureText(caption).width+17)*captionScale/2);
       const margin=halfWidth+6/scale,visibleX=clamp(x,-left/scale+margin,(w-left)/scale-margin);
       if(Math.abs(visibleX-x)>52/scale){ctx.restore();continue;}
-      ctx.translate(visibleX,y);ctx.scale(captionScale,captionScale);
+      // Move a doorway caption beside a resident standing on the threshold.
+      const occupied=Object.values(actorPoints).some(([px,py])=>
+        Math.abs(px-visibleX)<halfWidth+40 && y>=py-standingSize(drawingCamera)*spriteScale-30 && y<=py+24);
+      const labelX=occupied?clamp(visibleX+(visibleX*scale+left>w/2?-1:1)*(halfWidth+70),
+        -left/scale+margin,(w-left)/scale-margin):visibleX;
+      ctx.translate(labelX,y);ctx.scale(captionScale,captionScale);
       rectangleLabel(caption,0,0,'#315348',true);ctx.restore();
-      zone('exit',visibleX-halfWidth,y-22/scale,halfWidth*2,40/scale,point);
+      zone('exit',labelX-halfWidth,y-22/scale,halfWidth*2,40/scale,point);
       hits[hits.length-1].to=to;
+    }
+    for(const [role,wave] of Object.entries(model?.waves || {})){
+      const age=(Date.now()-Date.parse(wave.at))/1000,from=actorPoints[role];
+      if(!from || wave.place!==place || age<-.5 || age>=3.2)continue;
+      const other=actorPoints[role==='1'?'2':'1'];
+      const lift=standingSize(drawingCamera)*spriteScale;
+      const to=other || [from[0]+8,from[1]-lift*.26];
+      const t=reduced.matches?0:clamp(age/2.3,0,1);
+      ctx.save();
+      ctx.globalAlpha=clamp((3.2-age)/.6,0,1);
+      const x=from[0]+(to[0]-from[0])*t,y=from[1]+(to[1]-from[1])*t-lift*(1.18+Math.sin(t*Math.PI)*.38);
+      drawHeart(x,y,lift*(.09+.025*Math.sin(t*Math.PI*3)));
+      if(!reduced.matches)for(const side of [-1,1])
+        drawHeart(x+side*lift*.13,y+lift*(.04+.06*Math.sin(t*Math.PI*4+side)),lift*.038);
+      ctx.restore();moving||=!reduced.matches;
     }
     if(detailed && place==='bedroom' && model?.bouquet?.step==='leave'){
       const [x,y]=local(1.7,.72);
@@ -937,6 +984,17 @@
     const {sx,sy}=worldPoint(event);
     const geometry=overviewGeometry(camera);
     return Object.keys(geometry).find(place=>geometry[place].areas.some(poly=>insidePolygon(sx,sy,poly)));
+  }
+  const lightChoices={auto:'随时间',day:'晴昼',sunset:'晚霞',night:'星夜'};
+  let lightChoice='auto';
+  try{
+    const value=localStorage.getItem('heart-home-light');
+    if(Object.keys(lightChoices).includes(value))lightChoice=value;
+  }catch{}
+  function houseLight(){
+    if(lightChoice!=='auto')return lightChoice;
+    const hour=new Date().getHours();
+    return hour<6 || hour>=19?'night':hour>=17?'sunset':'day';
   }
   function ambience(now){
     if(reduced.matches)return;
@@ -991,7 +1049,9 @@
       ctx.restore();
     }
     ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);
-    if(interior && scene.layered)scenes.paintBase(ctx,scene,reduced.matches);
+    if(interior && scene.layered){
+      scenes.paintBase(ctx,scene,reduced.matches,undefined,houseLight(),model?.lights[place],height);
+    }
     else ctx.drawImage(image,0,0,width,height);
     if(interior)drawInteriorAmbience(place,now);
     else if(!scene.wide)ambience(now);
@@ -1063,7 +1123,7 @@
     const ratio=Math.min(3,devicePixelRatio||1);
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);}
     screen.setTransform(ratio,0,0,ratio,0,0);screen.clearRect(0,0,w,h);
-    if(!cottage.naturalWidth)return;
+    if(!cottage.naturalWidth || entering)return;
     let end=cameraTarget(w,h,transition?.to ?? desiredScene());
     if(end.wide && model && !transition && !pointers.size && (motion || travel)){
       const place=model.positions[model.role];
@@ -1173,7 +1233,8 @@
   function view(next) {
     if(model && next.revision<model.revision) return;
     const now=performance.now();
-    if(!model) currentRoom=next.positions[next.role];
+    const arriving=!model;
+    if(arriving) currentRoom=next.positions[next.role];
     else for(const role of Object.keys(next.positions)) {
       const room=next.positions[role], oldRoom=model.positions[role];
       if(room!==oldRoom){delete trails[role];continue;}
@@ -1186,6 +1247,23 @@
     const removedFromFrame=panel==='frame' && !!framePhoto(currentRoom) &&
       !(next.frames?next.frames[currentRoom]:next.frame);
     model=next;
+    if(arriving){
+      const stamp=generation;
+      entering=true;
+      const returning=studioReturn;
+      studioReturn=null;
+      overview=false;
+      focusResidents(currentRoom);
+      void ensureRoomArt(currentRoom).finally(()=>{
+        if(stamp!==generation)return;
+        entering=false;
+        camera=null;transition=null;draw();openingState();
+      });
+      if(returning && returning.scope===model.draftScope && Date.now()-returning.at<30*60*1000){
+        openPanel('wardrobe');
+        wardrobeTab=returning.tab;
+      }
+    }
     if(!overview && scenes?.plates[currentRoom] && !scenes.materialsReady(currentRoom,model.fixtures)){
       const place=currentRoom;
       void scenes.loadMaterials(place,model.fixtures).then(()=>draw()).catch(()=>{
@@ -1229,7 +1307,7 @@
   const errors={house_geometry_route:'家具挡住了必经路线，请给站位或出入口留一条路。',
     house_geometry_overlap:'家具脚印重叠，请挪开一点。',house_geometry_door:'这里是出入口，请挪开一点。',
     house_geometry_edge:'家具超出了地板边缘。',house_layout_changed:'对方刚刚保存了布置，你的草稿还在。',
-    house_passage_required:'人物位置有变化，请从附近的门重新出发。',
+    house_rug_changed:'对方刚换了地毯，已取回新款式，请重新选择。',
     house_seat_taken:'这把单人椅已经有人坐啦。',
     house_seat_changed:'座位的布置有了变化，请重新点选。',
     house_invitation_changed:'邀请已过期或已更新。',
@@ -1264,6 +1342,7 @@
         }catch{}
       }
       if(stamp===generation){
+        if(error.message==='house_rug_changed' && panel==='rugs')rugChoice={style:model.rugs[currentRoom],previous:model.rugs[currentRoom]};
         if(error.message!=='house_layout_changed' || !notice)notice=errors[error.message] || '没能同步，可以再试一次。';
         render();draw();
       }
@@ -1336,19 +1415,40 @@
   window.heartHomeKeepDraft=keep=>{recordDraft(!keep);closeEditorAfterChoice=true;};
   window.addEventListener('pagehide',()=>recordDraft());
   function closePanel() {
+    if(panel==='wardrobe' && active)studioReturn=null;
+    if(panel==='portrait'){portraitSession?.dispose();portraitSession=null;}
     pendingLeave?.();closeEditorAfterChoice=false;++galleryTicket;
     if(editingCamera){({zoom,panX,panY}=editingCamera);editingCamera=null;}
-    delete drawer.dataset.layout;
+    delete drawer.dataset.layout;delete drawer.dataset.rugs;rugChoice=null;
     panel='';draft=null;wardrobeDraft=null;drag=null;reply=null;noteSignature='';
     gallery=[];galleryNext=null;galleryError='';galleryBusy=false;galleryChoosing=false;
     drawer.replaceChildren();delete drawer.dataset.gallery;delete drawer.dataset.wardrobe;drawer.hidden=true;
   }
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  function focusResidents(place){
+    const scene={mode:'interior',wide:true,layered:!!scenes,chain:chainInteriorReady.has(place)};
+    const center=role=>{
+      const seated=pieces(place).find(piece=>piece.key===model.actors?.[role]?.seat);
+      return projectFloor(place,scene,...(seated?[seated.x,seated.y]:anchor(role)))[0];
+    };
+    roomFocusX=model.positions[model.role]===place?center(model.role):null;
+    if(roomFocusX!==null && model.paired && model.positions[peer()]===place){
+      const other=center(peer()), rect=canvas.getBoundingClientRect();
+      if(Math.abs(roomFocusX-other)<rect.width/Math.max(.01,rect.height/1070)-145){
+        roomFocusX=(roomFocusX+other)/2;
+        return;
+      }
+    }
+    if(roomFocusX!==null){
+      const rect=canvas.getBoundingClientRect();
+      const offset=Math.min(112,rect.width*.19/Math.max(.01,rect.height/1070));
+      roomFocusX+=clamp(560-roomFocusX,-offset,offset);
+    }
+  }
   function showRoom(place) {
     if(overview)overviewView={zoom,panX,panY};
     currentRoom=place;overview=false;
-    roomFocusX=model.positions[model.role]===place?
-      projectFloor(place,{mode:'interior',wide:true,layered:!!scenes?.plates[place],chain:chainInteriorReady.has(place)},...anchor(model.role))[0]:null;
+    focusResidents(place);
     zoom=1;panX=panY=0;render();animateCamera();
   }
   async function travelWalk(trip,place,path,face) {
@@ -1557,6 +1657,8 @@
       x+=approach[0]*(piece?.flip?-1:1)/100;
       y+=approach[1]/100;
     }
+    if(id==='wardrobe'){openPanel('wardrobe');return;}
+    if(id==='greet'){void clickControl({command:'wave'});return;}
     if(id==='exit'){void visit(hit.to);return;}
     if(id==='sit'||id==='sleep'){
       const role=model.role,version=model.layoutVersions?.[currentRoom] || 0;
@@ -1597,6 +1699,10 @@
       slot=category(draft.items[selected]?.[0])||'seat';
       if(kept){notice='已恢复上次的布置草稿。';mergeLayout();}
     }
+    if(kind==='rugs'){
+      rugChoice={style:model.rugs[currentRoom],previous:model.rugs[currentRoom]};
+      editingCamera={zoom,panX,panY};zoom=1;panX=panY=0;
+    }
     if(kind==='wardrobe'){
       const kept=readDraft(kind);
       wardrobeBase=kept?.wardrobeBase||savedOutfit();
@@ -1622,7 +1728,9 @@
     heading.textContent=overview?'小家':name;
     prop('overview').hidden=overview;
     prop('overview').disabled=!!travel;
-    prop('wardrobe').hidden=!overview || !!panel;
+    prop('wardrobe').hidden=!!panel;
+    prop('portrait').hidden=!!panel;
+    prop('portrait').disabled=!model || !!travel;
     prop('wardrobe').disabled=!model || !!travel;
     prop('decorate').hidden=overview || !!panel || !model;
     prop('decorate').disabled=!!travel;
@@ -1633,8 +1741,10 @@
     house.classList.toggle('is-overview',overview);
     house.classList.toggle('is-travelling',!!travel);
     house.classList.toggle('has-panel',!!panel);
-    house.classList.toggle('is-decorating',panel==='decorate');
+    canvas.setAttribute('aria-label',overview?'小家全景，点房间进入':name+'，点地板走动，点家具使用，拖动画面环顾房间');
+    house.classList.toggle('is-decorating',panel==='decorate' || panel==='rugs');
     house.classList.toggle('is-wardrobe',panel==='wardrobe');
+    house.classList.toggle('is-portrait',panel==='portrait');
     const message=notice || (travel && currentRoom!==travel.destination?'去'+places[travel.destination].name+'…':model?'':'正在开门…');
     if(status.textContent!==message)status.textContent=message;
     const resident=prop('find');
@@ -1647,10 +1757,10 @@
       const online=model.online?.includes(other);
       const time=model.locationAt?.[other];
       const seen=time?new Date(time).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
-      const label=memberName(other)+' · '+(online?'在线':seen?'上次 '+seen:'离线')+(position?' · '+position:'');
+      const label=memberName(other)+(position?' · '+position:'');
       resident.title=online?'对方正在家中':time?'上次位置更新于 '+new Date(time).toLocaleString('zh-CN'):'尚无位置更新时间';
       resident.textContent=label;
-      resident.setAttribute('aria-label','去找'+label);
+      resident.setAttribute('aria-label','去找'+label+'，'+(online?'在线':seen?'上次 '+seen:'离线'));
       resident.classList.toggle('is-online',!!model.online?.includes(other));
     }
     const unread=model.notes.filter(n=>n.author!==model.role && n.seq>(model.readThrough?.[model.role]||0)).length;
@@ -1713,7 +1823,39 @@
       if(drawer.dataset.layout===signature)return;
       drawer.dataset.layout=signature;
     }
+    if(panel==='rugs'){
+      const key=JSON.stringify([rugChoice,model.rugs[currentRoom]]);
+      if(drawer.dataset.rugs===key)return;
+      drawer.dataset.rugs=key;
+      drawer.replaceChildren(panelHeading(name+'地毯'));
+      const row=el('div',undefined,'house-rugs');
+      for(const [style,label] of Object.entries(rugNames)){
+        const pick=addButton(row,label,rugChoice.style===style,{rug:style});
+        if(style!=='none'){
+          const mat=el('canvas');mat.width=136;mat.height=84;
+          mat.getContext('2d').drawImage(scenes.rug(style),0,0,136,84);
+          pick.prepend(mat);
+        }
+      }
+      drawer.append(row);
+      command(drawer,'保存地毯','rug-save').disabled=rugChoice.style===model.rugs[currentRoom];
+      return;
+    }
     if(panel==='notes'){renderNotes();return;}
+    if(panel==='portrait'){
+      if(!portraitSession){
+        drawer.replaceChildren(panelHeading(model.paired?'双人合影':'小家留影'));
+        const roles=model.paired?[model.boyRole,model.boyRole==='1'?'2':'1']:[model.role];
+        portraitSession=window.HomePortrait({
+          drawer,el,addButton,command,places,place:currentRoom,day:model.today,light:houseLight(),
+          looks:roles.map(role=>wardrobe.resolve(model,role)),
+          upload:(payload,signal)=>fetchAPI('vault',payload,signal),
+          canEditFrame,framePhoto,
+          hang:(place,photo)=>update({action:'frame',place,photo})
+        });
+      }
+      return;
+    }
     if(panel==='wardrobe'){renderWardrobe();return;}
     if(panel==='cook' && drawer.querySelector('.cook-station') &&
         (kitchenPointer || drawer.dataset.kitchen===kitchenViewKey()))return;
@@ -1751,6 +1893,12 @@
     }
     else if(panel==='more') {
       const list=el('div',undefined,'house-options');
+      const lights=el('div',undefined,'house-light-options');
+      lights.setAttribute('aria-label','房间光线');
+      for(const [id,label] of Object.entries(lightChoices))
+        addButton(lights,label,id===lightChoice,{houseLight:id});
+      drawer.append(lights);
+      if(model.rugs)command(list,'换地毯','rugs');
       command(list,'门与楼梯','fixtures');
       command(list,reduced.matches?'减弱动态 · 已开':'减弱动态 · 已关','quiet-motion',reduced.matches)
         .disabled=systemMotion.matches;
@@ -1764,7 +1912,7 @@
           (invitation.acceptedAt?'对方已到达':recent?'15 分钟内可赴约':'已过期')));
       }
       if(pieces(currentRoom).some(p=>p.slot==='seat'))command(list,'坐一会儿','rest');
-      command(list,'读纸条','notes');command(list,'衣橱','wardrobe');command(list,'回家手记','journal');drawer.append(list);
+      command(list,'读纸条','notes');command(list,'回家手记','journal');drawer.append(list);
     }
   }
 
@@ -1812,6 +1960,11 @@
   function savedOutfit() {
     return wardrobe.resolve(model,model.role);
   }
+  let studioReturn=null;
+  window.heartHomeStudioFailed=()=>{
+    studioReturn=null;
+    if(panel==='wardrobe'){notice='暂时无法打开浏览器，试穿已保留。';render();}
+  };
   let previewPose='idle',previewFacing=1,previewTick=0;
   function drawWardrobePreview() {
     clearTimeout(previewTick);
@@ -1840,7 +1993,26 @@
     drawer.dataset.wardrobe=key;
     drawer.replaceChildren();
     const preview=el('div',undefined,'wardrobe-preview');
-    preview.append(panelHeading('衣橱'));
+    const heading=panelHeading('衣橱');
+    {
+      // Open a separate fitting session. Never put the home token or draft in its URL.
+      const studio=el('a','3D 试衣 ↗','wardrobe-studio');
+      const portrait=wardrobeDraft.avatar%2===0?'chao':'xuan';
+      if(standalone){
+        studio.href='heartnote://studio/'+portrait;
+        studio.addEventListener('click',()=>{
+          recordDraft();
+          studioReturn={scope:model.draftScope,tab:wardrobeTab,at:Date.now()};
+        });
+      }else{
+        studio.href='/heart-note/knit-room/assets/compact-tripo/index.html?look=story&portrait='+portrait;
+        studio.target='_blank';
+      }
+      studio.rel='noopener noreferrer';
+      studio.title='在新页面旋转、试穿，保留小家当前搭配';
+      heading.lastElementChild.before(studio);
+    }
+    preview.append(heading);
     const portrait=el('canvas');
     portrait.width=480;portrait.height=510;
     portrait.setAttribute('role','img');
@@ -1954,6 +2126,10 @@
     const placed=el('div',undefined,'house-strip');
     for(const [key,[id]] of Object.entries(draft.items)){
       addButton(placed,furnitureName(id),selected===key,{placed:key});
+    }
+    if(model.rugs){
+      const rugs=command(placed,'换地毯','rugs');
+      placed.prepend(rugs);
     }
     if(placed.children.length)drawer.append(placed);
     for(const [key,id] of Object.entries(draft.conflicts)){
@@ -2325,7 +2501,9 @@
     ++intent;closePanel();overview=true;notice='';floorMark=null;
     ({zoom,panX,panY}=overviewView||{zoom:1,panX:0,panY:0});render();animateCamera();
   }
+  let portraitSession=null;
   async function clickControl(data) {
+    if(portraitSession?.busy())return;
     if(data.command==='retry'){retryLoad();return;}
     if(!model)return;
     if(pendingLeave)return;
@@ -2339,6 +2517,20 @@
     if(data.room){await visit(data.room);return;}
     if(writing || travel)return;
     if(panel==='wardrobe'){await changeWardrobe(data);return;}
+    if(panel==='portrait'){await portraitSession?.act(data);return;}
+    if(data.command==='portrait'){openPanel('portrait');return;}
+    if(data.command==='rugs' && model.rugs && !overview){
+      if(await leaveChoice())openPanel('rugs');
+      return;
+    }
+    if(panel==='rugs'){
+      if(data.rug && Object.keys(rugNames).includes(data.rug)){
+        rugChoice={style:data.rug,previous:model.rugs[currentRoom]};notice='';render();draw();
+      }else if(data.command==='rug-save' && await update({action:'rug',place:currentRoom,...rugChoice})){
+        closePanel();notice='地毯已保存。';render();draw();
+      }
+      return;
+    }
     if(data.fixture && data.stairType && panel==='fixtures'){
       await update({action:'fixture',fixture:data.fixture,type:data.stairType});return;
     }
@@ -2375,6 +2567,11 @@
     }
     if(data.cookItem!==undefined){selectCookItem(Number(data.cookItem));return;}
     const cmd=data.command;
+    if(panel==='more' && Object.keys(lightChoices).includes(data.houseLight)){
+      lightChoice=data.houseLight;
+      try{localStorage.setItem('heart-home-light',lightChoice);}catch{}
+      closePanel();draw();render();return;
+    }
     if(cmd==='quiet-motion'){
       quietMotion=!quietMotion;
       try{localStorage.setItem('heart-home-quiet',quietMotion?'1':'0');}catch{}
@@ -2393,7 +2590,14 @@
       return;
     }
     if(cmd==='flowers'||cmd==='journal'){openPanel(cmd);return;}
-    if(cmd==='find'){await visit(model.positions[peer()]);return;}
+    if(cmd==='find'){
+      const room=model.positions[peer()];
+      await visit(room);
+      if(model && !overview && currentRoom===room && model.positions[peer()]===room){
+        roomFocusX=projectFloor(room,desiredScene(),...anchor(peer()))[0];panX=0;draw();
+      }
+      return;
+    }
     if(cmd==='accept-invite' && model.invite){
       const {place,id}=model.invite;
       await visit(place);
@@ -2629,6 +2833,7 @@
       render();draw();return;
     }
     if(last.moved){draw();return;}
+    if(panel==='rugs')return;
     if(panel==='decorate'){
       const p=worldPoint(e),item=draft?.items[selected];
       if(item && !last.hit?.slot && p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4){
@@ -2656,11 +2861,12 @@
     const bundledIOS=next===true && platform==='ios' && standalone && window.location.protocol==='file:';
     next=bundledIOS?'native-session':typeof next==='string' && /^[A-Za-z0-9_-]{43}$/.test(next)?next:'';
     if(next===credential && platform===nativePlatform)return;
+    if(active && panel!=='wardrobe')studioReturn=null;
     if(!closeEditorAfterChoice && active && next!==credential && dirtyEditor())recordDraft();
     ++generation;++intent;++galleryTicket;
     clearTimeout(timer);if(poll)poll.abort();poll=null;writing=false;
     clearTimeout(arrivalTimer);motionFlight?.controller.abort();motionFlight=null;motion=null;floorMark=null;actionEffect=null;travel=null;
-    active=!!next;credential=next;nativePlatform=platform;controls.disabled=false;
+    entering=false;active=!!next;credential=next;nativePlatform=platform;controls.disabled=false;
     seatOffer=null;flowerRequest=null;model=null;markingRead=0;framePhotos.clear();noteText='';noteKey='';olderNotes=[];trails={};notice='';
     kitchenDraft=null;kitchenPointer=null;kitchenServeTap=null;kitchenDraggedAt=-Infinity;
     camera=null;overviewView=null;roomFocusX=null;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
@@ -2672,7 +2878,8 @@
   const assets=[furniture,cottage], opening=house.querySelector('.house-opening');
   const ready=new Set(),failed=new Set();
   function openingState(){
-    const value=ready.size+Number(!!model && overviewSettled),finished=value===assets.length+1;
+    const sceneReady=!entering && ((!overview && desiredScene().mode==='interior') || overviewSettled);
+    const value=ready.size+Number(!!model && sceneReady),finished=value===assets.length+1;
     opening.classList.toggle('entered',finished);
     opening.setAttribute('aria-hidden',String(finished));opening.querySelector('progress').max=assets.length+1;opening.querySelector('progress').value=value;
     const problem=failed.size>0 || (!model && !!notice);
@@ -2736,6 +2943,7 @@
         if(!chainInteriorReady.has(place) && !wideInteriorReady.has(place) && !interiorReady.has(place))
           delete roomArtReady[place];
       }
+      openingState();
       if(active && !overview && currentRoom===place && !transition)animateCamera();
       else draw();
     })();

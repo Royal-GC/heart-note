@@ -12,6 +12,8 @@ ROOMS = ("bedroom", "kitchen", "living", "balcony", "terrace")
 FIXTURES = frozenset(("balcony-kitchen", "bedroom-living", "bedroom-terrace", "kitchen-living"))
 LEGACY_FIXTURES = (FIXTURES - {"bedroom-terrace"}) | {"balcony-bedroom", "balcony-living"}
 FIXTURE_FINISHES = ("oak", "cream", "sage")
+RUG_STYLES = ("daisy", "indigo", "sage", "none")
+DEFAULT_RUGS = {place: "daisy" if place == "living" else "none" for place in ROOMS}
 GARMENTS = ("hat", "clothes", "shoes", "accessory")
 # IDs are part of the save format. Indices in these tuples are v2.8.7 protocol values.
 LEGACY_GARMENTS = {
@@ -199,6 +201,7 @@ class LittleHomes:
             "layoutVersions": model.get("layoutVersions", {}), "supper": supper,
             "frame": frames["living"], "frames": frames,
             "fixtures": model.get("fixtures", {}), "stairType": model.get("stairType", "solid"),
+            "rugs": {**DEFAULT_RUGS, **model.get("rugs", {})},
             "journal": journal, "bouquet": model.get("bouquet"),
             "relayVersion": 1, "mealHistory": [json.loads(meal[0]) for meal in meals],
             "locationAt": model.get("locationAt", {}),
@@ -236,6 +239,7 @@ class LittleHomes:
         view.pop("garments")
         view.pop("features")
         view.pop("bodyAvatars")
+        view.pop("rugs")
         return view
 
     def get(self, member, live=False, after=None, online=None, expanded=False):
@@ -395,7 +399,10 @@ class LittleHomes:
     def change(self, member, body, expanded=False):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture"):
+        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug"):
+            raise HomeError()
+        if kind == "rug" and (not expanded or place not in ROOMS or body.get("style") not in RUG_STYLES
+                              or body.get("previous") not in RUG_STYLES):
             raise HomeError()
         if kind == "fixture":
             fixture, finish = body.get("fixture"), body.get("finish")
@@ -490,6 +497,13 @@ class LittleHomes:
                     actors.pop(role, None)
             elif kind == "arrange":
                 self._arrange(model, snapshot, body, place)
+            elif kind == "rug":
+                # A retry of the winning style is a no-op even when its previous style is stale.
+                current = snapshot["rugs"][place]
+                if body["style"] != current:
+                    if body["previous"] != current:
+                        raise HomeError("house_rug_changed", {"rugs": snapshot["rugs"], "revision": snapshot["revision"]})
+                    model.setdefault("rugs", {})[place] = body["style"]
             elif kind == "fixture":
                 if "type" in body:
                     model["stairType"] = body["type"]

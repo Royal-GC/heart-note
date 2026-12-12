@@ -2,7 +2,7 @@
 
 // All coordinates in the rig are relative to the planted sole, in a 100-unit portrait.
 // Front/back pieces are composed with their owner bone rather than pinned to the canvas.
-window.HomeWardrobe = (() => {
+window.HomeWardrobe = (function createWardrobe(sources = {}) {
   const catalog = {
     hat: [['straw','草编帽'],['moss-beret','青绿贝雷帽'],['berry-bonnet','莓粉软帽'],['star-cap','星星睡帽']],
     top: [['mist-jacket','雾蓝夹克'],['sage-vest','鼠尾草背心'],['cable-cardigan','奶油开衫'],['rose-cape','玫瑰雨衣']],
@@ -33,7 +33,6 @@ window.HomeWardrobe = (() => {
   }
   // Pivots refer to the cropped, painted patterns packed in home-tailoring.webp.
   const frames = {"trim0":[2,2,256,256],"trim2":[262,2,256,256],"hat3":[522,2,255,256],"trim3":[2,262,243,256],"hat2":[249,262,255,244],"hat0":[508,262,256,242],"coat3":[768,262,170,238],"hat1":[2,522,256,237],"coat1":[262,522,188,231],"body4":[454,522,155,230],"coat2":[613,522,148,228],"coat0":[765,522,152,226],"shoe1-0":[2,763,146,209],"shoe1-1":[152,763,142,209],"shoe2-0":[298,763,131,209],"shoe2-1":[433,763,159,209],"shoe3-0":[596,763,124,202],"shoe3-1":[724,763,124,202],"shoe0-0":[852,763,140,201],"shoe0-1":[2,976,121,201],"sleeve0":[127,976,75,178],"sleeve3":[206,976,76,178],"sleeve2":[286,976,76,171],"bag":[366,976,163,132],"body2":[533,976,100,112],"body3":[637,976,94,107],"body0":[735,976,79,95],"skirt1":[818,976,124,92],"leg2":[946,976,42,86],"leg0":[2,1181,42,83],"skirt5":[48,1181,114,76],"leg4":[166,1181,39,73],"arm1":[209,1181,39,72],"arm4":[252,1181,37,72],"arm0":[293,1181,41,71],"arm2":[338,1181,32,68],"skirt3":[374,1181,118,68],"arm3":[496,1181,38,65],"arm5":[538,1181,38,63],"body5":[580,1181,71,58],"body1":[655,1181,60,49],"foot0":[719,1181,49,34],"foot1":[772,1181,45,34],"foot3":[821,1181,46,32],"foot5":[871,1181,47,32],"foot4":[922,1181,52,31],"foot2":[2,1268,51,30]};
-  const sources = {};
   let onLoad=()=>{};
   function sheet(name) {
     if(!sources[name]) {
@@ -168,6 +167,20 @@ window.HomeWardrobe = (() => {
   function head(ctx,a,feature,shoulder,hat,acc,side,asleep=false){
     const hair=Number.isInteger(feature.hair)?feature.hair:a;
     const face=Number.isInteger(feature.face)?feature.face:a;
+    // Use the matching head on the jointed rig, including closed lids at rest.
+    // Mixed faces, hairstyles and hats keep their independent painted layers.
+    if(a<2 && hair===a && face===a && (hat==='default' || hat===null)) {
+      const figures=sheet('figures');
+      if(figures) {
+        const plain=a===1 && acc!=='default';
+        const col=plain ? Number(asleep) : a;
+        const row=plain ? 2 : Number(asleep);
+        const width=a===1 ? 48 : 46;
+        ctx.drawImage(figures,col*384,600+row*384,384,384,
+          -width/2,shoulder+2.2-width,width,width);
+        return;
+      }
+    }
     const heads=sheet('head-layers'), scale=.284, neck=shoulder+1.6;
     ctx.save();ctx.translate(-.6,neck);
     const faceAxis=[184,188,188,199,186,196];
@@ -367,6 +380,17 @@ window.HomeWardrobe = (() => {
   function draw(ctx,look,x,y,size,pose='idle',direction=1,stride=0){
     const a=look.avatar||0, g={...defaults(),...look.garments};
     for(const [slot,id] of Object.entries(g))if(id!==null&&id!=='default'&&!catalog[slot].some(([style])=>style===id))g[slot]='default';
+    // Only the two unchanged standing looks match the full Tripo captures.
+    // The other poses and all edits still go through the existing outfit rig.
+    if(pose==='idle' && a<2 && (look.features?.hair??a)===a && (look.features?.face??a)===a &&
+        Object.values(g).every(item=>item==='default')) {
+      const figures=sheet('figures');
+      if(figures) {
+        ctx.save();ctx.translate(x,y);ctx.scale(direction,1);
+        ctx.drawImage(figures,a*384,0,384,600,-size*.32,-size*.995,size*.64,size);
+        ctx.restore();return;
+      }
+    }
     // If an entire sheet is unavailable, fall back as a unit to the original artwork
     // for this body. Keep the actual outfit intact so retry or reload can restore it.
     if(pose!=='sleep' && (sources['head-layers']?.failedAt || sources.tailoring?.failedAt)){
@@ -433,5 +457,5 @@ window.HomeWardrobe = (() => {
     head(ctx,a,look.features||{},shoulderY,g.hat,g.accessory,direction);
     ctx.restore();
   }
-  return {catalog,labels,poses,resolve,project,defaults,features,draw,retry,hasFailure,onLoad:fn=>{onLoad=fn;}};
+  return {forPortrait:createWardrobe,catalog,labels,poses,resolve,project,defaults,features,draw,retry,hasFailure,onLoad:fn=>{onLoad=fn;}};
 })();

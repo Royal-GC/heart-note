@@ -1,7 +1,9 @@
 package fun.royalgc.heartnote;
 
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.view.Gravity;
 import android.view.View;
@@ -21,6 +23,7 @@ import org.json.JSONObject;
 
 final class HomePage extends FrameLayout {
     private static final String HOME_URL = HeartApi.SITE + "home.html";
+    private static final String STUDIO_URL = HeartApi.SITE + "knit-room/assets/compact-tripo/index.html?look=story&portrait=";
     private final Supplier<String> token;
     private final Runnable openMeals;
     private final TextView status;
@@ -108,9 +111,21 @@ final class HomePage extends FrameLayout {
             }
 
             @Override public boolean shouldOverrideUrlLoading(WebView browser, WebResourceRequest request) {
-                if (request.isForMainFrame() && "heartnote://meals".equals(request.getUrl().toString())
-                        && open && allowed(Uri.parse(browser.getUrl()))) {
+                String target = request.getUrl().toString();
+                boolean fromHome = request.isForMainFrame() && open && browser == view && HOME_URL.equals(browser.getUrl());
+                if (fromHome && "heartnote://meals".equals(target)) {
                     post(openMeals);
+                    return true;
+                }
+                if (fromHome && loaded && !failed && request.hasGesture() && !request.isRedirect()
+                        && ("heartnote://studio/chao".equals(target) || "heartnote://studio/xuan".equals(target))) {
+                    String portrait = "heartnote://studio/chao".equals(target) ? "chao" : "xuan";
+                    try {
+                        getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(STUDIO_URL + portrait))
+                                .addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException | SecurityException unavailable) {
+                        browser.evaluateJavascript("window.heartHomeStudioFailed?.()", null);
+                    }
                     return true;
                 }
                 return !allowed(request.getUrl());

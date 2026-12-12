@@ -237,6 +237,55 @@ class LittleHomeTests(unittest.TestCase):
         with patch("heart_home.time.monotonic", return_value=126):
             self.assertEqual(home.get(self.second, live=True)["online"], ["2"])
 
+    def test_rug_defaults_are_read_only_and_do_not_disturb_occupied_furniture(self):
+        home = self.store.home
+        home.change(self.first, dict(action="water"))
+        home.change(self.first, dict(action="arrange", place="living", version=0,
+                                     pieces={"seat": ["loveseat", 95, 110, False]}))
+        home.change(self.first, dict(action="walk", place="living", x=5, y=6, pose="sit", seat="seat", version=1))
+        defaults = {"living": "daisy", "bedroom": "none", "kitchen": "none", "balcony": "none", "terrace": "none"}
+        self.assertNotIn("rugs", home.get(self.second))
+        before = home.get(self.second, expanded=True)
+        self.assertEqual(before["rugs"], defaults)
+        edit = dict(action="rug", place="living", style="daisy", previous="daisy")
+        self.assertEqual(home.change(self.second, edit, expanded=True), before)
+        with closing(self.store.connect()) as db:
+            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.first["room_id"],)).fetchone()
+            self.assertNotIn("rugs", json.loads(row["model"]))
+        after = home.change(self.second, dict(edit, style="none"), expanded=True)
+        self.assertEqual(after, {**before, "revision": before["revision"]+1, "rugs": dict(defaults, living="none")})
+        self.assertEqual(home.get(self.first, expanded=True)["rugs"], after["rugs"])
+        self.assertEqual(home.get(self.guest, expanded=True)["rugs"], defaults)
+        home.change(self.first, dict(edit, place="terrace", previous="none", style="sage"), expanded=True)
+        old = home.change(self.second, dict(action="light", place="bedroom", on=True))
+        self.assertNotIn("rugs", old)
+        self.assertEqual(Store(self.path).home.get(self.first, expanded=True)["rugs"],
+                         dict(defaults, living="none", terrace="sage"))
+
+    def test_concurrent_rug_edits_reject_stale_writes_but_allow_retries(self):
+        home = self.store.home
+        edits = [dict(action="rug", place="living", previous="daisy", style=style) for style in ("sage", "indigo")]
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            results = [workers.submit(home.change, member, edit, expanded=True)
+                       for member, edit in zip((self.first, self.second), edits)]
+        view = home.get(self.second, expanded=True)
+        self.assertEqual(view["revision"], 1)
+        for result, edit in zip(results, edits):
+            if edit["style"] == view["rugs"]["living"]:
+                self.assertEqual(result.result()["rugs"], view["rugs"])
+                self.assertEqual(home.change(self.second, edit, expanded=True), view)
+            else:
+                with self.assertRaisesRegex(HomeError, "house_rug_changed") as conflict:
+                    result.result()
+                self.assertEqual(conflict.exception.current, {"rugs": view["rugs"], "revision": 1})
+        with self.assertRaises(HomeError):
+            home.change(self.first, edits[0])
+        for invalid in (dict(edits[0], place="loft"), dict(edits[0], style=[]),
+                        dict(edits[0], previous="missing"), dict(action="rug", place="living", style="none")):
+            with self.assertRaises(HomeError):
+                home.change(self.first, invalid, expanded=True)
+        self.assertEqual(home.get(self.second, expanded=True), view)
+
     def test_fixed_door_and_stair_finishes_are_shared_and_persistent(self):
         home = self.store.home
         styles = (

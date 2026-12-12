@@ -33,6 +33,7 @@
 
 | 2.9.2 | 安卓 `versionCode=26`，iPhone `CFBundleVersion=28`。修复 iPhone 返回应用后底部偶尔空出键盘高度的问题，打卡翻日加入滑动过渡，消息回执统一用未读和已读，语音点开即记录已读。 |
 | 2.9.3 | 安卓 `versionCode=27`，iPhone `CFBundleVersion=29`。打卡采用跟手的连续分页，预加载相邻日期的照片，滑动和点开照片使用独立手势。 |
+| 2.10.0 | 安卓 `versionCode=28`，iPhone `CFBundleVersion=30`。小家从上次的房间打开，可直接换装、比心、布置地毯和拍双人合影。合影可保存到共享相册并挂进相框。 |
 
 ## 主站项目更新日志
 
