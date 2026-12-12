@@ -78,7 +78,7 @@ Windows 上使用 Playwright 时，用 `chromium.launch({ channel: 'chromium', h
 
 - [发布源码](https://github.com/Royal-GC/heart-note/tree/3101deb57acf69d1753dabfa60e2a40e8d90cf79) 的 77 份打包输入和构建快照 `865364d` 一致，两份权限文件仅有 CRLF 与 LF 的区别，解析后的 App Group 相同。[构建 48977898913](https://github.com/Chaochao-test/heart-note111/actions/runs/48977898913) 生成了 [v2.11.0 未签名 IPA](https://github.com/Royal-GC/heart-note/releases/tag/v2.11.0)。主应用和扩展均为 arm64、iOS 15 及以上、构建号 31。Android 使用原签名，构建号 29。两包各 34 份小家资源都与源码逐字节一致。
 - 安装包 SHA-256 为 `61fa3f976745deebae26f64a4cbfe88bd34eccded18fb1228960eb7230f67716`（APK）和 `6c3ce41c3fee26b7cfbdaaf4553d901ef49e47688b03681fa1c70a3117e0d187`（IPA）。
-- iPhone 16 Pro 模拟器在 iOS 18.5 上通过了[共享可用](https://github.com/Chaochao-test/heart-note111/actions/runs/48976773119)和[模拟无共享权限](https://github.com/Chaochao-test/heart-note111/actions/runs/48977398634)两轮图库与桌面检查。使用测试数据看到了三个种类，添加并点击了小家门牌。Android 14 模拟器安装正式 APK 后成功冷启动，系统列出了三个桌面组件。小家和衣橱用同版本资源、原生 WebView 及独立测试数据检查。两端均未做个人设备覆盖安装，模拟器无法验证用户的第三方签名。详见[验收记录](docs/home-2.11.md)。
+- iPhone 16 Pro 模拟器在 iOS 18.5 上通过了[共享可用](https://github.com/Chaochao-test/heart-note111/actions/runs/48976773119)和[模拟无共享权限](https://github.com/Chaochao-test/heart-note111/actions/runs/48977398634)两轮图库与桌面检查。[三种组件联合验收](https://github.com/Chaochao-test/heart-note111/actions/runs/48979684518) 使用测试数据从系统图库添加了全部三种小组件，确认各自跳转到纪念日设置、当天打卡页和小家，WidgetCenter 返回三个已配置组件。Android 14 模拟器安装正式 APK 后成功冷启动，系统列出了三个桌面组件。小家和衣橱用同版本资源、原生 WebView 及独立测试数据检查。两端均未做个人设备覆盖安装，模拟器无法验证用户的第三方签名。详见[验收记录](docs/home-2.11.md)。
 
 ### 2.10.0 (30)
 

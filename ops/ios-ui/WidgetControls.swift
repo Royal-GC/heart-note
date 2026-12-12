@@ -53,8 +53,12 @@ final class WidgetControls: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "安装包内有小组件扩展")).firstMatch.exists)
     }
 
-    func testWidgetGallery() throws {
-        openApp()
+    /// The app icon and existing widgets share a label on SpringBoard.
+    /// Pick the small app icon to edit, and the actual result cell in the gallery.
+    private func addWidget(_ index: Int) throws {
+        let first = index == 2
+        let kind = ["纪念日", "吃饭打卡", "小家门牌"][index]
+        let label = index == 1 ? "11-meals" : "13-anniversary"
         print("Opening SpringBoard")
         if app.state == .runningForeground { XCUIDevice.shared.press(.home) }
         sleep(2)
@@ -62,8 +66,8 @@ final class WidgetControls: XCTestCase {
             self.spring.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y))
         }
         // Launch the widget gallery just like a user, with the app installed and opened.
-        let icon = spring.icons["心上铃"]
-        if icon.exists && icon.isHittable {
+        let icons = spring.icons.matching(identifier: "心上铃").allElementsBoundByIndex
+        if let icon = icons.first(where: { $0.frame.width < 100 && $0.isHittable }) {
             icon.press(forDuration: 1.2)
             let editScreen = item("Edit Home Screen|编辑主屏幕")
             if editScreen.waitForExistence(timeout: 2) { editScreen.tap() }
@@ -71,15 +75,19 @@ final class WidgetControls: XCTestCase {
             point(0.50, 0.72).press(forDuration: 1.6)
         }
         sleep(1)
-        capture("02-home", spring)
+        if first { capture("02-home", spring) }
         let edit = item("Edit|编辑")
         if edit.exists { edit.tap() } else { point(0.105, 0.081).tap() }
         sleep(1)
-        capture("03-edit", spring)
+        if first { capture("03-edit", spring) }
         let add = item("Add Widget(s)?|添加小组件|Add Widgets…|添加小组件…")
-        if add.waitForExistence(timeout: 3) { add.tap() }
+        guard add.waitForExistence(timeout: 3) else {
+            capture(label + "-edit-failure", spring)
+            XCTFail("No gallery menu"); return
+        }
+        add.tap()
         sleep(2)
-        capture("04-gallery", spring)
+        if first { capture("04-gallery", spring) }
         let search = spring.searchFields.matching(NSPredicate(format: "label MATCHES[c] %@", "Search Widgets|搜索小组件")).firstMatch
         if search.exists, search.isHittable {
             search.tap()
@@ -88,25 +96,27 @@ final class WidgetControls: XCTestCase {
             sleep(2)
             let tutorial = spring.buttons["Continue"]
             if tutorial.exists && tutorial.isHittable { tutorial.tap(); sleep(1) }
-            capture("04-search", spring)
+            if first { capture("04-search", spring) }
         }
-        let name = spring.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@ AND elementType != %d AND elementType != %d", "心上铃|心上铃小组件|HeartNote", XCUIElement.ElementType.searchField.rawValue, XCUIElement.ElementType.icon.rawValue)).firstMatch
+        let name = spring.cells.matching(NSPredicate(format:"label MATCHES %@", "心上铃|心上铃小组件|HeartNote")).firstMatch
         for _ in 0..<7 {
             if name.exists && name.isHittable { break }
             point(0.62,0.81).press(forDuration: 0.15, thenDragTo: point(0.62,0.21))
         }
-        capture("05-list", spring)
+        if first { capture("05-list", spring) }
         guard name.exists && name.isHittable else { return XCTFail("App missing in gallery list") }
         name.tap()
         sleep(2)
-        capture("06-anniversary", spring)
+        if first { capture("06-anniversary", spring) }
         XCTAssertTrue(item("纪念日").exists)
-        for n in 1...2 {
+        for n in 0..<index {
             point(0.80,0.56).press(forDuration: 0.1, thenDragTo: point(0.17,0.56))
             sleep(1)
-            XCTAssertTrue(item(n == 1 ? "吃饭打卡" : "小家门牌").exists)
-            capture("07-kind-\(n)", spring)
+            XCTAssertTrue(item(n == 0 ? "吃饭打卡" : "小家门牌").exists)
+            if first { capture("07-kind-\(n + 1)", spring) }
         }
+        if !first { capture(label + "-preview", spring) }
+        XCTAssertTrue(item(kind).exists)
         let insert = item(" *(Add Widget|添加小组件) *")
         guard insert.waitForExistence(timeout: 3) else { return XCTFail("No add button") }
         insert.tap()
@@ -114,12 +124,23 @@ final class WidgetControls: XCTestCase {
         let done = item("Done|完成")
         if done.exists { done.tap() }
         sleep(3)
-        capture("08-installed", spring)
-        let widget = item("小家门牌")
-        XCTAssertTrue(item(missingGroup ? "未开通数据共享" : "3 张新便签").waitForExistence(timeout: 6))
-        guard widget.exists && widget.isHittable else { return XCTFail("Door widget is missing") }
+        capture(first ? "08-installed" : label + "-installed", spring)
+        let widget = item(kind)
+        if first {
+            XCTAssertTrue(item(missingGroup ? "未开通数据共享" : "3 张新便签").waitForExistence(timeout: 6))
+        }
+        guard widget.waitForExistence(timeout: 5), widget.isHittable else {
+            XCTFail("Missing installed widget " + kind); return
+        }
         widget.tap()
-        guard app.wait(for: .runningForeground, timeout: 10) else { return XCTFail("Widget did not launch the app") }
+        guard app.wait(for: .runningForeground, timeout: 10) else {
+            XCTFail("Widget did not launch the app"); return
+        }
+    }
+
+    func testWidgetGallery() throws {
+        openApp()
+        try addWidget(2)
         XCTAssertTrue(app.buttons["衣橱"].waitForExistence(timeout: 35))
         sleep(2)
         capture("08-doorway", app)
@@ -144,5 +165,22 @@ final class WidgetControls: XCTestCase {
             sleep(14)
             capture("10-home", app)
         }
+        if missingGroup { return }
+
+        try addWidget(1)
+        XCTAssertTrue(app.staticTexts["meal.date"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["tab.photos"].isSelected)
+        sleep(1)
+        capture("12-meals-destination", app)
+
+        try addWidget(0)
+        XCTAssertTrue(app.buttons["check-widgets"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["tab.settings"].isSelected)
+        sleep(2)
+        if check.isHittable && check.isEnabled { check.tap() }
+        sleep(3)
+        capture("14-anniversary-destination", app)
+        let all = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "已添加 3 个")).firstMatch
+        XCTAssertTrue(all.waitForExistence(timeout: 6))
     }
 }

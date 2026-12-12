@@ -44,7 +44,7 @@ node tools/test_home_relay.cjs 8318 output/playwright/relay
 
 模拟器单独使用 `ops/ios-ui/widget-simulator.yml`。在测试分支上将它放到手动工作流的位置，并一并同步 `ops/ios-ui/` 和构建所需文件。脚本在临时目录中把测试 App 指向本机样例服务，样例配对和 API 不会进入正式包。Xcode 16.4 对 iOS 18.5 模拟器采用 [WebKit 293831 建议的办法](https://bugs.webkit.org/show_bug.cgi?id=293831)，仅调整模拟器最低版本。真机安装包的最低系统仍是 iOS 15。
 
-- 在 iPhone 16 Pro 模拟器打开应用后，进入系统主屏幕小组件图库，搜索「心上铃」，依次看到纪念日、吃饭打卡、小家门牌。把小家门牌加到主屏，确认测试便签与备菜状态，点击跳到小家，再到设置确认已添加数量及最近读取时间。
+- 在 iPhone 16 Pro 模拟器打开应用后，进入系统主屏幕小组件图库，搜索「心上铃」，依次看到纪念日、吃饭打卡、小家门牌。把小家门牌加到主屏，确认测试便签与备菜状态，点击跳到小家，再到设置确认已添加数量及最近读取时间。继续添加吃饭打卡和纪念日，分别点击并核对当天餐次与设置页。最终 WidgetCenter 返回三个已配置组件，系统主屏可同时查看三张卡片。打卡快照使用示例数据，测试相册为空。
 - 另以 `without_group=true` 移除两个测试目标的 App Group，并令模拟器的共享容器查询返回不可用。复测搜索、添加、门牌入口及提示。此时页面显示共享不可用，桌面保留快捷入口。
 - 设置页的包检查、WidgetCenter 查询和最近一次快照读取是三项独立信息。尚未添加的组件是否在系统图库里，需要在手机上实际搜索。详见 [WidgetCenter](https://developer.apple.com/documentation/widgetkit/widgetcenter) 和 [App Groups](https://developer.apple.com/documentation/xcode/configuring-app-groups)。
 - 模拟器不验证任一第三方签名。真机重签须保留扩展，主应用与扩展使用各自匹配的标识和描述文件。覆盖安装后打开一次主应用，再进入主屏幕查找。需要实时数据时两侧均要有 `group.fun.royalgc.heartnote`。设置中提供可选的 Scriptable 离线脚本，只做日期计算和跳转。
