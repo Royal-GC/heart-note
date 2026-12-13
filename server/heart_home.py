@@ -22,8 +22,66 @@ LEGACY_GARMENTS = {
     "shoes": ("cream-slippers", "caramel-boots", "sage-wellies", "berry-maryjanes"),
     "accessory": ("wheat-scarf", "acorn-bag", "cherry-pin", "lavender"),
 }
-WARDROBE = {**LEGACY_GARMENTS, "bottom": ("linen-trousers", "plum-pleats", "denim-shorts"),
-            "dress": ("daisy-dress", "indigo-overalls")}
+WARDROBE = {
+    "hat": LEGACY_GARMENTS["hat"] + ("honey-wool", "snow-knit", "cherry-beret", "lilac-beret", "vanilla-wool", "tea-beret"),
+    "top": LEGACY_GARMENTS["top"] + ("navy-sailor", "pine-varsity", "honey-hoodie", "cherry-knit", "lilac-cable", "apricot-knit",
+                                   "night-varsity", "peach-hoodie", "sage-varsity", "berry-varsity", "lagoon-sailor"),
+    "bottom": ("linen-trousers", "plum-pleats", "denim-shorts", "check-skirt", "sea-pleats", "cocoa-cords", "ice-jeans", "petal-pants"),
+    "dress": ("daisy-dress", "indigo-overalls", "tartan-dress", "sky-dress", "berry-dress"),
+    "shoes": LEGACY_GARMENTS["shoes"] + ("varsity-canvas", "cocoa-shoes", "blush-steps", "everyday-sneaker"),
+    "accessory": LEGACY_GARMENTS["accessory"] + ("plush-bag", "mocha-bag"),
+}
+# Keep the six old slots and their IDs, but partition the selection by the
+# established resident identity, independently of login device or avatar choice.
+CHAO_ITEMS = frozenset((
+    "straw", "moss-beret", "star-cap", "honey-wool", "snow-knit",
+    "mist-jacket", "cable-cardigan", "navy-sailor", "pine-varsity", "honey-hoodie", "apricot-knit", "night-varsity",
+    "linen-trousers", "denim-shorts", "cocoa-cords", "ice-jeans", "indigo-overalls",
+    "cream-slippers", "sage-wellies", "varsity-canvas", "everyday-sneaker", "acorn-bag", "mocha-bag",
+))
+PRE_SPLIT_ITEMS = frozenset(item for group in LEGACY_GARMENTS.values() for item in group) | {
+    "linen-trousers", "plum-pleats", "denim-shorts", "daisy-dress", "indigo-overalls", None, "default",
+}
+LOOKBOOK_LIMIT = 8
+
+
+def validate_garments(garments):
+    if not isinstance(garments, dict) or set(garments) != set(WARDROBE) or any(
+            item not in (*WARDROBE[slot], "default", None) for slot, item in garments.items()):
+        raise HomeError()
+
+
+def validate_features(features):
+    if not isinstance(features, dict) or set(features) != {"hair", "face"} or any(
+            value is not None and (type(value) is not int or not 0 <= value < 6) for value in features.values()):
+        raise HomeError()
+
+
+def validate_look(look):
+    if (not isinstance(look, dict) or set(look) != {"avatar", "garments", "features"}
+            or type(look["avatar"]) is not int or not 0 <= look["avatar"] < 6):
+        raise HomeError()
+    validate_garments(look["garments"])
+    validate_features(look["features"])
+
+
+def validate_closet(side, role, view, look):
+    """Allow retaining a pre-upgrade piece, without offering it for new outfits."""
+    if type(side) is not int or side != int(role != view["boyRole"]):
+        raise HomeError()
+    if look in view["lookbook"]:
+        return
+    avatar = look["avatar"]
+    if avatar % 2 != side and avatar != view["bodyAvatars"][role]:
+        raise HomeError()
+    for key, feature in look["features"].items():
+        if feature is not None and feature % 2 != side and feature != view["features"].get(role, {}).get(key):
+            raise HomeError()
+    for slot, item in look["garments"].items():
+        if item in (None, "default") or item == view["garments"][role][slot]:
+            continue
+        if (item in CHAO_ITEMS) != (side == 0):
+            raise HomeError()
 
 
 def project_garments(garments):
@@ -192,6 +250,7 @@ class LittleHomes:
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
+            "lookbook": model.get("lookbooks", {}).get(role, []),
             "bodyAvatars": bodies, "features": model.get("features", {}),
             "garments": {member_role: read_garments(model, member_role) for member_role in avatars},
             "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
@@ -239,6 +298,7 @@ class LittleHomes:
         view.pop("garments")
         view.pop("features")
         view.pop("bodyAvatars")
+        view.pop("lookbook")
         view.pop("rugs")
         return view
 
@@ -399,7 +459,7 @@ class LittleHomes:
     def change(self, member, body, expanded=False):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug"):
+        if kind not in ("move", "light", "furnish", "avatar", "outfit", "lookbook", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug"):
             raise HomeError()
         if kind == "rug" and (not expanded or place not in ROOMS or body.get("style") not in RUG_STYLES
                               or body.get("previous") not in RUG_STYLES):
@@ -437,6 +497,10 @@ class LittleHomes:
             raise HomeError()
         if kind in ("avatar", "outfit") and (type(body.get("avatar")) is not int or not 0 <= body["avatar"] < 6):
             raise HomeError()
+        if kind == "lookbook":
+            if not expanded or set(body) != {"action", "look", "save", "closet"} or type(body["save"]) is not bool:
+                raise HomeError()
+            validate_look(body["look"])
         if kind == "outfit":
             outfit = body.get("outfit")
             if (not isinstance(outfit, dict) or set(outfit) != set(GARMENTS) or
@@ -445,16 +509,10 @@ class LittleHomes:
             if "bodyAvatar" in body and (type(body["bodyAvatar"]) is not int or not 0 <= body["bodyAvatar"] < 6):
                 raise HomeError()
             if "features" in body:
-                features = body["features"]
-                if not isinstance(features, dict) or set(features) != {"hair", "face"} or any(
-                        value is not None and (type(value) is not int or not 0 <= value < 6)
-                        for value in features.values()):
-                    raise HomeError()
+                validate_features(body["features"])
             if "garments" in body:
                 garments = body["garments"]
-                if not isinstance(garments, dict) or set(garments) != set(WARDROBE) or any(
-                        item not in (*WARDROBE[slot], "default", None) for slot, item in garments.items()):
-                    raise HomeError()
+                validate_garments(garments)
                 if project_garments(garments) != outfit:
                     raise HomeError()
         if kind == "invite" and (not isinstance(body.get("id"), str) or not re.fullmatch("[a-f0-9-]{36}", body["id"])):
@@ -465,6 +523,21 @@ class LittleHomes:
             role = self._role(db, member["id"], room)
             model, snapshot = self._view(db, room, role)
             before = json.dumps(model, sort_keys=True)
+            if kind == "lookbook" or (kind == "outfit" and "closet" in body):
+                if kind == "outfit" and not {"bodyAvatar", "features", "garments"} <= body.keys():
+                    raise HomeError()
+                look = body["look"] if kind == "lookbook" else {
+                    "avatar": body["bodyAvatar"], "features": body["features"], "garments": body["garments"]}
+                validate_closet(body["closet"], role, snapshot, look)
+                # In a new web-only pair, freeze the same identity used to
+                # display the first saved wardrobe before another device joins.
+                model.setdefault("boyRole", snapshot["boyRole"])
+            elif kind == "outfit" and "garments" in body:
+                # Old builds can change their original items or leave an
+                # existing new item untouched when changing another slot.
+                if any(item not in PRE_SPLIT_ITEMS and item != snapshot["garments"][role][slot]
+                       for slot, item in body["garments"].items()):
+                    raise HomeError()
             old_seats = self._seats(snapshot, place) if kind in ("layout", "furnish", "arrange") else {}
             old_layout = placements(snapshot, place, DEFAULT_FURNITURE) if kind in ("layout","furnish","arrange") else None
             mutated = False
@@ -570,6 +643,17 @@ class LittleHomes:
                     raise HomeError()
                 suggestion = role if body["platform"] == "ios" else ("2" if role == "1" else "1")
                 model.setdefault("boyRole", snapshot["boyRole"] if snapshot["identityKnown"] else suggestion)
+            elif kind == "lookbook":
+                # Change one entry for the authenticated role. Retries and other
+                # devices adding a different outfit cannot overwrite the collection.
+                looks = snapshot["lookbook"]
+                look = body["look"]
+                if body["save"] and look not in looks:
+                    if len(looks) >= LOOKBOOK_LIMIT:
+                        raise HomeError("house_lookbook_full")
+                    model.setdefault("lookbooks", {})[role] = [look, *looks]
+                elif not body["save"] and look in looks:
+                    model["lookbooks"][role] = [item for item in looks if item != look]
             elif kind in ("avatar", "outfit"):
                 if (kind == "outfit" or "boyRole" in model) and (body["avatar"] % 2 == 0) != (role == snapshot["boyRole"]):
                     raise HomeError()

@@ -46,8 +46,9 @@ jobs:
             sed -i '' 's/FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) != nil/false/' "$RUNNER_TEMP/sim-source/HeartWidgetSnapshot.swift"
             sed -i '' 's/let missingGroup = false/let missingGroup = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
           fi
-          sed -i '' 's@https://royalgc.fun/heart-note/@http://127.0.0.1:18317/heart-note/@g' "$RUNNER_TEMP"/sim-source/*.swift
+          sed -i '' 's@https://royalgc.fun/heart-note/@http://127.0.0.1:18317/heart-note/@g' "$RUNNER_TEMP"/sim-source/*.swift "$RUNNER_TEMP"/sim-source/Widgets/*.swift
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Info.plist"
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Widgets/Info.plist"
           sed -i '' 's@updateMessageAlerts(requestPermission: true)@updateMessageAlerts(requestPermission: false)@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
           python3 - "$RUNNER_TEMP/sim-source/App.swift" <<'PY'
           from pathlib import Path
@@ -86,9 +87,9 @@ jobs:
           head -n 3 "$dest/fixture.log"
           echo 'Launching the UI test'
           set +e
-          xcodebuild "${base[@]}" -resultBundlePath "$RUNNER_TEMP/widgets.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 285 -maximum-test-execution-time-allowance 320 test-without-building > "$dest/test.log" 2>&1 &
+          xcodebuild "${base[@]}" -resultBundlePath "$RUNNER_TEMP/widgets.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 355 -maximum-test-execution-time-allowance 385 test-without-building > "$dest/test.log" 2>&1 &
           runner=$!
-          for tick in {1..34}; do
+          for tick in {1..41}; do
             kill -0 "$runner" 2>/dev/null || break
             sleep 10
             tail -n 3 "$dest/test.log" | cut -c1-270

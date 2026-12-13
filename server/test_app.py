@@ -64,6 +64,59 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(status, 200)
         return created["token"], joined["token"], created["invite"]
 
+    def test_independent_widget_credentials_are_read_only_scoped_and_revocable(self):
+        first, peer, _ = self.create_pair()
+        outside = self.store.create_room()["token"]
+        key = "hw1_" + "a" * 64
+        device = {"device": token_hash(key)}
+        link = lambda token: self.request("POST", "/widget/link", token=token, body=device)
+        read = lambda: self.request("GET", "/widget/feed", token=key)
+        self.assertEqual(read()[0], 401)
+        self.assertEqual(link(outside)[0], 403)
+        self.assertEqual(link(key)[0], 401)
+        self.assertEqual(self.request("GET", "/widget/feed", token=first)[0], 401)
+        self.assertEqual(self.request("GET", "/widget/feed?token=no")[0], 400)
+        for invalid in [{}, {"device": 123}, {"device": key}, {**device, "member_id": 1}]:
+            self.assertEqual(self.request("POST", "/widget/link", token=first, body=invalid)[0], 400)
+        responses = list(ThreadPoolExecutor(max_workers=3).map(link, [first] * 3))
+        self.assertTrue(all(r[0] == 200 and len(r[1]["devices"]) == 1 for r in responses))
+        self.assertEqual(link(peer)[0], 409)
+        self.assertEqual(self.request("GET", "/widget/devices", token=peer), (200, {"devices": []}))
+        self.assertEqual(self.request("POST", "/widget/unlink", token=peer, body=device), (200, {"devices": []}))
+        self.assertEqual(self.request("GET", "/widget/feed", token=device["device"])[0], 401)
+        for path in ["/widget", "/room", "/home", "/location", "/messages", "/widget/devices", "/meals"]:
+            self.assertEqual(self.request("GET", path, token=key)[0], 401)
+        for path, body in [("/state", {"anniversary": "2022-05-20"}), ("/widget/unlink", device), ("/home", {"action":"water"})]:
+            self.assertEqual(self.request("POST", path, token=key, body=body)[0], 401)
+        self.assertEqual(self.request("POST", "/widget/feed", token=key, body={})[0], 405)
+        self.assertEqual(self.request("POST", "/state", token=first, body={"anniversary": "2023-05-20"})[0], 200)
+        self.request("POST", "/home", token=peer, body={"action": "note", "id": str(uuid.uuid4()), "text": "private"})
+        self.assertEqual(read(), self.request("GET", "/widget", token=first))
+        self.assertNotIn("private", str(read()))
+        info = self.request("GET", "/widget/devices", token=first)[1]["devices"][0]
+        self.assertEqual(set(info), {"device", "created", "lastRead"})
+        self.assertGreaterEqual(info["lastRead"], info["created"])
+        self.assertEqual(self.request("POST", "/widget/unlink", token=first, body=device), (200, {"devices": []}))
+        self.assertEqual(read()[0], 401)
+        self.assertEqual(self.request("GET", "/widget", token=first)[0], 200)
+
+    def test_widget_expiry_session_rotation_and_limit(self):
+        user, other, _ = self.create_pair()
+        keys = ["hw1_" + str(i) * 64 for i in range(7)]
+        def link(key):
+            return self.request("POST", "/widget/link", token=user, body={"device": token_hash(key)})[0]
+        for key in keys[:6]:
+            self.assertEqual(link(key), 200)
+        self.assertEqual(link(keys[6]), 409)
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE widget_devices SET created=1 WHERE device=?", (token_hash(keys[0]),))
+        self.assertEqual(self.request("GET", "/widget/feed", token=keys[0])[0], 401)
+        self.assertEqual(link(keys[6]), 200)
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE members SET token_hash=? WHERE token_hash=?", (token_hash("z"*43), token_hash(user)))
+        self.assertEqual(self.request("GET", "/widget/feed", token=keys[6])[0], 401)
+        self.assertEqual(self.request("GET", "/widget/devices", token="z"*43)[1], {"devices": []})
+
     def test_widget_snapshot_contains_only_current_paired_summary(self):
         first, second, _ = self.create_pair()
         outsider = self.request("POST", "/rooms", body={})[1]["token"]
@@ -84,14 +137,25 @@ class ApiTests(unittest.TestCase):
         response = self.request("POST", "/home", token=second, body={"action": "note", "id": str(uuid.uuid4()),
             "text": "Shared note body"})
         seq = response[1]["notes"][0]["seq"]
+        feeds = ["hw1_" + ch * 64 for ch in "bc"]
+        for token, key in zip((first, second), feeds):
+            self.assertEqual(self.request("POST", "/widget/link", token=token, body={"device": token_hash(key)})[0], 200)
         with patch("app.meal_now", return_value=instant):
-            self.assertEqual(self.request("GET", "/widget", token=first), (200, {
-                "anniversary": "2025-08-20", "today": "2026-12-05", "myMeals": ["breakfast"],
-                "peerMeals": ["lunch"], "unreadNotes": 1, "peerCooking": True,
+            expected = {"anniversary": "2025-08-20", "today": "2026-12-05", "myMeals": ["breakfast"],
+                        "peerMeals": ["lunch"], "unreadNotes": 1, "peerCooking": True}
+            self.assertEqual(self.request("GET", "/widget", token=first), (200, expected))
+            self.assertEqual(self.request("GET", "/widget/feed", token=feeds[0]), (200, expected))
+            self.assertEqual(self.request("GET", "/widget/feed", token=feeds[1]), (200, {
+                **expected, "myMeals": ["lunch"], "peerMeals": ["breakfast"], "unreadNotes": 0, "peerCooking": False,
             }))
             self.request("POST", "/home", token=first, body={"action": "read", "seq": seq})
             self.assertEqual(self.request("GET", "/widget", token=first)[1]["unreadNotes"], 0)
+            self.assertEqual(self.request("GET", "/widget/feed", token=feeds[0])[1]["unreadNotes"], 0)
             self.assertEqual(self.request("GET", "/widget", token=second)[1]["peerCooking"], False)
+        with patch("app.meal_now", return_value=datetime(2026, 12, 5, 16, 0, tzinfo=timezone.utc)):
+            self.assertEqual(self.request("GET", "/widget/feed", token=feeds[0]), (200, {
+                **expected, "today": "2026-12-06", "myMeals": [], "peerMeals": [], "unreadNotes": 0,
+            }))
         self.assertEqual(self.request("GET", "/home", token=first)[1]["online"], [])
 
     def test_home_scene_opt_in_exposes_terrace_without_changing_legacy_view(self):

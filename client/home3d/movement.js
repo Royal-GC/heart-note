@@ -38,6 +38,12 @@ export function move(person, pose, phase, yaw, lean=0, now=0) {
   const stair = pose==='up' || pose==='down';
   const walking = pose==='walk' || stair;
   const beat = walking ? Math.sin(phase) : 0;
+  if(person.pouch){
+    const {pivot,x,y,z,pitch,ratio}=person.pouch;
+    const raised=sitting?1:walking?Math.max(0,-beat)*(stair?.51:.32):0;
+    pivot.position.set(x,y+.016*raised,z+.019*raised).multiplyScalar(ratio);
+    pivot.rotation.set(pitch-.79*raised,.415,.073+.035*beat,'YXZ');
+  }
   const bob = walking ? .012*Math.abs(beat) : 0;
   const size=person.motionScale;
   const eye = sleeping || wave || (now>0 && now%4700<124) ? 'joy' : person.features.eyes;
@@ -104,11 +110,17 @@ export function attachGarment(person, slot) {
     vec4 foot=mix(mix(R_Thigh*rest,R_Calf*rest,knee),mix(L_Thigh*rest,L_Calf*rest,knee),side);
     moved=mix(rest,foot,1.-smoothstep(.217,.288,at.y));` : skirt ? `
     vec4 hem=mix(R_Thigh*rest,L_Thigh*rest,smoothstep(-.066,.066,at.x));
-    moved=mix(rest,hem,(1.-smoothstep(.175,.304,at.y))*.56);` : `
+    float turn=clamp((hem.y-rest.y)/ratio*7.,0.,1.);
+    moved=mix(rest,hem,(1.-smoothstep(.175,.304,at.y))*(.56+.065*turn));` : `
     mat4 upper=at.x>0.?L_Upperarm:R_Upperarm;
     mat4 lower=at.x>0.?L_Forearm:R_Forearm;
-    float arm=smoothstep(.084,.122,abs(at.x)+.35*clamp(at.y-.388,-.10,.057));
-    float elbow=1.-smoothstep(.35,.41,at.y);
+    // Follow the diagonal of the elbow joint. At the waist the sleeve
+    // and torso are separate, and only the former should move with the arm.
+    float ax=abs(at.x);
+    float shoulder=smoothstep(.071,.12,ax+.21*clamp(at.y-.418,-.047,.082));
+    float sleeve=ax-.32*max(0.,.352-at.y);
+    float arm=mix(smoothstep(.087,.100,sleeve),shoulder,smoothstep(.348,.414,at.y));
+    float elbow=smoothstep(-.031,.034,dot(vec2(ax-.125,.379-at.y),vec2(.512,.859)));
     moved=mix(rest,mix(upper*rest,lower*rest,elbow),arm);`;
   person.root.updateMatrixWorld(true);
   const worldToRoot=person.root.matrixWorld.clone().invert();
@@ -119,7 +131,8 @@ export function attachGarment(person, slot) {
     // Each shoe/sock has a different origin, even when geometry is shared.
     mesh.material=mesh.material.clone();
     mesh.frustumCulled=false;
-    mesh.material.customProgramCacheKey=()=>'home-motion-'+slot;
+    const key='home-motion-'+slot+(person.outer&&slot==='knit'?'-outer':'');
+    mesh.material.customProgramCacheKey=()=>key;
     mesh.material.onBeforeCompile=shader=>{
       previous(shader);
       Object.assign(shader.uniforms,uniforms,{garmentWorld:{value:garmentWorld},garmentLocal:{value:garmentWorld.clone().invert()},

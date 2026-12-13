@@ -43,6 +43,9 @@ SHANGHAI_TIME = timezone(timedelta(hours=8))
 INVITE_LIFETIME = 48 * 60 * 60
 INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 INVITE_PATTERN = re.compile(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}")
+WIDGET_BEARER = re.compile(r"hw1_[a-f0-9]{64}")
+WIDGET_ID = re.compile(r"[a-f0-9]{64}")
+WIDGET_IDLE = 90 * 86400
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 MESSAGE_KINDS = {"miss", "hug", "goodnight", "home", "note"}
 PHOTO_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
@@ -62,6 +65,14 @@ CREATE TABLE IF NOT EXISTS members (
     token_hash TEXT NOT NULL UNIQUE,
     UNIQUE(room_id, role)
 );
+CREATE TABLE IF NOT EXISTS widget_devices (
+    device TEXT PRIMARY KEY,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    session_hash TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    last_read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS member_widgets ON widget_devices(member_id);
 CREATE TABLE IF NOT EXISTS member_locations (
     member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
     lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, at TEXT NOT NULL
@@ -702,24 +713,78 @@ class Store:
             "nextBefore": dates[-1] if has_older else None,
         }
 
+    def widgets(self, member, action="list", body=None):
+        """A tap passes only the public digest. The app never sees the extension secret."""
+        now = int(time.time())
+        owner = member["id"]
+        if action != "list" and (not isinstance(body, dict) or set(body) != {"device"} or
+                                 not isinstance(body["device"], str) or not WIDGET_ID.fullmatch(body["device"])):
+            raise ApiError(400, "invalid_widget")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN" if action == "list" else "BEGIN IMMEDIATE")
+            if not self.has_partner(db, member["room_id"]):
+                raise ApiError(403, "not_paired")
+            if action == "link":
+                device = body["device"]
+                db.execute("""DELETE FROM widget_devices WHERE MAX(created,last_read) <= ?
+                              OR NOT EXISTS (SELECT 1 FROM members WHERE id=member_id AND token_hash=session_hash)""",
+                           (now - WIDGET_IDLE,))
+                row = db.execute("SELECT member_id FROM widget_devices WHERE device=?", (device,)).fetchone()
+                if row is not None and row[0] != owner:
+                    raise ApiError(409, "widget_in_use")
+                if row is None:
+                    if db.execute("SELECT COUNT(*) FROM widget_devices WHERE member_id=?", (owner,)).fetchone()[0] >= 6:
+                        raise ApiError(409, "widget_limit")
+                    db.execute("""INSERT INTO widget_devices(device, member_id, session_hash, created)
+                                  SELECT ?,id,token_hash,? FROM members WHERE id=?""", (device, now, owner))
+            elif action == "unlink":
+                db.execute("DELETE FROM widget_devices WHERE device=? AND member_id=?", (body["device"], owner))
+            devices = db.execute("""
+                SELECT d.device,d.created,d.last_read AS lastRead FROM widget_devices d
+                JOIN members m ON d.member_id=m.id AND d.session_hash=m.token_hash
+                WHERE d.member_id=? AND MAX(d.created,d.last_read)>? ORDER BY d.created DESC,d.device
+            """, (owner, now - WIDGET_IDLE))
+            return {"devices": [dict(row) for row in devices]}
+
+    def widget_feed(self, token):
+        # This authentication path is deliberately separate from full member sessions.
+        if not WIDGET_BEARER.fullmatch(token):
+            raise ApiError(401, "widget_unlinked")
+        device, now = token_hash(token), int(time.time())
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            member = db.execute("""
+                SELECT m.id,m.room_id,m.role FROM widget_devices d
+                JOIN members m ON m.id=d.member_id AND m.token_hash=d.session_hash
+                WHERE d.device=? AND MAX(d.created,d.last_read)>?
+            """, (device, now - WIDGET_IDLE)).fetchone()
+            if member is None:
+                raise ApiError(401, "widget_unlinked")
+            summary = self._widget_summary(db, member)
+            db.execute("UPDATE widget_devices SET last_read=? WHERE device=? AND last_read<>?", (now, device, now))
+            return summary
+
     def widget_snapshot(self, member):
-        room, sender = member["room_id"], member["id"]
-        today = shanghai_day(meal_now())
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
-            if not self.has_partner(db, room):
-                raise ApiError(403, "not_paired")
-            anniversary = db.execute("SELECT anniversary FROM rooms WHERE id=?", (room,)).fetchone()[0]
-            meals = db.execute(
-                "SELECT sender_id, slot FROM meal_entries WHERE room_id=? AND meal_day=? AND removed=0",
-                (room, today),
-            ).fetchall()
-            return {
-                "anniversary": anniversary, "today": today,
-                "myMeals": [row["slot"] for row in meals if row["sender_id"] == sender],
-                "peerMeals": [row["slot"] for row in meals if row["sender_id"] != sender],
-                **self.home.widget_status(db, room, str(member["role"])),
-            }
+            return self._widget_summary(db, member)
+
+    def _widget_summary(self, db, member):
+        room, sender = member["room_id"], member["id"]
+        today = shanghai_day(meal_now())
+        if not self.has_partner(db, room):
+            raise ApiError(403, "not_paired")
+        anniversary = db.execute("SELECT anniversary FROM rooms WHERE id=?", (room,)).fetchone()[0]
+        meals = db.execute(
+            "SELECT sender_id, slot FROM meal_entries WHERE room_id=? AND meal_day=? AND removed=0",
+            (room, today),
+        ).fetchall()
+        return {
+            "anniversary": anniversary, "today": today,
+            "myMeals": [row["slot"] for row in meals if row["sender_id"] == sender],
+            "peerMeals": [row["slot"] for row in meals if row["sender_id"] != sender],
+            **self.home.widget_status(db, room, str(member["role"])),
+        }
 
     def post_meal(self, member, body):
         client_id, slot, mime, data, replaced_id = meal_fields(body)
@@ -1136,6 +1201,16 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path in ("/widget/feed", "/widget/devices", "/widget/link", "/widget/unlink"):
+            if route.query:
+                raise ApiError(400, "invalid_request")
+            if path == "/widget/feed" and self.command == "GET":
+                return store.widget_feed(self.bearer())
+            if path == "/widget/devices" and self.command == "GET":
+                return store.widgets(self.member())
+            if path in ("/widget/link", "/widget/unlink") and self.command == "POST":
+                return store.widgets(self.member(), path.rsplit("/", 1)[1], self.read_json())
+            raise ApiError(405, "method_not_allowed")
         if path == "/widget":
             if self.command == "GET":
                 return store.widget_snapshot(self.member())
@@ -1327,11 +1402,14 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(400, "invalid_request")
         return value
 
-    def member(self):
+    def bearer(self):
         parts = self.headers.get("Authorization", "").split()
         if len(parts) != 2 or parts[0].lower() != "bearer":
             raise ApiError(401, "unauthorized")
-        return self.server.store.authenticate(parts[1])
+        return parts[1]
+
+    def member(self):
+        return self.server.store.authenticate(self.bearer())
 
     def read_json(self, limit=BODY_LIMIT, oversized_error="body_too_large"):
         content_length = self.headers.get("Content-Length", "")

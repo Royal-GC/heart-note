@@ -38,7 +38,7 @@ async function textureSize(object){
   object.traverse(mesh=>{if(mesh.isMesh&&mesh.material.map)maps.add(mesh.material.map);});
   for(const map of maps){
     const image=map.image;
-    const f=768/Math.max(image.width,image.height);
+    const f=1024/Math.max(image.width,image.height);
     if(f>=1)continue;
     const canvas=document.createElement('canvas');
     canvas.width=Math.round(image.width*f);canvas.height=Math.round(image.height*f);
@@ -96,18 +96,20 @@ function resolve(look){
   const hairIndex=look.features?.hair??a;
   const hair=hairIndex%2?'bob':'crop';
   const hat=g.hat==='default'?(['none','none','bucket','none','none','beret'][a]):
-    ({'straw':'bucket','moss-beret':'beret','berry-bonnet':'beanie','star-cap':'beanie'}[g.hat]||'none');
+    ({'straw':'bucket','moss-beret':'beret','berry-bonnet':'beanie','star-cap':'beanie','honey-wool':'beanie','snow-knit':'beanie','lilac-beret':'beret','cherry-beret':'beret','vanilla-wool':'beanie','tea-beret':'beret'}[g.hat]||'none');
   const clip=g.accessory==='default'?a===1?'cherry-pin':null:g.accessory;
-  const color=({'mist-jacket':'sky','sage-vest':'mint','cable-cardigan':'oat','rose-cape':'rose'})[g.top]
+  const color=({'mist-jacket':'sky','sage-vest':'mint','cable-cardigan':'oat','rose-cape':'rose','lilac-cable':'violet','apricot-knit':'honey','cherry-knit':'cherry'})[g.top]
       ||['sky','oat','oat','violet','honey','mint'][a];
   const single=g.dress && g.dress!=='default';
-  const skirt=g.dress==='daisy-dress'||(!single&&(g.bottom==='plum-pleats'||(g.bottom==='default'&&a===1&&g.top==='default')));
-  const shirtOnly=skirt||single||g.top===null;
+  const separate=!single&&['plum-pleats','check-skirt','sea-pleats'].includes(g.bottom);
+  const skirt=separate||(single?g.dress!=='indigo-overalls':g.bottom==='default'&&a===1&&g.top==='default');
+  const shirtOnly=single||skirt&&!separate||g.top===null||['navy-sailor','lagoon-sailor'].includes(g.top);
   const shoe=g.shoes==='default'?(a%2?'mary-jane':'sneaker'):
-    g.shoes===null?null:['berry-maryjanes','caramel-boots'].includes(g.shoes)?'mary-jane':'sneaker';
-  const worn=['shirt',...(!shirtOnly?['knit']:[]),skirt?'pinafore':'pants','sock',...(shoe?[shoe]:[])];
-  return {id,hat,hair,clip,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
-    hairIndex,shoe,g,skirt,single,bottom:g.bottom};
+    g.shoes===null?null:['berry-maryjanes','caramel-boots','blush-steps','cocoa-shoes'].includes(g.shoes)?'mary-jane':'sneaker';
+  const outer=!shirtOnly && ({'honey-hoodie':'honey','pine-varsity':'varsity','night-varsity':'varsity','peach-hoodie':'honey','sage-varsity':'varsity','berry-varsity':'varsity'}[g.top]||null);
+  const worn=[...(outer?[]:['shirt']),...(!shirtOnly?['knit']:[]),skirt?'pinafore':'pants','sock',...(shoe?[shoe]:[])];
+  return {id,hat,hair,clip,outer,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
+    hairIndex,shoe,g,skirt,separate,single,bottom:g.bottom};
 }
 function tint(node,rgb){
   if(rgb)node?.traverse(m=>{if(m.isMesh)m.material.color.setRGB(...rgb);});
@@ -139,14 +141,18 @@ function init(){
 }
 
 async function assemble(look){
-  const {id,hat,hair,hairIndex,clip,worn,color,eye,source,g,single}=resolve(look);
-  const [rig,base,wig,cap,pin,...layers]=await Promise.all([
+  const {id,hat,hair,hairIndex,clip,outer,worn,color,eye,source,g,single,separate,skirt}=resolve(look);
+  const [rig,base,wig,cap,pin,pouch,...layers]=await Promise.all([
     get(id+'-rig-body'),get(id+'-base'),get(hair==='crop'?'tuft':'bob'),
-    hat==='none'?null:get(id+'-'+hat),clip?get('flower'):null,
-    ...worn.map(s=>get(s==='knit'?'knit-chao':s))
+    hat==='none'?null:get(id+'-'+hat),['lavender','cherry-pin','wheat-scarf','acorn-bag'].includes(clip)?get('flower'):null,
+    ['plush-bag','mocha-bag'].includes(clip)?get('teddy'):null,
+    ...worn.map(s=>get(s==='knit'?(outer||'knit-chao'):s==='pinafore'&&separate?'plaid':s))
   ]);
   const root=new THREE.Group(),head=new THREE.Group(),body=cloneRig(rig);
-  const role={id,root,body,head,knitFit:outfit[id],color,features:{eyes:eye,mouth:eye}};
+  const knitFit={...outfit[id]};
+  if(outer)knitFit.fitted=knitFit[outer];
+  if(separate)knitFit.pinafore=knitFit.plaid;
+  const role={id,root,body,head,outer,knitFit,g,single,separate,color,features:{eyes:eye,mouth:eye}};
   const scale=id==='chao'?.238:.236;
   const f=fit[id];
   body.rotation.y=f.yaw;
@@ -171,37 +177,65 @@ async function assemble(look){
   const locks=mount(wig,pose);
   if(hair==='crop'&&!cap)locks.rotation.z=-.02;
   head.add(applyHair(locks,hair,hat,hairIndex));
+  let ornament;
   if(cap){
     const hatModel=cap.clone();
     hatModel.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
     hatModel.scale.set(1.405,1.15,1.41);hatModel.position.set(0,-.032,.015);
-    tint(hatModel,{'moss-beret':[.67,1.14,.72],'star-cap':[.71,.7,1.36],'berry-bonnet':[1.21,.46,.61]}[g.hat]);
-    head.add(hatModel);
+    tint(hatModel,{'moss-beret':[.48,1.12,.59],'cherry-beret':[1.25,.29,.39],'star-cap':[.71,.7,1.36],'berry-bonnet':[1.21,.46,.61],'honey-wool':[1.07,.48,.18],'snow-knit':[.42,.81,1.66],'vanilla-wool':[1.32,1.08,.72],'tea-beret':[.72,1.39,.85]}[g.hat]);
+    head.add(hatModel);ornament=hatModel;
   }
   if(pin){
-    const badge=pin.clone();
+    const badge=pin.clone();ornament=badge;
     badge.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
     const badgeOnHead=!cap&&clip!=='acorn-bag';
     if(badgeOnHead){
       badge.rotation.set(-.14,-2.24,0);badge.position.set(...clips[raised?'chaoCrop':hair]);
       badge.scale.setScalar(hair==='bob'?.258:.219);head.add(badge);
     }else{
-      badge.rotation.set(-.19,-Math.PI/2,0);
-      badge.position.set(-.044,id==='chao'?.428:.407,worn.includes('knit')?.100:.073);
+      badge.rotation.set(-.12,-Math.PI/2-.12,0);
+      const z=worn.includes('knit')?.081:skirt?.075:.071;
+      badge.position.set(-.044,id==='chao'?.418:.397,z*(id==='chao'?1:.90));
       badge.scale.setScalar(.046);root.add(badge);
     }
     tint(badge,{'lavender':[.74,.57,1.35],'wheat-scarf':[1.23,.84,.48],'acorn-bag':[1.21,.46,.47]}[clip]);
   }
   bindRig(role);prepareWardrobe(role);
+  if(pouch){
+    // Both buckles sit at the waistband. The case pivots as a single
+    // rigid accessory to rest on the lap when the wearer bends a knee.
+    const bag=pouch.clone();
+    bag.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
+    if(clip==='mocha-bag')tint(bag,[.51,.49,.55]);
+    const pivot=new THREE.Group(),ratio=role.motionScale;
+    pivot.scale.setScalar(ratio);
+    bag.rotation.y=-Math.PI/2;
+    bag.scale.setScalar(.107);
+    bag.position.y=-.067;
+    pivot.add(bag);root.add(pivot);ornament=pivot;
+    role.pouch={pivot,ratio,x:.064,y:skirt?(separate?.294:.334):.305,
+      z:skirt?(separate?.115:.135):outer?.107:.097,
+      pitch:skirt?(separate?-.375:-.32):-.07};
+  }
   worn.forEach((item,i)=>{
     addLayer(role,item,layers[i]);role.worn.add(item);
     attachGarment(role,item);
   });
   dress(role,'fitted',false);
-  tint(role.layers.pants,single?[.25,.38,.67]:g.bottom==='denim-shorts'?[.37,.69,1.22]:g.bottom===null?[.92,.9,.98]:null);
-  tint(role.layers.pinafore,g.bottom==='plum-pleats'&& !single?[.60,.79,1.95]:null);
+  if(separate)role.extra.value.y=.25;
+  tint(role.layers.pants,single?[.25,.38,.67]:g.bottom==='denim-shorts'?[.37,.69,1.22]:g.bottom==='petal-pants'?[1.23,.71,.93]:g.bottom===null?[.92,.9,.98]:null);
   tint(role.layers.sneaker,{'cream-slippers':[1.52,1.29,1.05],'sage-wellies':[.76,1.35,.77]}[g.shoes]);
   tint(role.layers['mary-jane'],g.shoes==='berry-maryjanes'?[1.39,.62,1.43]:null);
+  // The catalog renderer uses the very same objects, fits and materials.
+  // Visibility is scoped to its own disposable actor; cached GLBs stay intact.
+  if(look.isolate){
+    const l=role.layers;
+    const items={top:[l.knit||l.shirt],bottom:[l.pants||l.pinafore],
+      dress:[l.shirt,l.pinafore||l.pants],shoes:[l.sneaker||l['mary-jane']],
+      hat:[ornament],accessory:[ornament]}[look.isolate];
+    root.traverse(mesh=>{if(mesh.isMesh)mesh.visible=false;});
+    for(const item of items)item.traverse(mesh=>{if(mesh.isMesh)mesh.visible=true;});
+  }
   return role;
 }
 
@@ -235,7 +269,7 @@ function paint(ctx,slot,x,y,height,opts={}){
   // redraw without re-skinning an unchanged actor. Any pose, face, view or
   // outfit change re-renders the real model with the same WebGL depth buffer.
   const step=opts.detail?1/80:1/20;
-  const bucket=opts.detail?768:height*ctx.getTransform().a>255?432:288;
+  const bucket=opts.detail?1024:height*ctx.getTransform().a>255?432:288;
   const key=[pose,Math.round(yaw/step),Math.round(phase*9),lean,Math.round(now/920),
       now>0&&now%4700<124,bucket].join('/');
   const output=record.canvas;

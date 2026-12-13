@@ -33,6 +33,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
 @MainActor final class HeartSceneLifecycle: ObservableObject {
     @Published var phase: ScenePhase = .inactive
     @Published var widgetLink: HeartWidgetLink?
+    @Published var pendingDevice: WidgetDevice?
 }
 
 struct HeartWidgetLink: Equatable {
@@ -78,6 +79,12 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     private func openWidget(_ contexts: Set<UIOpenURLContext>) {
+        if let link = contexts.lazy.compactMap({ WidgetDevice(url: $0.url) }).first {
+            lifecycle.widgetLink = nil
+            lifecycle.pendingDevice = link
+            return
+        }
+        lifecycle.pendingDevice = nil
         if let destination = contexts.lazy.compactMap({ HeartWidgetDestination(url: $0.url) }).first {
             lifecycle.widgetLink = HeartWidgetLink(destination: destination)
         }

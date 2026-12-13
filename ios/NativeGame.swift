@@ -29,9 +29,9 @@ struct NativeGame: UIViewRepresentable {
     private static let widgetActions: Set<String> = ["note", "read", "cook", "enjoy"]
     private static let modelAssets: Set<String> = [
         "bob", "chao-base", "chao-beanie", "chao-beret",
-        "chao-bucket", "chao-rig-body", "flower", "knit-chao",
-        "mary-jane", "pants", "pinafore", "shirt",
-        "sneaker", "sock", "tuft", "xuan-base",
+        "chao-bucket", "chao-rig-body", "flower", "honey", "knit-chao",
+        "mary-jane", "pants", "pinafore", "plaid", "shirt",
+        "sneaker", "sock", "teddy", "tuft", "varsity", "xuan-base",
         "xuan-beanie", "xuan-beret", "xuan-bucket", "xuan-rig-body"
     ]
     fileprivate static var page: URL? {

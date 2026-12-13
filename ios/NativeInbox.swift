@@ -312,7 +312,13 @@ private struct ChatRowFrames: PreferenceKey {
     }
 
     func refreshWidgets(force: Bool = false) {
-        guard active, paired, !token.isEmpty, HeartWidgetSnapshotStore.canShare else { return }
+        guard active, paired, !token.isEmpty else { return }
+        guard HeartWidgetSnapshotStore.canShare else {
+            // WidgetKit budgets automatic reloads. Request new timelines on writes
+            // and foreground transitions, never on every long-poll heartbeat.
+            if force { WidgetCenter.shared.reloadAllTimelines() }
+            return
+        }
         if !force && (widgetRefresh != nil || Date().timeIntervalSince(lastWidgetRead) < 60) { return }
         widgetRefresh?.cancel()
         widgetGeneration += 1
@@ -632,7 +638,14 @@ struct HeartNativeRoot: View {
         .onAppear {
             location.configure(token: model.paired ? model.token : "", active: phase == .active)
             openWidget(lifecycle.widgetLink)
+            if lifecycle.pendingDevice != nil { tab = .settings }
             updateMessageAlerts(requestPermission: true)
+        }
+        .onChange(of: lifecycle.pendingDevice) { device in
+            if device != nil {
+                composing = false; audio.cancel(); preview = nil; selected = nil; removal = nil
+                tab = .settings
+            }
         }
         .onChange(of: lifecycle.widgetLink) { openWidget($0) }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.sessionChanged)) { _ in model.importSession() }
@@ -1186,7 +1199,7 @@ struct HeartNativeRoot: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     anniversaryCard
-                    WidgetHealth(anniversary: model.roomState?.anniversary) { model.refreshWidgets(force: true) }
+                    WidgetHealth(anniversary: model.roomState?.anniversary, api: model.api, pending: $lifecycle.pendingDevice) { model.refreshWidgets(force: true) }
                     HeartLocationSettings(model: location)
                     chatAppearance
                     reminders

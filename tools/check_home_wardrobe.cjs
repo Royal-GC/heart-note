@@ -29,34 +29,56 @@ async function run() {
     const item=async(name)=>p.locator('[data-wardrobe-item='+name+']').tap();
     const state=async(page)=>page.evaluate(async()=> (await fetch('/heart-note/api/home?scene=2',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}})).json());
     await command('wardrobe');
+    assert.equal(await p.locator('#house-sheet-title').innerText(),'超超的衣橱');
+    assert.equal(await p.locator('[data-wardrobe-tab=dress]').count(),0);
     await tab('top');await item('cable-cardigan');
-    await tab('bottom');await item('plum-pleats');
+    await tab('bottom');await item('cocoa-cords');
     await tab('accessory');await item('acorn-bag');
-    await tab('dress');await item('daisy-dress');
-    await command('wardrobe-remove');
+    assert.equal(await p.locator('[data-wardrobe-item=plush-bag]').count(),0);
     await tab('top');
     assert.equal(await p.locator('[data-wardrobe-item=cable-cardigan]').getAttribute('aria-pressed'),'true');
     await tab('bottom');
-    assert.equal(await p.locator('[data-wardrobe-item=plum-pleats]').getAttribute('aria-pressed'),'true');
+    assert.equal(await p.locator('[data-wardrobe-item=cocoa-cords]').getAttribute('aria-pressed'),'true');
     await p.screenshot({path:path.join(out,'wardrobe-fitting.png')});
-    await tab('base');await p.locator('[data-wardrobe-base="5"]').tap();
-    await tab('hair');await p.locator('[data-wardrobe-feature="3"]').tap();
-    await tab('face');await p.locator('[data-wardrobe-feature="1"]').tap();
-    await tab('top');await item('rose-cape');await tab('bottom');await item('denim-shorts');
+    await tab('base');await p.locator('[data-wardrobe-base="4"]').tap();
+    await tab('hair');await p.locator('[data-wardrobe-feature="2"]').tap();
+    await tab('face');await p.locator('[data-wardrobe-feature="0"]').tap();
+    await tab('top');await item('apricot-knit');await tab('bottom');await item('denim-shorts');
     await tab('shoes');await item('sage-wellies');await tab('accessory');await item('acorn-bag');
     await command('wardrobe-save');
     await p.locator('.wardrobe-closet').waitFor({state:'hidden'});
     const view=await state(q), look=view.garments['1'];
-    assert.equal(view.bodyAvatars['1'],5);
-    assert.deepEqual(view.features['1'],{face:1,hair:3});
-    assert.deepEqual([look.top,look.bottom,look.shoes,look.accessory],['rose-cape','denim-shorts','sage-wellies','acorn-bag']);
+    assert.equal(view.bodyAvatars['1'],4);
+    assert.deepEqual(view.features['1'],{face:0,hair:2});
+    assert.deepEqual([look.top,look.bottom,look.shoes,look.accessory],['apricot-knit','denim-shorts','sage-wellies','acorn-bag']);
     await p.reload();await p.locator('[data-tab=home]').tap();
     await p.locator('.house-opening').waitFor({state:'hidden'});
     await command('wardrobe');await tab('top');
-    assert.equal(await p.locator('[data-wardrobe-item=rose-cape]').getAttribute('aria-pressed'),'true');
+    assert.equal(await p.locator('[data-wardrobe-item=apricot-knit]').getAttribute('aria-pressed'),'true');
     await q.locator('[data-command=wardrobe]').tap();
     await q.locator('[data-wardrobe-tab=base]').tap();
-    await q.locator('[data-wardrobe-base="0"]').tap();
+    assert.equal(await q.locator('#house-sheet-title').innerText(),'萱萱的衣橱');
+    assert.equal(await q.locator('[data-wardrobe-base="0"]').count(),0);
+    for(const i of [3,5,1]){
+      await q.locator('[data-wardrobe-base="'+i+'"]').tap();
+      await q.locator('.wardrobe-progress').waitFor({state:'hidden'});
+    }
+    await q.locator('[data-wardrobe-tab=saved]').tap();
+    await q.locator('[data-command=wardrobe-match]').tap();
+    await q.locator('[data-wardrobe-tab=sets]').tap();
+    assert.equal(await q.locator('[data-wardrobe-set="6"]').getAttribute('aria-pressed'),'true');
+    await q.locator('[data-wardrobe-set="2"]').tap();
+    await q.locator('[data-wardrobe-tab=top]').tap();
+    assert.equal(await q.locator('[data-wardrobe-item=honey-hoodie]').count(),0);
+    assert.equal(await q.locator('[data-wardrobe-item=peach-hoodie]').getAttribute('aria-pressed'),'true');
+    await q.locator('[data-wardrobe-tab=bottom]').tap();
+    assert.equal(await q.locator('[data-wardrobe-item=ice-jeans]').count(),0);
+    assert.equal(await q.locator('[data-wardrobe-item=check-skirt]').getAttribute('aria-pressed'),'true');
+    await q.locator('[data-wardrobe-tab=dress]').tap();
+    await q.locator('[data-wardrobe-item=daisy-dress]').tap();
+    await q.locator('[data-command=wardrobe-remove]').tap();
+    await q.locator('[data-wardrobe-tab=bottom]').tap();
+    assert.equal(await q.locator('[data-wardrobe-item=check-skirt]').getAttribute('aria-pressed'),'true');
     await q.locator('[data-wardrobe-tab=dress]').tap();
     await q.locator('[data-wardrobe-item=daisy-dress]').tap();
     await q.locator('[data-command=wardrobe-save]').tap();
@@ -83,12 +105,12 @@ async function run() {
       await p.waitForFunction(pose=>HomeResidents.stats().some(s=>s.slot==='closet'&&s.pose===pose),pose);
     }
     await tab('hat');
-    for(const id of ['straw','berry-bonnet','moss-beret','star-cap']){
+    for(const id of ['straw','honey-wool','moss-beret','star-cap']){
       await item(id);await waitForFitting();
       await p.screenshot({path:path.join(out,id+'.png')});
     }
     await tab('base');
-    for(let i=0;i<6;i++){
+    for(let i=0;i<6;i+=2){
       await p.locator('[data-wardrobe-base="'+i+'"]').tap();
       await waitForFitting();
       await p.screenshot({path:path.join(out,'preset-'+i+'.png')});

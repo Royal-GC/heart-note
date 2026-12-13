@@ -126,8 +126,10 @@ final class WidgetControls: XCTestCase {
         sleep(3)
         capture(first ? "08-installed" : label + "-installed", spring)
         let widget = item(kind)
+        if index == 0 { XCTAssertTrue(item("第 .* 天").waitForExistence(timeout: 6)) }
+        if index == 1 { XCTAssertTrue(item("对方").waitForExistence(timeout: 6)) }
         if first {
-            XCTAssertTrue(item(missingGroup ? "未开通数据共享" : "3 张新便签").waitForExistence(timeout: 6))
+            XCTAssertTrue(item(missingGroup ? "轻点连接小组件" : "3 张新便签").waitForExistence(timeout: 6))
         }
         guard widget.waitForExistence(timeout: 5), widget.isHittable else {
             XCTFail("Missing installed widget " + kind); return
@@ -141,6 +143,23 @@ final class WidgetControls: XCTestCase {
     func testWidgetGallery() throws {
         openApp()
         try addWidget(2)
+        if missingGroup {
+            let confirm = app.buttons["确认连接"]
+            let appeared = confirm.waitForExistence(timeout: 8)
+            capture("08-confirm", app)
+            guard appeared else { return XCTFail("did not ask before linking") }
+            confirm.tap()
+            let linked = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "联网已授权")).firstMatch
+            XCTAssertTrue(linked.waitForExistence(timeout: 8))
+            sleep(3)
+            capture("08-linked", app)
+            XCUIDevice.shared.press(.home)
+            let received = item("3 张新便签").waitForExistence(timeout: 20)
+            capture("08-feed", spring)
+            guard received else { return XCTFail("did not refresh after approval") }
+            item("小家门牌").tap()
+            XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        }
         XCTAssertTrue(app.buttons["衣橱"].waitForExistence(timeout: 35))
         sleep(2)
         capture("08-doorway", app)
@@ -149,6 +168,35 @@ final class WidgetControls: XCTestCase {
         XCTAssertEqual(scene.minX, 0, accuracy: 0.5)
         XCTAssertEqual(scene.minY, 0, accuracy: 0.5)
         XCTAssertEqual(scene.width, app.frame.width, accuracy: 0.5)
+        let closet = app.buttons["衣橱"].firstMatch
+        closet.tap()
+        // WebKit exposes buttons with aria-pressed as switches on iOS 18.
+        func control(_ name: String) -> XCUIElement {
+            app.webViews.firstMatch.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", name)).firstMatch
+        }
+        let together = control("双人试穿")
+        XCTAssertTrue(together.waitForExistence(timeout: 8))
+        sleep(2)
+        capture("08-fitting", app)
+        together.tap()
+        XCTAssertTrue(control("单人试穿").waitForExistence(timeout: 6))
+        let set = control("蜂蜜面包")
+        XCTAssertTrue(set.waitForExistence(timeout: 5))
+        set.tap()
+        sleep(3)
+        capture("08-couple", app)
+        control("细看").tap()
+        XCTAssertTrue(control("全身").waitForExistence(timeout: 5))
+        sleep(1)
+        capture("08-detail", app)
+        control("全身").tap()
+        XCTAssertTrue(control("细看").waitForExistence(timeout: 5))
+        let undo = control("撤销")
+        XCTAssertTrue(undo.isEnabled)
+        undo.tap()
+        sleep(1)
+        XCTAssertFalse(control("穿这套").isEnabled)
         let settings = app.buttons["tab.settings"]
         if settings.exists && settings.isHittable { settings.tap() }
         sleep(1)
@@ -157,7 +205,7 @@ final class WidgetControls: XCTestCase {
         sleep(3)
         capture("09-checked", app)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "已添加 1 个")).firstMatch.exists)
-        let status = missingGroup ? "当前主应用没有共享数据权限" : "小组件最近读取数据"
+        let status = missingGroup ? "小组件最近联网" : "小组件最近读取数据"
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", status)).firstMatch.exists)
         let home = app.buttons["tab.home"]
         if home.exists && home.isHittable {
@@ -165,7 +213,7 @@ final class WidgetControls: XCTestCase {
             sleep(14)
             capture("10-home", app)
         }
-        if missingGroup { return }
+
 
         try addWidget(1)
         XCTAssertTrue(app.staticTexts["meal.date"].waitForExistence(timeout: 12))
@@ -182,5 +230,30 @@ final class WidgetControls: XCTestCase {
         capture("14-anniversary-destination", app)
         let all = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "已添加 3 个")).firstMatch
         XCTAssertTrue(all.waitForExistence(timeout: 6))
+        if missingGroup {
+            let simulated = try Data(contentsOf: URL(string: "http://127.0.0.1:18317/offline")!)
+            XCTAssertFalse(simulated.isEmpty)
+            if check.isHittable && check.isEnabled { check.tap() }
+            sleep(2)
+            XCUIDevice.shared.press(.home)
+            let cached = item("上次同步").waitForExistence(timeout: 12)
+            capture("15-cached", spring)
+            XCTAssertTrue(cached)
+            XCTAssertTrue(item("3 张新便签").exists)
+            item("纪念日").tap()
+            let unlink = app.buttons["解除"].firstMatch
+            guard unlink.waitForExistence(timeout: 10) && unlink.isHittable else { return XCTFail("missing revoke button") }
+            unlink.tap()
+            let approve = app.buttons["解除连接"]
+            guard approve.waitForExistence(timeout: 5) else { return XCTFail("missing revoke dialog") }
+            approve.tap()
+            sleep(3)
+            capture("16-removed", app)
+            XCUIDevice.shared.press(.home)
+            let unlinked = item("轻点连接小组件").waitForExistence(timeout: 15)
+            capture("17-revoked", spring)
+            XCTAssertTrue(unlinked)
+            XCTAssertFalse(item("3 张新便签").exists)
+        }
     }
 }

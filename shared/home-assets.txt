@@ -9,6 +9,7 @@ home-portrait.js
 home-residents.js
 home-manor.webp
 home-dressing-room.webp
+home-catalog.webp
 home-cook.webp
 home-props.webp
 home-seat-fronts.webp
@@ -19,13 +20,17 @@ home-chao-beret.glb
 home-chao-bucket.glb
 home-chao-rig-body.glb
 home-flower.glb
+home-honey.glb
+home-varsity.glb
 home-knit-chao.glb
 home-mary-jane.glb
 home-pants.glb
 home-pinafore.glb
+home-plaid.glb
 home-shirt.glb
 home-sneaker.glb
 home-sock.glb
+home-teddy.glb
 home-tuft.glb
 home-xuan-base.glb
 home-xuan-beanie.glb

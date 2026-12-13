@@ -1,5 +1,8 @@
 {
   "chao": {
+    "plaid": { "pitch": 0.002, "position": [0, 0.160, 0.021], "scale": 0.322 },
+    "varsity": { "pitch": -0.093, "position": [0, 0.272, 0.029], "scale": 0.405 },
+    "honey": { "pitch": -0.105, "position": [0, 0.274, 0.025], "scale": 0.399 },
     "file": "knit-chao.glb", "yaw": -1.5707963267948966,
     "fitted": { "pitch": -0.105, "position": [0, 0.396, 0.012], "scale": 0.406 },
     "original": { "pitch": -0.085, "position": [0, 0.385, 0.020], "scale": 0.465 },
@@ -11,6 +14,9 @@
     "mary-jane": { "position": [0.053, 0.0425, 0.043], "scale": 0.166 }
   },
   "xuan": {
+    "plaid": { "pitch": 0.002, "position": [0, 0.150, 0.020], "scale": 0.300 },
+    "varsity": { "pitch": -0.090, "position": [0, 0.259, 0.025], "scale": 0.362 },
+    "honey": { "pitch": -0.099, "position": [0, 0.260, 0.021], "scale": 0.353 },
     "file": "knit-chao.glb", "yaw": -1.5707963267948966,
     "fitted": { "pitch": -0.103, "position": [0, 0.375, 0.009], "scale": 0.354 },
     "original": { "pitch": -0.053, "position": [0, 0.361, 0.019], "scale": 0.428155 },

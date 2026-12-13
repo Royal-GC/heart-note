@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export const slots = ['knit', 'pants', 'sock', 'sneaker', 'shirt', 'pinafore', 'mary-jane'];
 const colors = {
-  violet:[1.19,.96,1.55], honey:[1.83,1.12,.61],
+  cherry:[1.5,.36,.51], violet:[1.19,.96,1.55], honey:[1.83,1.12,.61],
   sky: [.94, .96, 1.29],
   rose: [1.60, .78, .81],
   oat: [1.61, 1.34, .99],
@@ -38,7 +38,7 @@ export function prepareWardrobe(role) {
     const material = mesh.material;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
-        toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
+        outerLayer: { value: role.outer ? 1 : 0 }, toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
         toShirt: { value: shirtInverse }, toDress: { value: dressInverse }, extra: role.extra,
         shoeEdge: { value: fit['mary-jane'].position[1] + fit['mary-jane'].scale * .015 },
         // The cutoff points overlap the trim by a fraction of its width.
@@ -62,7 +62,7 @@ export function prepareWardrobe(role) {
         uniform vec4 clothes, edges;
         uniform mat4 toShirt, toDress;
         uniform vec3 extra;
-        uniform float shoeEdge;
+        uniform float shoeEdge, outerLayer;
         uniform float trouserScale;
         varying vec3 bodyPoint, knitPoint;
       ` + shader.fragmentShader.replace('#include <map_fragment>', `
@@ -79,9 +79,9 @@ export function prepareWardrobe(role) {
           if (clothes.z > 0.5 && y < edges.z) discard;
           if (clothes.w > 0.5 && y < edges.w) discard;
           if (extra.z > 0.5 && y < shoeEdge) discard;
-          if (extra.y > 0.5) {
+          if (extra.y > 0.1) {
             vec3 d = (toDress * vec4(bodyPoint, 1.0)).xyz;
-            if (d.y > .04 && d.y < .625) discard;
+            if (extra.y < .5 ? (d.y > .079 && d.y < .401) : (d.y > .04 && d.y < .625)) discard;
           }
         }
         if (extra.x > .5) {
@@ -98,10 +98,17 @@ export function prepareWardrobe(role) {
           // The source GLB faces +X. Two mirrored oblique planes follow the
           // sleeve ends and a horizontal plane follows the ribbed hem.
           float side = abs(knitPoint.z);
-          bool neck = knitPoint.y > 0.277 && side < 0.101;
+          // New exports are anchored at their bottom edge. No vertex changes
+          // are made to fit the sleeve: hide only the skin covered by fabric.
+          bool fitted = outerLayer > .5;
+          bool neck = fitted ? (knitPoint.y > .594 + .028 * smoothstep(.025,.072,side) && side < .068) : (knitPoint.y > .277 && side < .101);
           if (!neck) {
             float cuff = 0.56 * side + 0.311 * knitPoint.x - knitPoint.y - 0.5315;
             float hem = -knitPoint.y - 0.313;
+            if(fitted) {
+              cuff = .54 * side + .225 * knitPoint.x - knitPoint.y - .208;
+              hem = .010 - knitPoint.y;
+            }
             float edge = side > 0.27 ? cuff : hem;
             if (edge < 0.0) discard;
             diffuseColor.rgb *= mix(0.44, 1.0, smoothstep(0.0, 0.04, edge));
@@ -135,9 +142,30 @@ export function addLayer(role, slot, source) {
       shader.uniforms.extra = role.extra;
       shader.uniforms.shirtToDress = role.shirtToDress;
       shader.uniforms.dye = role.dye;
+      const g=role.g;
+      const design=role.single?g.dress:slot==='pants'||slot==='pinafore'?g.bottom:g.top;
+      const ids={knit:['night-varsity','sage-varsity','berry-varsity','peach-hoodie'],shirt:['navy-sailor','lagoon-sailor'],
+        pants:['ice-jeans','cocoa-cords'],pinafore:['tartan-dress','sky-dress','berry-dress','check-skirt','sea-pleats','plum-pleats'],
+        sneaker:['varsity-canvas'],'mary-jane':['cocoa-shoes','blush-steps']};
+      shader.uniforms.pattern={value:(ids[slot]||[]).indexOf(['mary-jane','sneaker'].includes(slot)?g.shoes:design)+1};
       shader.vertexShader = 'varying vec3 itemPoint;\n' + shader.vertexShader.replace(
         '#include <begin_vertex>', '#include <begin_vertex>\nitemPoint = position;');
       const details = {
+        outer: `
+          // Select only the dyed fabric. Preserve the original embroidered
+          // patches, laces, binding, snap fasteners and sleeve highlights.
+          if(pattern>3.5){
+            vec3 tone=diffuseColor.rgb;
+            float cloth=smoothstep(.25,.70,(tone.r-tone.b)/max(.044,tone.r));
+            vec3 peach=vec3(1.03*tone.r,.32*tone.r+.17*tone.g,.278*tone.r+.25*tone.g);
+            diffuseColor.rgb=mix(tone,peach,cloth);
+          }else if(pattern>.5){
+            vec3 tone=diffuseColor.rgb;
+            float fabric=smoothstep(.012,.18,(tone.g-tone.r)/max(.025,tone.g));
+            vec3 dye=pattern>2.5?vec3(4.1,.62,1.24):pattern>1.5?vec3(2.24,4.62,3.34):vec3(.36,.81,1.88);
+            diffuseColor.rgb=mix(tone,dye*tone.g,fabric);
+          }
+        `,
         knit: `
           // Preserve the warm bear pin and the baked cable-knit highlights.
           float wool = smoothstep(0.0, 0.026, diffuseColor.b - diffuseColor.r);
@@ -148,6 +176,13 @@ export function addLayer(role, slot, source) {
         pants: `
           if (clothes.x > .5) diffuseColor.rgb *= 1.0 - .36 * smoothstep(.10, .25, itemPoint.y);
           diffuseColor.rgb *= vec3(.94, 1.03, 1.16);
+          if(pattern>.5){
+            float tone=clamp(dot(diffuseColor.rgb,vec3(.55,1.05,.4)),.13,1.13);
+            float fold=smoothstep(-.39,-.36,itemPoint.y);
+            vec3 wool=vec3(.39,.164,.084)*(1.+.144*cos(itemPoint.z*312.));
+            vec3 blue=vec3(.235,.47,.76)*(1.+.056*cos((itemPoint.y+itemPoint.z)*437.));
+            diffuseColor.rgb=tone*mix(pattern>1.5?vec3(.72,.38,.21):vec3(.66,.82,.93),pattern>1.5?wool:blue,fold);
+          }
         `,
         sock: 'if ((clothes.w > .5 || extra.z > .5) && itemPoint.y < -.10) discard;',
         shirt: `
@@ -157,6 +192,7 @@ export function addLayer(role, slot, source) {
             bool tail = itemPoint.y < -.313 && abs(itemPoint.z) < .222;
             if (!collar && !tail) discard;
           }
+          if (extra.y > .1 && extra.y < .5 && itemPoint.y < -.205 && abs(itemPoint.z)<.27) discard;
           if (extra.y > .5) {
             vec3 d = (shirtToDress * vec4(itemPoint, 1.0)).xyz;
             float underArm = smoothstep(.53, .72, d.y);
@@ -164,22 +200,78 @@ export function addLayer(role, slot, source) {
             if (d.y < .646 && abs(d.z) < waist) discard;
           }
           diffuseColor.rgb *= vec3(.98, 1.06, 1.18);
+          if(pattern>.5){
+            float y=itemPoint.y;
+            float band=abs(fract((y+.12)*8.)-.5);
+            vec3 navy=pattern>1.5?vec3(.20,.47,.62):vec3(.042,.114,.242);
+            float stripes=1.-smoothstep(.13,.154,band);
+            if(y>.131)stripes=0.;
+            if(y>.25)stripes=1.;
+            diffuseColor.rgb*=mix(vec3(1.),navy,stripes);
+          }
         `,
         pinafore: `
-          // Keep the bib and straps over the blouse in the orthographic viewer.
-          // Restrict the bias to the bodice; the skirt keeps its own depth.
-          float bib = smoothstep(.50, .61, itemPoint.y) * (1.0 - smoothstep(.948,1.02,itemPoint.y));
-          gl_FragDepth = gl_FragCoord.z - bib * .0033;
-          diffuseColor.rgb *= vec3(.89,.97,1.19);
+          if (pattern>3.5) {
+            // Keep the woven waistband in front of tucked tops. Fade the
+            // layer priority below the waist to preserve the depth of the pleats.
+            gl_FragDepth = gl_FragCoord.z - .0033 * smoothstep(.216,.35,itemPoint.y);
+            // Keep the original flannel's tonal variation, piping and lace.
+            vec3 plaid=diffuseColor.rgb;
+            float dyeAmount=smoothstep(.045,.34,(plaid.r-plaid.g)/max(.03,plaid.r));
+            if(pattern>5.5) diffuseColor.rgb=mix(plaid,vec3(.54*plaid.r,.51*plaid.g+.033*plaid.r,.265*plaid.r+.56*plaid.b),dyeAmount);
+            else if(pattern>4.5) diffuseColor.rgb=mix(plaid,vec3(.077*plaid.r+.6*plaid.b,.221*plaid.r+.59*plaid.g,.426*plaid.r+.72*plaid.b),dyeAmount);
+          } else {
+            // Keep the bib and straps over the blouse in the orthographic viewer.
+            // Restrict the bias to the bodice; the skirt keeps its own depth.
+            float bib = smoothstep(.50, .61, itemPoint.y) * (1.0 - smoothstep(.948,1.02,itemPoint.y));
+            float atNeck = smoothstep(.71,.82,itemPoint.y)*(1.-smoothstep(.036,.102,abs(itemPoint.z)));
+            gl_FragDepth = gl_FragCoord.z - bib * .0033 * (1. - atNeck);
+            diffuseColor.rgb *= vec3(.89,.97,1.19);
+            if(pattern>.5){
+              float light=clamp(dot(diffuseColor.rgb,vec3(.6,.89,.32)),.12,1.22);
+              vec3 milk=vec3(1.,.88,.68);
+              vec3 fabric=vec3(.081,.334,.29);
+              vec2 uv=vec2(atan(itemPoint.z,itemPoint.x)/6.2831853,itemPoint.y);
+              if(pattern<1.5){
+                vec2 f=abs(fract(uv*vec2(14.,6.))-.5);
+                fabric*=1.-.6*(1.-smoothstep(.105,.13,min(f.x,f.y)));
+                if(min(abs(f.x-.29),abs(f.y-.29))<.024)fabric=mix(fabric,milk,.67);
+              }else if(pattern<2.5){
+                fabric=vec3(.25,.58,.88);
+                float row=floor(uv.y*7.);
+                vec2 f=fract(uv*vec2(16.,7.)+vec2(.5*mod(row,2.),0.))-.5;
+                if(length(f)<.148)fabric=milk;
+              }else{
+                fabric=vec3(.958,.233,.318);
+                float line=uv.y+.013*cos(uv.x*75.4);
+                if(abs(line-.15)<.019 || abs(line-.226)<.009)fabric=milk;
+              }
+              if(itemPoint.y<.087 || abs(itemPoint.y-.507)<.018)fabric=milk;
+              diffuseColor.rgb=light*fabric;
+            }
+          }
         `,
-        'mary-jane': '',
+        'mary-jane': `
+          if(pattern>.5){
+            float tone=clamp(dot(diffuseColor.rgb,vec3(.87,1.7,.94)),.19,1.26);
+            diffuseColor.rgb=tone*(pattern>1.5?vec3(1.,.413,.35):vec3(.341,.125,.052));
+            if(itemPoint.y<-.18)diffuseColor.rgb=vec3(.19,.083,.039);
+            if(itemPoint.x>.27&&abs(itemPoint.y-.046)<.025)diffuseColor.rgb=tone*vec3(1.,.72,.36);
+          }
+        `,
         sneaker: `
           float ink = smoothstep(.0, .035, diffuseColor.b - diffuseColor.r);
           diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.g * dye, ink);
+          if(pattern>.5){
+            float tone=clamp(dot(diffuseColor.rgb,vec3(.75,1.2,.535)),.29,1.18);
+            vec3 navy=vec3(.045,.149,.31);
+            if(itemPoint.y<-.132 || itemPoint.x>.291 || abs(itemPoint.x+.6*itemPoint.y)<.048)navy=vec3(1.,.876,.683);
+            diffuseColor.rgb=tone*navy;
+          }
         `,
       };
-      shader.fragmentShader = 'uniform vec4 clothes; uniform vec3 dye, extra; uniform mat4 shirtToDress; varying vec3 itemPoint;\n' +
-        shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + details[slot]);
+      shader.fragmentShader = 'uniform float pattern; uniform vec4 clothes; uniform vec3 dye, extra; uniform mat4 shirtToDress; varying vec3 itemPoint;\n' +
+        shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + (slot==='knit' && role.outer ? details.outer : details[slot]));
     };
   });
   for (const side of pair ? [1, -1] : [1]) {

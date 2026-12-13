@@ -6,7 +6,21 @@ import WidgetKit
 /// WidgetCenter doesn't report whether an unconfigured kind is listed in the gallery.
 struct WidgetHealth: View {
     let anniversary: String?
+    let api: NativeAPI
+    @Binding var pending: WidgetDevice?
     let refresh: () -> Void
+    private struct Grant: Decodable, Identifiable {
+        let device: String
+        let lastRead: Int
+        var id: String { device }
+        var number: String { String(device.prefix(6)).uppercased() }
+    }
+    private struct Grants: Decodable { let devices: [Grant] }
+    @State private var grants: [Grant] = []
+    @State private var revoking: Grant?
+    @State private var updating = false
+    @State private var status: String?
+    @State private var grantRequest = UUID()
     @State private var copied = false
     @Environment(\.scenePhase) private var phase
     @State private var installed: [String]?
@@ -70,13 +84,9 @@ struct WidgetHealth: View {
             } else {
                 Label("安装包内有小组件扩展", systemImage: "checkmark.circle.fill").foregroundColor(.green)
                 Label(configured, systemImage: "iphone").accessibilityIdentifier("configured-widgets")
-                if !HeartWidgetSnapshotStore.canShare {
-                    Text("当前主应用没有共享数据权限。请让签名方为主应用和扩展配置同一个 App Group。缺少权限时，小组件只能作为入口。")
-                    Text(HeartWidgetSnapshotStore.suite).font(.caption.monospaced()).textSelection(.enabled)
-                } else if let read = sharedRead {
+                networkSection
+                if HeartWidgetSnapshotStore.canShare, let read = sharedRead {
                     Text("小组件最近读取数据 · \(read.formatted(date: .abbreviated, time: .shortened))")
-                } else {
-                    Text("主应用可共享数据，等待小组件首次读取。")
                 }
                 Divider()
                 Text("在主屏幕长按空白处，点「编辑」或「＋」→「添加小组件」，搜索「心上铃」。左右滑动可选纪念日、吃饭打卡和小家门牌。")
@@ -112,8 +122,96 @@ struct WidgetHealth: View {
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(red: 1, green: 0.988, blue: 0.973), in: RoundedRectangle(cornerRadius: 18))
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color(red: 0.93, green: 0.86, blue: 0.85)) }
+        .alert(item: $pending) { device in
+            Alert(title: Text("连接小组件 " + device.number + "？"),
+                  message: Text("请核对桌面上的编号。仅在刚点过自己手机上相同编号的组件时确认。三个小组件将能读取纪念日、双方今日餐次、未读便签数和备菜状态。"),
+                  primaryButton: .default(Text("确认连接")) { change("link", device.id) },
+                  secondaryButton: .cancel(Text("取消")))
+        }
+        .alert("解除这个小组件的联网授权？", isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }), presenting: revoking) { grant in
+            Button("解除连接", role: .destructive) { change("unlink", grant.id) }
+            Button("取消", role: .cancel) {}
+        } message: { grant in
+            Text("编号 " + grant.number + " 将无法再联网读取数据。桌面已显示的内容会在小组件下次联网刷新后更新。不会影响你们的配对。")
+        }
         .onAppear { check() }
         .onChange(of: phase) { if $0 == .active { check() } }
+    }
+
+    @ViewBuilder private var networkSection: some View {
+        if updating { ProgressView() }
+        if let message = status { Text(message).foregroundColor(.secondary) }
+        if grants.isEmpty && !HeartWidgetSnapshotStore.canShare {
+            Text("回到桌面，轻点任意一个显示编号的心上铃小组件。核对编号并确认一次，三个小组件就能独立联网。")
+                .accessibilityIdentifier("widget-link-guide")
+            Text("升级后还显示旧提示？点「重新检测」后稍等，或再添加一个心上铃小组件。")
+                .foregroundColor(.secondary)
+        } else if grants.isEmpty && sharedRead == nil {
+            Text("本机共享已开启。若桌面有编号，轻点小组件连接。")
+        }
+        ForEach(grants) { grant in
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("联网已授权 · " + grant.number, systemImage: "checkmark.shield.fill")
+                        .foregroundColor(Color(red: 0.13, green: 0.42, blue: 0.30))
+                    if grant.lastRead > 0 {
+                        let time = Date(timeIntervalSince1970: TimeInterval(grant.lastRead))
+                        Text("小组件最近联网 · " + time.formatted(date: .abbreviated, time: .shortened))
+                    } else {
+                        Text("等待桌面首次刷新")
+                    }
+                }
+                Spacer()
+                Button("解除") { revoking = grant }.buttonStyle(.borderless).disabled(updating)
+            }
+        }
+        if !grants.isEmpty {
+            Text("仅同步三张卡片的摘要。刷新时间由 iOS 安排，连续 90 天未联网需重新连接。")
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private func change(_ action: String, _ id: String) {
+        guard !updating else { return }
+        updating = true
+        status = nil
+        grantRequest = UUID()
+        Task { @MainActor in
+            defer { updating = false }
+            do {
+                let result: Grants = try await api.json("/widget/" + action, ["device": id])
+                grants = result.devices
+                status = action == "link" ? "已连接，回到桌面查看。首次刷新可能需要稍等。" : "已解除联网授权。"
+                WidgetCenter.shared.reloadAllTimelines()
+                if action == "link" {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    updating = false
+                    readDevices()
+                }
+            } catch let error as NativeError where error.code == "widget_limit" {
+                status = "联网设备已达上限，请先解除不用的编号。"
+            } catch let error as NativeError where error.code == "widget_in_use" {
+                status = "该编号已绑定其他身份，请在原身份下解除连接。"
+            } catch {
+                status = "操作未完成。请检查网络，点「重新检测」核实，或重新轻点桌面组件。"
+            }
+        }
+    }
+
+    private func readDevices() {
+        guard !updating else { return }
+        let stamp = UUID()
+        grantRequest = stamp
+        Task { @MainActor in
+            do {
+                let result: Grants = try await api.json("/widget/devices")
+                guard stamp == grantRequest else { return }
+                grants = result.devices
+                if status == "暂时无法查询联网授权，请稍后重试。" { status = nil }
+            } catch {
+                if stamp == grantRequest { status = "暂时无法查询联网授权，请稍后重试。" }
+            }
+        }
     }
 
     private static let offlineSource: String? = {
@@ -122,6 +220,8 @@ struct WidgetHealth: View {
     }()
 
     private func check(reload: Bool = false) {
+        if reload { status = nil }
+        readDevices()
         guard package.warning == nil else { return }
         let stamp = UUID()
         request = stamp

@@ -102,3 +102,20 @@ enum HeartWidgetSnapshotStore {
         return true
     }
 }
+
+/// Only a public SHA-256 digest can cross the URL boundary. Knowing it never
+/// authorizes reading the feed. A member still has to confirm it inside the app.
+struct WidgetDevice: Identifiable, Equatable {
+    let id: String
+    var number: String { String(id.prefix(6)).uppercased() }
+    var url: URL { URL(string: "heartnote://widget-link/" + id)! }
+    init?(id: String) {
+        guard id.utf8.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return nil }
+        self.id = id
+    }
+    init?(url: URL) {
+        let prefix = "heartnote://widget-link/"
+        guard url.absoluteString.hasPrefix(prefix) else { return nil }
+        self.init(id: String(url.absoluteString.dropFirst(prefix.count)))
+    }
+}
