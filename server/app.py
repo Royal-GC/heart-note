@@ -433,6 +433,15 @@ class Store:
             db.execute("CREATE INDEX IF NOT EXISTS room_retractions ON messages (room_id, retract_version) WHERE retract_version > 0")
             db.execute("CREATE INDEX IF NOT EXISTS room_voice_reads ON messages (room_id, voice_read_version) WHERE voice_read_version > 0")
             db.execute("CREATE INDEX IF NOT EXISTS quick_expiration ON messages (quick_expires_at) WHERE quick_expires_at IS NOT NULL")
+            # Unplayed voice notes remain unread even after the chat's read cursor passes them.
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS unread_voices_by_sender ON messages(room_id, sender_id) "
+                "WHERE kind = 'voice' AND voice_read_version = 0"
+            )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS chat_by_sender_seq ON messages(room_id, sender_id, seq) "
+                "WHERE kind NOT IN ('voice', 'retracted')"
+            )
         self.home = LittleHomes(self.connect)
 
     def connect(self):
@@ -893,9 +902,9 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
             rows = db.execute(
-                """SELECT seq, retract_version AS version, 0 AS voice FROM messages WHERE room_id = ? AND retract_version > ?
+                """SELECT seq, retract_version AS version, 0 AS voice FROM messages WHERE room_id = ? AND retract_version > 0 AND retract_version > ?
                    UNION ALL
-                   SELECT seq, voice_read_version AS version, 1 AS voice FROM messages WHERE room_id = ? AND voice_read_version > ?
+                   SELECT seq, voice_read_version AS version, 1 AS voice FROM messages WHERE room_id = ? AND voice_read_version > 0 AND voice_read_version > ?
                    ORDER BY version LIMIT ?""",
                 (room_id, after, room_id, after, RETRACTION_PAGE_LIMIT),
             ).fetchall()
@@ -951,8 +960,10 @@ class Store:
                    COALESCE(peer.typing_until, 0) AS peer_typing_until,
                    (SELECT COUNT(*) FROM messages
                     WHERE room_id = room.id AND sender_id = peer.id
-                          AND (kind = 'voice' AND voice_read_version = 0
-                               OR kind NOT IN ('voice', 'retracted') AND seq > self.read_seq)) AS unread,
+                      AND kind = 'voice' AND voice_read_version = 0)
+                   + (SELECT COUNT(*) FROM messages
+                      WHERE room_id = room.id AND sender_id = peer.id
+                        AND kind NOT IN ('voice', 'retracted') AND seq > self.read_seq) AS unread,
                    (SELECT MIN(typing_until) FROM members
                     WHERE room_id = room.id AND typing_until > 0) AS next_expiry
             FROM rooms AS room

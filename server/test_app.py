@@ -406,6 +406,29 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/state", token=second, body={"read": 1})[1]["unread"], 2)
         self.assertEqual(self.request("POST", "/state", token=second, body={"read": 4})[1]["unread"], 0)
 
+    def test_state_counts_mixed_unread_without_scanning_read_history(self):
+        first, second, _ = self.create_pair()
+        peer, member = self.store.authenticate(first), self.store.authenticate(second)
+        room = member["room_id"]
+        with closing(self.store.connect()) as db, db:
+            db.executemany(
+                "INSERT INTO messages(room_id, seq, sender_id, client_id, kind, text, at, voice_read_version) "
+                "VALUES(?, ?, ?, ?, ?, '', '2026-11-01', ?)",
+                ((room, seq, member["id"] if seq == 2003 else peer["id"], str(seq),
+                  {1: "voice", 2: "voice", 2002: "retracted", 2004: "voice"}.get(seq, "note"),
+                  int(seq == 2)) for seq in range(1, 2005)),
+            )
+            db.execute("UPDATE members SET read_seq = 2000 WHERE id = ?", (member["id"],))
+            db.commit()
+            # Bound VM work instead of wall time. Only one incoming note and two unplayed voices count.
+            steps = []
+            db.set_progress_handler(lambda: steps.append(1) or 0, 100)
+            row = self.store.room_state_row(db, member)
+            db.set_progress_handler(None, 0)
+            self.assertEqual(row["unread"], 3)
+            self.assertLess(len(steps), 20)
+        self.assertEqual(Store(self.db_path).read_state(member)[0]["unread"], 3)
+
     def test_state_poll_wakes_for_typing_and_effective_expiry(self):
         first, second, _ = self.create_pair()
         poll_started = threading.Event()
