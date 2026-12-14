@@ -383,12 +383,25 @@ public abstract class HeartWidgets extends AppWidgetProvider {
         if (full && data != null && width >= 192) {
             picture = anniversary ? WidgetPictures.cover(data) : WidgetPictures.map(data.optJSONObject("peerLocation"));
         }
-        boolean tall = picture != null && width >= 208 && height >= 166 && width < height * 1.55f && scale < 1.38f;
-        RemoteViews view = new RemoteViews(context.getPackageName(),
-                tall ? R.layout.heart_widget_tall : R.layout.heart_widget);
         int available = picture == null ? width : (width - 20) * 10 / 21;
         boolean narrow = available / scale < 133;
         boolean compact = height / scale < (narrow ? 140 : 122);
+        int horizontal = compact || narrow ? 8 : 12, vertical = compact ? 6 : 10;
+        int innerWidth = width - 2 * horizontal;
+        int columnWidth = Math.max(64, (innerWidth - 4) * 11 / 21);
+        int columnHeight = Math.max(64, height - vertical * 2);
+        int topHeight = height - vertical - 60;
+        boolean tall = picture != null && width >= 208 && height >= 166 && scale < 1.38f;
+        if (tall && anniversary) {
+            // Reserve room for the day count, then choose the larger of
+            // two possible prints at the natural aspect ratio of this JPEG.
+            float aspect = (float) picture.getWidth() / picture.getHeight();
+            tall = Math.min(innerWidth, topHeight * aspect) > Math.min(columnWidth, columnHeight * aspect);
+        } else if (tall) {
+            tall = width < height * 1.55f;
+        }
+        RemoteViews view = new RemoteViews(context.getPackageName(),
+                tall ? R.layout.heart_widget_tall : R.layout.heart_widget);
         String title = location ? "对方位置" : anniversary ? "纪念日" : card.title;
         view.setTextViewText(R.id.widget_title, title);
         view.setImageViewResource(R.id.widget_icon, card.icon);
@@ -398,15 +411,16 @@ public abstract class HeartWidgets extends AppWidgetProvider {
         }
         view.setInt(R.id.widget_surface, "setBackgroundResource", card.background);
         float density = context.getResources().getDisplayMetrics().density;
-        int horizontal = compact || narrow ? 8 : 12, vertical = compact ? 6 : 10;
         int x = Math.round(density * horizontal), y = Math.round(density * vertical);
         int bottom = tall ? Math.round(density * 2) : y;
         view.setViewPadding(R.id.widget_surface, x, y, x, bottom);
         view.setViewVisibility(R.id.widget_picture, picture == null ? View.GONE : View.VISIBLE);
         if (picture != null) {
-            int w = tall ? width - 2 * horizontal : Math.max(64, (width - horizontal * 2 - 4) * 11 / 21);
-            int h = tall ? height - vertical - 60 : Math.max(64, height - vertical * 2);
-            view.setImageViewBitmap(R.id.widget_picture, WidgetPictures.frame(picture, w, h, location));
+            int w = tall ? innerWidth : columnWidth;
+            int h = tall ? topHeight : columnHeight;
+            view.setImageViewBitmap(R.id.widget_picture, location
+                    ? WidgetPictures.mapFrame(picture, w, h)
+                    : WidgetPictures.photoFrame(picture, w, h));
         } else {
             view.setImageViewBitmap(R.id.widget_picture, null);
         }

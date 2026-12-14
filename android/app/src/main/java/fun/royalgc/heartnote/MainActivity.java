@@ -595,7 +595,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         coverPreview = new ImageView(this);
         coverPreview.setClipToOutline(true);
         coverPreview.setBackground(surface(CARD, 12, 0));
-        coverPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        coverPreview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         coverPreview.setContentDescription("我们的合照");
         cover.addView(coverPreview, new LinearLayout.LayoutParams(dp(65), dp(69)));
         coverChoose = button("选择照片", false, () -> openImagePicker(PICK_COVER));
@@ -619,6 +619,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (coverPreview == null) return;
         Bitmap picture = HeartWidgets.cover(this);
         coverPreview.setVisibility(picture == null ? View.GONE : View.VISIBLE);
+        if (picture != null) {
+            float factor = Math.min((float) dp(65) / picture.getWidth(), (float) dp(69) / picture.getHeight());
+            android.view.ViewGroup.LayoutParams bounds = coverPreview.getLayoutParams();
+            bounds.width = Math.max(1, Math.round(picture.getWidth() * factor));
+            bounds.height = Math.max(1, Math.round(picture.getHeight() * factor));
+            coverPreview.setLayoutParams(bounds);
+        }
         coverPreview.setImageBitmap(picture);
         coverChoose.setText(changingCover ? "正在同步…" : picture == null ? "选择照片" : "更换照片");
         coverChoose.setEnabled(!changingCover);

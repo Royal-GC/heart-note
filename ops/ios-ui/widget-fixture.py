@@ -27,7 +27,7 @@ records = [
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        global offline
+        global offline, jpeg
         path = urlsplit(self.path).path.split('/')[-1]
         today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
         if '?' in self.path and path in ('home', 'messages'):
@@ -67,6 +67,10 @@ class Fixture(BaseHTTPRequestHandler):
                     else:
                         devices.pop(key, None)
                 data = {"devices": list(devices.values())}
+        if os.environ.get("PHOTO_LAYOUT") == "true" and self.path.startswith("/test-photo/"):
+            if path in ("square", "portrait", "wide", "classic"):
+                jpeg = (Path(os.environ["RUNNER_TEMP"]) / ("photo-" + path + ".jpg")).read_bytes()
+                data = {"fixture": path}
         if path == "offline":
             offline = True
         if path == "location":

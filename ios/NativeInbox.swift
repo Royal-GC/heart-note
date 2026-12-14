@@ -1356,12 +1356,17 @@ struct HeartNativeRoot: View {
         let image = model.cards?.coverJPEG.flatMap { UIImage(data: $0) }
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 12) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 13).fill(blush)
-                    if let image = image { Image(uiImage: image).resizable().scaledToFill() }
-                    else { Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundColor(berry) }
-                }.frame(width: 72, height: 78).clipShape(RoundedRectangle(cornerRadius: 13))
-                    .accessibilityHidden(true)
+                Group {
+                    if let image = image {
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    } else {
+                        ZStack {
+                            RoundedRectangle(cornerRadius: 13).fill(blush)
+                            Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundColor(berry)
+                        }
+                    }
+                }.frame(width: 72, height: 78).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("纪念日合照").font(.subheadline.bold())
                     HStack {

@@ -37,12 +37,17 @@
 | 2.12.0 | 安卓 `versionCode=30`，iPhone `CFBundleVersion=32`。三种 iPhone 小组件可独立联网，核对桌面编号后只需连接一次。小家衣橱加入八组双人搭配、单件混搭、撤销和个人收藏。 |
 | 2.13.0 | 安卓 `versionCode=31`，iPhone `CFBundleVersion=33`。纪念日中大卡可放双方共用的合照，新增想你了与对方位置，保留小家门牌。设置记住位置、衣橱支持对比与双指缩放，撤回特效对齐可见气泡。 |
 | 2.13.1 | 安卓 `versionCode=32`，iPhone `CFBundleVersion=34`。修复了从 iPhone 相册设置纪念日合照时，部分有效 JPEG 被拒收的问题。移除 iPhone 小组件设置中的备用离线方案。 |
+| 2.13.2 | 安卓 `versionCode=33`，iPhone `CFBundleVersion=35`。纪念日合照按原图比例排版，去掉模糊补边。照片与天数在卡片上自动换位，原有合照无需重新上传。 |
 
 ## 主站项目更新日志
 
 每次发布《心上铃》新版本时，同步更新主站的[《心上铃》项目版本日志](https://royalgc.fun/projects/heart-note#project-changelog)。在主站仓库的 `royalgc-web/app/content/projects/heart-note.md` 中，把新版本加到「版本更新日志」顶部，沿用现有格式填写北京时间的发布日期、GitHub Release 链接和用户可见的改动。同步发布后打开项目页，确认新条目显示。
 
 ## iPhone 完整 IPA
+
+2.13.1 起，主仓 `Royal-GC/heart-note` 已恢复真机目标打包。优先在正式提交上手动运行 `gh workflow run ios.yml -R Royal-GC/heart-note --ref main`，核对运行的 `headSha` 和目标提交一致，下载工件时指定同一仓库与运行编号。模拟器使用单独的测试分支，只有该分支的 `.github/workflows/ios.yml` 使用 `ops/ios-ui/widget-simulator.yml`。真机包不得采用替换过地址或签名权限的测试副本。
+
+以下是已授权的私有构建仓可用时的备用流程。只需选取一条打包路径。
 
 1. 从正式提交同步 `ios/`、`shared/icons/`、`shared/home-assets.txt`、清单内的 `server/web/` 文件、`ops/ios-ui/{project.yml,generate.sh,stage.sh,device.sh}` 和 `.github/workflows/ios.yml` 到已有私有构建仓的专用分支。正式源码与提交历史留在主仓。不要复制服务端数据库、签名材料、生产环境配置或私密信息。
 2. 发布工作流仅手动触发，包含一个 `macos-15` 上的 `ipa` 任务。默认分支已有同名工作流时运行 `gh workflow run ios.yml --repo Chaochao-test/heart-note111 --ref <构建分支>`。使用 `gh run view <运行编号> --repo Chaochao-test/heart-note111` 查看结果。发布任务与模拟器验收分开，查看结果时不要重复发起构建。

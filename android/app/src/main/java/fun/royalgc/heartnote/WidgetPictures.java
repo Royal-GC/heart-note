@@ -88,7 +88,26 @@ final class WidgetPictures {
         return image;
     }
 
-    static Bitmap frame(Bitmap source, int w, int h, boolean isMap) {
+    // Only the photograph is a bitmap. The launcher can vary the size of
+    // its ImageView independently of the dimensions reported in the options.
+    static Bitmap photoFrame(Bitmap source, int width, int height) {
+        float scale = Math.min((float) width / source.getWidth(), (float) height / source.getHeight());
+        float pixels = Math.min(2.25f, 526f / (Math.max(source.getWidth(), source.getHeight()) * scale));
+        int w = Math.max(1, Math.round(source.getWidth() * scale * pixels));
+        int h = Math.max(1, Math.round(source.getHeight() * scale * pixels));
+        float radius = Math.min(13f * pixels, Math.min(w, h) * .12f);
+        Bitmap photo = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        BitmapShader image = new BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        Matrix matrix = new Matrix();
+        matrix.setScale((float) w / source.getWidth(), (float) h / source.getHeight());
+        image.setLocalMatrix(matrix);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        paint.setShader(image);
+        new Canvas(photo).drawRoundRect(0, 0, w, h, radius, radius, paint);
+        return photo;
+    }
+
+    static Bitmap mapFrame(Bitmap source, int w, int h) {
         float multiplier = Math.min(2.25f, 526f / Math.max(w, h));
         w = Math.max(1, Math.round(w * multiplier));
         h = Math.max(1, Math.round(h * multiplier));
@@ -100,34 +119,21 @@ final class WidgetPictures {
         Path clip = new Path();
         clip.addRoundRect(new RectF(0, 0, w, h), 13 * multiplier, 13 * multiplier, Path.Direction.CW);
         c.clipPath(clip);
-        if (!isMap && (x < -w * .055f || y < -h * .055f)) {
-            // Preserve both faces regardless of the launcher's aspect ratio.
-            // A tiny sample of the same picture provides the soft edge fill.
-            Bitmap matte = Bitmap.createScaledBitmap(source, 8, 8, true);
-            c.drawBitmap(matte, null, new Rect(0, 0, w, h), ink);
-            if (matte != source) matte.recycle();
-            c.drawColor(0x70fff4ef);
-            scale = Math.min((float) w / source.getWidth(), (float) h / source.getHeight());
-            x = (w - source.getWidth() * scale) / 2f;
-            y = (h - source.getHeight() * scale) / 2f;
-        }
         c.drawBitmap(source, null, new RectF(x, y, w - x, h - y), ink);
-        if (isMap) {
-            float r = 12 * multiplier;
-            ink.setColor(0x35147161); c.drawCircle(w / 2f, h / 2f, 2.1f * r, ink);
-            ink.setColor(Color.WHITE); c.drawCircle(w / 2f, h / 2f, r, ink);
-            ink.setColor(0xff237c69); c.drawCircle(w / 2f, h / 2f, r * .85f, ink);
-            ink.setTextAlign(Paint.Align.CENTER);
-            ink.setTextSize(14 * multiplier);
-            ink.setColor(Color.WHITE);
-            c.drawText("♥", w / 2f, h / 2f - (ink.ascent() + ink.descent()) / 2f, ink);
-            String sourceLabel = "© OpenMapTiles · © OpenStreetMap";
-            ink.setTextSize(Math.min(9.5f * multiplier, (w - 12) * ink.getTextSize() / ink.measureText(sourceLabel)));
-            ink.setColor(0xEFFFFFFF);
-            c.drawRect(0, h - 1.65f * ink.getTextSize(), w, h, ink);
-            ink.setColor(0xff25403b);
-            c.drawText(sourceLabel, w / 2f, h - .52f * ink.getTextSize(), ink);
-        }
+        float r = 12 * multiplier;
+        ink.setColor(0x35147161); c.drawCircle(w / 2f, h / 2f, 2.1f * r, ink);
+        ink.setColor(Color.WHITE); c.drawCircle(w / 2f, h / 2f, r, ink);
+        ink.setColor(0xff237c69); c.drawCircle(w / 2f, h / 2f, r * .85f, ink);
+        ink.setTextAlign(Paint.Align.CENTER);
+        ink.setTextSize(14 * multiplier);
+        ink.setColor(Color.WHITE);
+        c.drawText("♥", w / 2f, h / 2f - (ink.ascent() + ink.descent()) / 2f, ink);
+        String sourceLabel = "© OpenMapTiles · © OpenStreetMap";
+        ink.setTextSize(Math.min(9.5f * multiplier, (w - 12) * ink.getTextSize() / ink.measureText(sourceLabel)));
+        ink.setColor(0xEFFFFFFF);
+        c.drawRect(0, h - 1.65f * ink.getTextSize(), w, h, ink);
+        ink.setColor(0xff25403b);
+        c.drawText(sourceLabel, w / 2f, h - .52f * ink.getTextSize(), ink);
         return result;
     }
 
