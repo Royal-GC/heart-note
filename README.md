@@ -19,7 +19,7 @@
 | 2.0–2.4 | 双端原生信箱、语音、相册和小家陆续进入客户端。本机已有历史安装包。发布流程逐步固定为 Windows 本地签名 APK 与 macOS 真机目标未签名 IPA，服务端数据通过原配对继续读取。 |
 | 2.5.x | 安卓在 Windows 用原发布密钥构建 APK。iPhone 用 GitHub Actions 的 macOS runner 编译未签名 IPA。 |
 | 2.6.x–2.7.x | 延续 APK、IPA 分别构建的方式。iPhone 构建开始随包放入小家场景与共享图标，发布前曾并行跑模拟器回归。主仓 macOS Actions 后来出现账单或额度拦截，旧私有构建仓 `Chaochao-yes/heart-note-ios-build` 产出过 IPA 与模拟器报告。 |
-| 2.8.0 | 安卓 `versionCode=14`，iPhone `CFBundleVersion=16`。iPhone 加入 WidgetKit 扩展，必须与主 App 同包并对齐版本。当前 iPhone 发布改用已授权的私有构建仓 `Chaochao-test/heart-note111`，一次手动构建完整 IPA。 |
+| 2.8.0 | 安卓 `versionCode=14`，iPhone `CFBundleVersion=16`。iPhone 加入 WidgetKit 扩展，必须与主 App 同包并对齐版本。该版 iPhone 发布改用已授权的私有构建仓 `Chaochao-test/heart-note111`，一次手动构建完整 IPA。 |
 | 2.8.1 | 安卓 `versionCode=15`，iPhone `CFBundleVersion=17`。聊天未读数使用服务端已有的已读进度。位置后台更新由设备用户单独开启。 |
 | 2.8.2 | 安卓 `versionCode=16`，iPhone `CFBundleVersion=18`。键盘展开时保留底部导航，四种快捷消息统一用浅紫气泡；前台其他页面的新消息走系统通知，角标跟随已读进度。 |
 | 2.8.3 | 安卓 `versionCode=17`，iPhone `CFBundleVersion=19`。安卓位置页改为大幅地图，地点详情按需展开。小家更新手机端界面、走动与家具反馈，并为厨房接力增加选材、制作和上桌体验。 |
@@ -45,13 +45,12 @@
 
 ## iPhone 完整 IPA
 
-2.13.1 起，主仓 `Royal-GC/heart-note` 已恢复真机目标打包。优先在正式提交上手动运行 `gh workflow run ios.yml -R Royal-GC/heart-note --ref main`，核对运行的 `headSha` 和目标提交一致，下载工件时指定同一仓库与运行编号。模拟器使用单独的测试分支，只有该分支的 `.github/workflows/ios.yml` 使用 `ops/ios-ui/widget-simulator.yml`。真机包不得采用替换过地址或签名权限的测试副本。
+iPhone 设备包和模拟器验收均使用维护者指定的私有构建仓。正式仓保留源码、原生构建脚本和版本记录，已停用这里的打包任务。旧版本表和历史报告中的构建链接仅用于追溯。
 
-以下是已授权的私有构建仓可用时的备用流程。只需选取一条打包路径。
-
-1. 从正式提交同步 `ios/`、`shared/icons/`、`shared/home-assets.txt`、清单内的 `server/web/` 文件、`ops/ios-ui/{project.yml,generate.sh,stage.sh,device.sh}` 和 `.github/workflows/ios.yml` 到已有私有构建仓的专用分支。正式源码与提交历史留在主仓。不要复制服务端数据库、签名材料、生产环境配置或私密信息。
-2. 发布工作流仅手动触发，包含一个 `macos-15` 上的 `ipa` 任务。默认分支已有同名工作流时运行 `gh workflow run ios.yml --repo Chaochao-test/heart-note111 --ref <构建分支>`。使用 `gh run view <运行编号> --repo Chaochao-test/heart-note111` 查看结果。发布任务与模拟器验收分开，查看结果时不要重复发起构建。
-3. 下载 `HeartNote-unsigned-IPA` 工件中的 `HeartNote-unsigned.ipa`。工件保留 30 天，下载后核对 ZIP 完整性、主 App 与扩展的 arm64 架构、版本号及 bundle ID，并记录 SHA-256。主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上。确认包与指定源码提交对应，避免把同版本号的旧工件当成本次产物。
+1. 从 `Royal-GC/heart-note` 的 `main` 确认正式提交号，在指定构建仓的 `main` 手动运行 `heart-note.yml`，将完整提交号填入 `source`。工作流只读检出指定版本的 iOS 工程、构建脚本、图标与小家资源，直接执行 `ops/ios-ui/stage.sh` 和 `ops/ios-ui/device.sh`。编译机可选 Intel 或 Apple Silicon，设备目标均为 iPhoneOS arm64。服务端数据库、签名材料和生产环境配置不用同步。
+2. 按运行编号查看进度，同一提交只需启动一次。下载 `HeartNote-unsigned-IPA` 工件，先核对 `source.txt` 中的提交号与 `SHA256SUMS`，再检查 ZIP、版本和平台信息。工作流的 `headSha` 标识构建仓自身的工作流版本，应用源码以 `source.txt` 为准。使用对应工作树执行 `python3 tools/check_home_native_assets.py <IPA 路径>`，逐字节比对资源。
+3. 设备包 `HeartNote-unsigned.ipa` 的主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上，核对两者 arm64 架构、版本号和 bundle ID。
+4. 模拟器检查按需单独运行 `heart-simulator.yml`，复用本仓库 `ops/ios-ui/widget-simulator.yml` 的模拟器步骤。模拟器专用地址和测试权限不得进入设备包。
 
 真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。如果有 App Group 权限，两侧可用同一个 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。从 2.12 起，缺少 App Group 的安装也可以联网读取摘要。打开已配对的应用，再回桌面轻点显示编号的组件，核对编号并确认。签名工具需保留并签署 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和四种桌面组件跳转。IPA 构建成功仅表示已生成可签名的包。
 
