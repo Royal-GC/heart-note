@@ -1,6 +1,8 @@
 """Ephemeral widget UI fixtures. No production API, account, or real data."""
+import base64
 import json
 import hashlib
+import os
 
 import time
 from datetime import datetime, timezone, timedelta
@@ -9,7 +11,19 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 devices = {}
+jpeg = Path(__file__).with_name("widget-pair.jpg").read_bytes()
+point = {"lat": 30.247, "lon": 120.143, "at": "2026-12-13T07:25:18.063Z"}
 offline = False
+
+recall_check = os.environ.get("RECALL_CHECK") == "true"
+removed = []
+records = [
+    dict(seq=1, id="peer", mine=False, kind="note", text="收到啦", at="2026-12-02T07:21:00Z"),
+    dict(seq=2, id="mine", mine=True, kind="note", text="好呀", at="2026-12-02T07:22:00Z"),
+    dict(seq=3, id="long", mine=False, kind="note", text="等花开的时候，我们一起去看吧。记得带上小熊包。", at="2026-12-02T07:23:00Z"),
+    dict(seq=4, id="quote", mine=True, kind="note", text="明天一起出发", at="2026-12-02T07:24:00Z",
+         reply=dict(seq=3, kind="note", text="等花开的时候，我们一起去看吧。记得带上小熊包。")),
+]
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -28,6 +42,18 @@ class Fixture(BaseHTTPRequestHandler):
                 'widget': {'anniversary': '2024-05-20', 'today': today, 'myMeals': ['breakfast'],
                            'peerMeals': ['breakfast', 'lunch'], 'peerCooking': True, 'unreadNotes': 3}
             }.get(path, {})
+        if recall_check:
+            if path == 'messages':
+                data = {"messages": records if "?" not in self.path else [],
+                        "state": {"version": 1 + len(removed), "anniversary": "2024-05-20",
+                                  "retractionVersion": len(removed), "peerRead": 4}}
+            elif path in ("retract", "test-peer"):
+                seq = 1 if path == "test-peer" else json.loads(self.rfile.read(int(self.headers["Content-Length"])))["seq"]
+                if seq not in removed:
+                    removed.append(seq)
+                data = {"message": dict(records[seq - 1], kind="retracted", text="")}
+            elif path == "retractions":
+                data = {"retractions": list(removed), "version": len(removed)}
         status = 200
         auth = self.headers.get("Authorization", "").removeprefix("Bearer ")
         if path in ("devices", "link", "unlink"):
@@ -37,13 +63,15 @@ class Fixture(BaseHTTPRequestHandler):
                 if path != "devices":
                     key = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["device"]
                     if path == "link":
-                        devices[key] = {"device": key, "lastRead": 0}
+                        devices[key] = {"device": key, "lastRead": 0, "cards": True}
                     else:
                         devices.pop(key, None)
                 data = {"devices": list(devices.values())}
         if path == "offline":
             offline = True
-        if path == "feed":
+        if path == "location":
+            data = {"peer": dict(point, accuracy=105)}
+        if path == "feed" or "/widget/feed/cards" in self.path:
             key = hashlib.sha256(auth.encode()).hexdigest()
             if key not in devices or not auth.startswith("hw1_"):
                 status, data = 401, {"error": "widget_unlinked"}
@@ -53,6 +81,12 @@ class Fixture(BaseHTTPRequestHandler):
                 devices[key]["lastRead"] = int(time.time())
                 data = {"anniversary": "2024-05-20", "today": today, "myMeals": ["breakfast"],
                         "peerMeals": ["breakfast", "lunch"], "peerCooking": True, "unreadNotes": 3}
+        if path == "cards" and status == 200:
+            digest = hashlib.sha256(jpeg).hexdigest()
+            data = {"cards": True, "anniversary": "2024-05-20", "unreadNotes": 3, "peerCooking": True,
+                    "lastMissAt": "2026-12-13T09:27:22.000Z", "peerLocation": point, "coverKey": digest}
+            if "known=" + digest not in self.path:
+                data["coverJPEG"] = base64.b64encode(jpeg).decode()
         content = json.dumps(data).encode()
         self.send_response(status)
         self.send_header('Content-Type','application/json')

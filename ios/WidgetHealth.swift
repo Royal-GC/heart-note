@@ -12,6 +12,7 @@ struct WidgetHealth: View {
     private struct Grant: Decodable, Identifiable {
         let device: String
         let lastRead: Int
+        let cards: Bool?
         var id: String { device }
         var number: String { String(device.prefix(6)).uppercased() }
     }
@@ -60,7 +61,7 @@ struct WidgetHealth: View {
         }
     }
 
-    private static let types = [("anniversary", "纪念日"), ("meals", "吃饭打卡"), ("home", "小家门牌")]
+    private static let types = [("anniversary", "纪念日"), ("miss", "想你了"), ("location", "对方位置"), ("home", "小家门牌")]
     private let package = Package.inspect(.main)
     private var configured: String {
         if failed { return "系统暂未返回结果，请稍后再检测。" }
@@ -89,7 +90,7 @@ struct WidgetHealth: View {
                     Text("小组件最近读取数据 · \(read.formatted(date: .abbreviated, time: .shortened))")
                 }
                 Divider()
-                Text("在主屏幕长按空白处，点「编辑」或「＋」→「添加小组件」，搜索「心上铃」。左右滑动可选纪念日、吃饭打卡和小家门牌。")
+                Text("在主屏幕长按空白处，点「编辑」或「＋」→「添加小组件」，搜索「心上铃」。左右滑动可选纪念日、想你了、对方位置和小家门牌。纪念日中号和大号可放合照，位置大卡显示地图。")
                 if installed?.isEmpty != false {
                     Text("搜不到？本页只能检查包内容和已添加的组件。请让签名方确认扩展也有匹配的签名和描述文件，保留原应用和配对。")
                 }
@@ -98,7 +99,7 @@ struct WidgetHealth: View {
                 Divider()
                 DisclosureGroup("备用方案 · 离线纪念日") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("如果重签后仍然搜不到心上铃，可以添加 Scriptable 小组件。它能算纪念日天数，提供小家和吃饭打卡入口，不显示实时便签或餐次。")
+                        Text("如果重签后仍然搜不到心上铃，可以添加 Scriptable 小组件。它能算纪念日天数，提供小家和位置页入口。")
                         if let date = anniversary, ShanghaiDay.parse(date) != nil {
                             Text("复制时会带上纪念日 \(date)。脚本只在本机计算，不含登录或配对信息。")
                         } else {
@@ -124,7 +125,7 @@ struct WidgetHealth: View {
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color(red: 0.93, green: 0.86, blue: 0.85)) }
         .alert(item: $pending) { device in
             Alert(title: Text("连接小组件 " + device.number + "？"),
-                  message: Text("请核对桌面上的编号。仅在刚点过自己手机上相同编号的组件时确认。三个小组件将能读取纪念日、双方今日餐次、未读便签数和备菜状态。"),
+                  message: Text("请核对桌面上的编号。仅在刚点过自己手机上相同编号的组件时确认。确认后，这台设备可在桌面显示你们的纪念日与合照、对方最近一次“想你了”的时间、已共享的大致位置和小家摘要。"),
                   primaryButton: .default(Text("确认连接")) { change("link", device.id) },
                   secondaryButton: .cancel(Text("取消")))
         }
@@ -142,7 +143,7 @@ struct WidgetHealth: View {
         if updating { ProgressView() }
         if let message = status { Text(message).foregroundColor(.secondary) }
         if grants.isEmpty && !HeartWidgetSnapshotStore.canShare {
-            Text("回到桌面，轻点任意一个显示编号的心上铃小组件。核对编号并确认一次，三个小组件就能独立联网。")
+            Text("回到桌面，轻点任意一个显示编号的心上铃小组件。核对编号并确认一次，四个小组件就能独立联网。")
                 .accessibilityIdentifier("widget-link-guide")
             Text("升级后还显示旧提示？点「重新检测」后稍等，或再添加一个心上铃小组件。")
                 .foregroundColor(.secondary)
@@ -154,6 +155,9 @@ struct WidgetHealth: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("联网已授权 · " + grant.number, systemImage: "checkmark.shield.fill")
                         .foregroundColor(Color(red: 0.13, green: 0.42, blue: 0.30))
+                    if grant.cards != true {
+                        Text("旧版权限。先在桌面点新卡片核对编号，再确认显示合照和位置。")
+                    }
                     if grant.lastRead > 0 {
                         let time = Date(timeIntervalSince1970: TimeInterval(grant.lastRead))
                         Text("小组件最近联网 · " + time.formatted(date: .abbreviated, time: .shortened))
@@ -166,7 +170,7 @@ struct WidgetHealth: View {
             }
         }
         if !grants.isEmpty {
-            Text("仅同步三张卡片的摘要。刷新时间由 iOS 安排，连续 90 天未联网需重新连接。")
+            Text("位置来自对方已开启的共享，关闭共享后会在下次刷新时清除。iOS 安排刷新时间，连续 90 天未联网需重新连接。")
                 .foregroundColor(.secondary)
         }
     }
@@ -179,7 +183,9 @@ struct WidgetHealth: View {
         Task { @MainActor in
             defer { updating = false }
             do {
-                let result: Grants = try await api.json("/widget/" + action, ["device": id])
+                var input: [String: Any] = ["device": id]
+                if action == "link" { input["cards"] = true }
+                let result: Grants = try await api.json("/widget/" + action, input)
                 grants = result.devices
                 status = action == "link" ? "已连接，回到桌面查看。首次刷新可能需要稍等。" : "已解除联网授权。"
                 WidgetCenter.shared.reloadAllTimelines()
@@ -239,7 +245,7 @@ struct WidgetHealth: View {
                 switch result {
                 case .success(let configurations):
                     failed = false
-                    installed = configurations.map(\.kind).filter { $0.hasPrefix("heart-note-") }
+                    installed = configurations.map(\.kind).filter { kind in Self.types.contains { kind == "heart-note-" + $0.0 } }
                 case .failure:
                     failed = true
                     installed = nil

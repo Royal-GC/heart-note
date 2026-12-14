@@ -1,11 +1,13 @@
 import SwiftUI
 import WidgetKit
+import UIKit
 
 @main
 struct HeartNoteWidgets: WidgetBundle {
     var body: some Widget {
         AnniversaryWidget()
-        MealsWidget()
+        MissWidget()
+        LocationWidget()
         HomeWidget()
     }
 }
@@ -13,69 +15,147 @@ struct HeartNoteWidgets: WidgetBundle {
 private struct AnniversaryWidget: Widget {
     var body: some WidgetConfiguration { heartConfiguration(for: .anniversary) }
 }
-
-private struct MealsWidget: Widget {
-    var body: some WidgetConfiguration { heartConfiguration(for: .meals) }
+private struct MissWidget: Widget {
+    var body: some WidgetConfiguration { heartConfiguration(for: .miss) }
 }
-
+private struct LocationWidget: Widget {
+    var body: some WidgetConfiguration { heartConfiguration(for: .location) }
+}
 private struct HomeWidget: Widget {
     var body: some WidgetConfiguration { heartConfiguration(for: .home) }
 }
 
 @MainActor private func heartConfiguration(for destination: HeartWidgetDestination) -> some WidgetConfiguration {
-    StaticConfiguration(kind: "heart-note-" + destination.rawValue, provider: HeartTimeline()) { entry in
+    StaticConfiguration(kind: "heart-note-" + destination.rawValue, provider: HeartTimeline(destination: destination)) { entry in
         HeartWidgetView(destination: destination, entry: entry)
-            .widgetURL(entry.feed.link?.url ?? destination.url)
+            .widgetURL(entry.device(for: destination)?.url ?? destination.url)
     }
     .configurationDisplayName(destination.title)
     .description(destination.description)
-    .supportedFamilies([.systemSmall])
+    .supportedFamilies(destination.families)
+    .contentMarginsDisabled()
 }
 
 private struct HeartTimelineEntry: TimelineEntry {
     let date: Date
     let feed: HeartFeedResult
+    var place: WidgetPlace?
     var snapshot: HeartWidgetSnapshot? { feed.snapshot }
+
+    func device(for destination: HeartWidgetDestination) -> WidgetDevice? {
+        if let link = feed.link { return link }
+        if destination == .miss || destination == .location || (destination == .anniversary && snapshot?.coverWaiting == true) {
+            return feed.upgrade
+        }
+        return nil
+    }
 }
 
 private struct HeartTimeline: TimelineProvider {
+    let destination: HeartWidgetDestination
+
     func placeholder(in context: Context) -> HeartTimelineEntry {
         HeartTimelineEntry(date: Date(), feed: HeartFeedResult(snapshot: nil))
     }
 
+    private func withPlace(_ feed: HeartFeedResult, _ context: Context) async -> WidgetPlace? {
+        guard destination == .location, !feed.offline, let point = feed.snapshot?.peerLocation else { return nil }
+        let size = context.displaySize
+        let compact = context.family == .systemSmall
+        let height = max(64, size.height - (context.family == .systemLarge ? 96 : 61))
+        return await WidgetPlace.resolve(point, size: compact ? nil : CGSize(width: size.width, height: height))
+    }
+
     func getSnapshot(in context: Context, completion: @escaping (HeartTimelineEntry) -> Void) {
         let now = Date()
-        let snapshot = context.isPreview
-            ? HeartWidgetSnapshot(anniversary: "2025-05-20", today: ShanghaiDay.encode(now),
-                                  myMeals: [.breakfast, .lunch], peerMeals: [.breakfast], unreadNotes: 1, peerCooking: true)
-            : HeartWidgetSnapshotStore.read()
-        if context.isPreview || snapshot != nil {
-            completion(HeartTimelineEntry(date: now, feed: HeartFeedResult(snapshot: snapshot)))
+        if context.isPreview {
+            let example = HeartWidgetSnapshot(anniversary: "2025-05-20", unreadNotes: 1, peerCooking: true,
+                cards: true, lastMissAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(-600)),
+                peerLocation: .init(lat: 0, lon: 0, at: ISO8601DateFormatter().string(from: now)))
+            completion(HeartTimelineEntry(date: now, feed: HeartFeedResult(snapshot: example),
+                                          place: WidgetPlace(label: "上次共享的位置")))
         } else {
-            Task { completion(HeartTimelineEntry(date: now, feed: await WidgetFeed.shared.timeline())) }
+            Task {
+                let feed = await WidgetFeed.shared.timeline()
+                completion(HeartTimelineEntry(date: now, feed: feed, place: await withPlace(feed, context)))
+            }
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<HeartTimelineEntry>) -> Void) {
         Task {
             let feed = await WidgetFeed.shared.timeline()
-            let now = Date()
-            let calendar = ShanghaiDay.calendar
+            let place = await withPlace(feed, context)
+            let now = Date(), calendar = ShanghaiDay.calendar
             let start = calendar.startOfDay(for: now)
-            let midnights = (1...7).compactMap { calendar.date(byAdding: .day, value: $0, to: start) }
-            // Precompute midnight rollovers even when iOS delays a network refresh.
-            let expiry = feed.fetched?.addingTimeInterval(86400)
-            var dates = [now] + midnights
+            let midnight = calendar.date(byAdding: .day, value: 1, to: start) ?? now.addingTimeInterval(86400)
+            // Rotate the day count locally. A missed background reload must not
+            // leave a stale location on the Home Screen indefinitely.
+            let lifetime: TimeInterval = destination == .location ? 3600 : 86400
+            let expiry = feed.fetched?.addingTimeInterval(lifetime)
+            var dates = [now, midnight]
             if let deadline = expiry, deadline > now { dates.append(deadline) }
             let entries = Set(dates).sorted().map { date -> HeartTimelineEntry in
                 if let deadline = expiry, date >= deadline {
                     return HeartTimelineEntry(date: date, feed: HeartFeedResult(snapshot: nil, offline: true))
                 }
-                return HeartTimelineEntry(date: date, feed: feed)
+                return HeartTimelineEntry(date: date, feed: feed, place: place)
             }
-            let delay: TimeInterval = feed.offline || feed.snapshot == nil ? 900 : 1500
-            let retry = min(now.addingTimeInterval(delay), midnights.first ?? now.addingTimeInterval(delay))
-            completion(Timeline(entries: entries, policy: .after(retry)))
+            let fast = feed.offline || feed.snapshot == nil || destination == .location || destination == .miss
+            completion(Timeline(entries: entries, policy: .after(min(now.addingTimeInterval(fast ? 900 : 1500), midnight))))
+        }
+    }
+}
+
+private extension HeartWidgetDestination {
+    var families: [WidgetFamily] {
+        switch self {
+        case .anniversary, .location: return [.systemSmall, .systemMedium, .systemLarge]
+        default: return [.systemSmall]
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .anniversary: return "纪念日"
+        case .miss: return "想你了"
+        case .location: return "对方位置"
+        case .home: return "小家门牌"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .anniversary: return "heart.fill"
+        case .miss: return "envelope.fill"
+        case .location: return "location.fill"
+        case .home: return "house.fill"
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .anniversary: return "记住在一起的每一天。中号和大号会显示你们的合照。"
+        case .miss: return "对方上一次发来「想你了」的时刻。"
+        case .location: return "查看对方最近分享的位置和时间。中号和大号带地图。"
+        case .home: return "看看家里有没有新便签，或对方是否备好了食材。"
+        }
+    }
+
+    var colors: [Color] {
+        switch self {
+        case .anniversary: return [Color(red: 1, green: 0.971, blue: 0.929), Color(red: 0.994, green: 0.85, blue: 0.855)]
+        case .miss: return [Color(red: 1, green: 0.97, blue: 0.92), Color(red: 1, green: 0.875, blue: 0.789)]
+        case .location: return [Color(red: 0.955, green: 0.992, blue: 0.972), Color(red: 0.825, green: 0.931, blue: 0.906)]
+        case .home: return [Color(red: 0.991, green: 0.966, blue: 0.944), Color(red: 0.909, green: 0.87, blue: 0.967)]
+        }
+    }
+    var tint: Color {
+        switch self {
+        case .anniversary: return Color(red: 0.644, green: 0.186, blue: 0.296)
+        case .miss: return Color(red: 0.695, green: 0.258, blue: 0.17)
+        case .location: return Color(red: 0.09, green: 0.395, blue: 0.352)
+        case .home: return Color(red: 0.431, green: 0.276, blue: 0.512)
         }
     }
 }
@@ -83,127 +163,223 @@ private struct HeartTimeline: TimelineProvider {
 private struct HeartWidgetView: View {
     let destination: HeartWidgetDestination
     let entry: HeartTimelineEntry
-
-    private var tint: Color {
-        switch destination {
-        case .anniversary: return Color(red: 0.60, green: 0.14, blue: 0.28)
-        case .meals: return Color(red: 0.12, green: 0.37, blue: 0.29)
-        case .home: return Color(red: 0.44, green: 0.27, blue: 0.57)
-        }
-    }
-    private var paper: Color {
-        switch destination {
-        case .anniversary: return Color(red: 1, green: 0.937, blue: 0.936)
-        case .meals: return Color(red: 0.91, green: 0.97, blue: 0.92)
-        case .home: return Color(red: 0.957, green: 0.937, blue: 0.99)
-        }
+    @Environment(\.widgetFamily) private var family
+    private var tint: Color { destination.tint }
+    private var ink: Color { Color(red: 0.256, green: 0.144, blue: 0.179) }
+    private var large: Bool { family == .systemLarge }
+    private var small: Bool { family == .systemSmall }
+    private var background: some View {
+        LinearGradient(colors: destination.colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
     var body: some View {
         if #available(iOS 17.0, *) {
-            content.containerBackground(for: .widget) { paper }
+            content.containerBackground(for: .widget) { background }
         } else {
-            content.padding(13).background(paper)
+            content.background(background)
         }
     }
 
     private var content: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(destination.title, systemImage: destination.icon)
-                .font(.caption.weight(.semibold)).foregroundColor(tint)
-                .lineLimit(1).minimumScaleFactor(0.72)
-                .accessibilityAddTraits(.isHeader)
-            Spacer(minLength: 0)
-            details.privacySensitive()
-            if let fetched = entry.feed.fetched {
-                let stale = entry.feed.offline || entry.date.timeIntervalSince(fetched) > 5400
-                HStack(spacing: 3) {
-                    Image(systemName: stale ? "clock" : "arrow.triangle.2.circlepath")
-                    Text(stale ? "上次同步" : "更新于")
-                    Text(fetched, style: .time)
-                }
-                .font(.system(size: 10, weight: .medium)).foregroundColor(tint)
-                .lineLimit(1).minimumScaleFactor(0.7)
+        ZStack(alignment: .topTrailing) {
+            if small {
+                Image(systemName: destination == .anniversary ? "heart.fill" : destination.icon)
+                    .resizable().scaledToFit().frame(width: 78, height: 78)
+                    .rotationEffect(.degrees(15)).offset(x: 17, y: -8).foregroundColor(tint.opacity(0.085))
             }
-        }
-        .foregroundColor(Color(red: 0.25, green: 0.15, blue: 0.20))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .accessibilityElement(children: .contain)
+            if let device = entry.device(for: destination) {
+                simple(title: device.number, detail: entry.feed.offline ? "联网后轻点连接" :
+                        entry.feed.upgrade == nil ? "轻点连接小组件" : "轻点确认新权限", size: 24)
+            } else if let snapshot = entry.snapshot {
+                details(snapshot).privacySensitive()
+            } else {
+                simple(title: entry.feed.offline ? "等待更新" : "尚未连接", detail: "轻点打开心上铃")
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).clipped().foregroundColor(ink)
     }
 
-    @ViewBuilder private var details: some View {
-        if let snapshot = entry.snapshot {
-            switch destination {
-            case .anniversary:
-                if let anniversary = ShanghaiDay.parse(snapshot.anniversary) {
-                    Text("第 \(ShanghaiDay.days(since: anniversary, today: entry.date)) 天")
-                        .font(.system(size: 28, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.55)
-                    smallText(ShanghaiDay.display(anniversary))
-                } else {
-                    smallText("在 App 中设置纪念日")
-                }
-            case .meals:
-                if let meals = snapshot.meals(on: entry.date) {
-                    mealLine("我", meals.mine)
-                    mealLine("对方", meals.peer)
-                } else {
-                    smallText("新的一天，等待同步")
-                }
-            case .home:
-                Text(snapshot.unreadNotes > 0 ? "\(snapshot.unreadNotes) 张新便签" : "暂无新便签")
-                    .font(.system(size: 20, weight: .bold, design: .rounded)).lineLimit(1).minimumScaleFactor(0.6)
-                smallText(snapshot.peerCooking ? "对方备好了食材" : "轻点回小家")
+    private var heading: some View {
+        Label(destination.title, systemImage: destination.icon)
+            .font(.system(size: 14, weight: .semibold)).foregroundColor(tint)
+            .labelStyle(.titleAndIcon).lineLimit(1).minimumScaleFactor(0.75)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder private func details(_ snapshot: HeartWidgetSnapshot) -> some View {
+        switch destination {
+        case .anniversary:
+            anniversary(snapshot)
+        case .miss:
+            if let time = parse(snapshot.lastMissAt) {
+                simple(title: format(time, "HH:mm"), detail: relativeDay(time) + " · 对方发来", size: 35)
+            } else { simple(title: "等待一颗心", detail: "还没收到「想你了」") }
+        case .home:
+            simple(title: snapshot.unreadNotes > 0 ? "\(snapshot.unreadNotes) 张新便签" : "暂无新便签",
+                   detail: snapshot.peerCooking ? "对方备好了食材" : "轻点回小家")
+        case .location:
+            if let point = snapshot.peerLocation, let time = parse(point.at), let place = entry.place {
+                location(place, date: time)
+            } else {
+                simple(title: entry.feed.offline ? "位置待更新" : "暂无共享位置", detail: "轻点进入位置页")
             }
-        } else if let device = entry.feed.link {
-            Text(device.number).font(.system(size: 23, weight: .bold, design: .monospaced))
-                .foregroundColor(tint).lineLimit(1).minimumScaleFactor(0.65)
-            smallText(entry.feed.offline ? "联网后轻点连接" : "轻点连接小组件")
+        }
+    }
+
+    private func simple(title: String, detail: String, size: CGFloat = 21) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            heading
+            Spacer(minLength: 4)
+            Text(title).font(.system(size: size, weight: .bold, design: .rounded))
+                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+            Text(detail).font(.system(size: 12, weight: .medium)).foregroundColor(tint)
+                .lineLimit(2).minimumScaleFactor(0.76)
+            if entry.feed.offline && entry.snapshot != nil {
+                Text("上次同步").font(.caption2).foregroundColor(ink.opacity(0.65))
+            }
+        }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private func anniversary(_ snapshot: HeartWidgetSnapshot) -> some View {
+        let date = ShanghaiDay.parse(snapshot.anniversary)
+        if large {
+            VStack(alignment: .leading, spacing: 0) {
+                cover(snapshot)
+                HStack(alignment: .center, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        heading
+                        if let date = date { since(date) }
+                    }
+                    Spacer(minLength: 0)
+                    dayCount(date)
+                }.padding(.horizontal, 18).frame(height: 96)
+            }
         } else {
-            smallText("打开心上铃后再试")
-        }
-    }
-
-    private func smallText(_ string: String) -> some View {
-        Text(string).font(.caption.weight(.medium)).lineLimit(2).minimumScaleFactor(0.75)
-    }
-
-    private func mealLine(_ label: String, _ done: Set<HeartWidgetSnapshot.Meal>) -> some View {
-        HStack(spacing: 4) {
-            Text(label).font(.caption2.weight(.semibold)).frame(minWidth: 25, alignment: .leading)
-            ForEach(HeartWidgetSnapshot.Meal.allCases, id: \.self) { meal in
-                let checkedIn = done.contains(meal)
-                Text(meal.label).font(.caption2.weight(checkedIn ? .bold : .regular))
-                    .padding(3)
-                    .foregroundColor(checkedIn ? .white : tint)
-                    .background(checkedIn ? tint : tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 5))
-                    .accessibilityLabel(meal.label + "餐" + (checkedIn ? "已打卡" : "未打卡"))
+            HStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 5) {
+                    heading
+                    Spacer(minLength: 4)
+                    dayCount(date)
+                    if let date = date { since(date) }
+                }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                if !small { cover(snapshot) }
             }
         }
-        .lineLimit(1).minimumScaleFactor(0.65)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-private extension HeartWidgetDestination {
-    var title: String {
-        switch self { case .anniversary: return "纪念日"; case .meals: return "吃饭打卡"; case .home: return "小家门牌" }
     }
 
-    var icon: String {
-        switch self { case .anniversary: return "heart.fill"; case .meals: return "fork.knife"; case .home: return "house.fill" }
-    }
-
-    var description: String {
-        switch self {
-        case .anniversary: return "看看今天是在一起的第几天。"
-        case .meals: return "看看两个人今天各打卡了哪几餐。"
-        case .home: return "看看家里有没有新便签，或对方是否备好了食材。"
+    @ViewBuilder private func dayCount(_ start: Date?) -> some View {
+        if let start = start {
+            let days = ShanghaiDay.days(since: start, today: entry.date)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text("第").font(.system(size: 13, weight: .semibold))
+                Text(String(days)).font(.system(size: large ? 46 : 40, weight: .bold, design: .rounded))
+                    .monospacedDigit().tracking(-1.2)
+                Text("天").font(.system(size: 14, weight: .semibold))
+            }.foregroundColor(tint).lineLimit(1).minimumScaleFactor(0.48)
+                .accessibilityElement(children: .ignore).accessibilityLabel("第 \(days) 天")
+        } else {
+            Text("设置纪念日").font(.headline).lineLimit(1).minimumScaleFactor(0.7)
         }
     }
-}
 
-private extension HeartWidgetSnapshot.Meal {
-    var label: String {
-        switch self { case .breakfast: return "早"; case .lunch: return "午"; case .dinner: return "晚" }
+    private func since(_ start: Date) -> some View {
+        Text(format(start, "yyyy.MM.dd") + " 起").font(.system(size: 12, weight: .medium, design: .rounded))
+            .foregroundColor(ink.opacity(0.76)).lineLimit(1).minimumScaleFactor(0.8)
+    }
+
+    private func cover(_ snapshot: HeartWidgetSnapshot) -> some View {
+        GeometryReader { box in
+            ZStack {
+                if let data = snapshot.coverJPEG, let image = UIImage(data: data) {
+                    // A tall portrait and a wide group shot can be shared by
+                    // different widget families. Preserve both edges of the photo.
+                    let aspect = image.size.width / max(1, image.size.height)
+                    let boxAspect = box.size.width / max(1, box.size.height)
+                    if aspect < boxAspect * 0.90 || aspect > boxAspect / 0.90 {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: box.size.width, height: box.size.height)
+                            .clipped().blur(radius: 12, opaque: true).opacity(0.55)
+                            .accessibilityHidden(true)
+                        Image(uiImage: image).resizable().scaledToFit()
+                            .frame(width: box.size.width, height: box.size.height)
+                            .accessibilityLabel("我们的合照")
+                    } else {
+                        Image(uiImage: image).resizable().scaledToFill().accessibilityLabel("我们的合照")
+                    }
+                } else {
+                    LinearGradient(colors: [Color(red: 1, green: 0.886, blue: 0.782),
+                                             Color(red: 0.931, green: 0.603, blue: 0.642)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    VStack(spacing: 10) {
+                        ZStack {
+                            Image(systemName: "heart.fill").foregroundColor(tint).rotationEffect(.degrees(-15)).offset(x: -16)
+                            Image(systemName: "heart.fill").foregroundColor(.white).rotationEffect(.degrees(14)).offset(x: 16, y: 6)
+                            Image(systemName: "sparkles").font(.system(size: 16)).foregroundColor(.white).offset(x: 33, y: -30)
+                        }.font(.system(size: large ? 70 : 46)).shadow(color: tint.opacity(0.15), radius: 3, y: 3)
+                        Text("在设置中添加合照").font(.caption2.weight(.medium)).foregroundColor(ink)
+                    }
+                }
+            }.frame(width: box.size.width, height: box.size.height).clipped()
+        }.clipShape(RoundedRectangle(cornerRadius: large ? 16 : 13, style: .continuous))
+            .padding(.vertical, large ? 0 : 10).padding(.top, large ? 12 : 0)
+            .padding(.leading, large ? 12 : 0).padding(.trailing, large ? 12 : 10)
+    }
+
+    @ViewBuilder private func location(_ place: WidgetPlace, date: Date) -> some View {
+        let stamp = relativeDay(date) + " " + format(date, "HH:mm") + " 更新"
+        if small {
+            simple(title: place.label, detail: stamp, size: 19)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                GeometryReader { box in
+                    if let map = place.map {
+                        ZStack(alignment: .topLeading) {
+                            Image(uiImage: map).resizable().frame(width: box.size.width, height: box.size.height)
+                            ZStack {
+                                Circle().fill(tint.opacity(0.18)).frame(width: 46, height: 46)
+                                Circle().fill(tint).frame(width: 27, height: 27)
+                                    .overlay(Circle().stroke(.white, lineWidth: 2))
+                                    .shadow(color: .black.opacity(0.25), radius: 3, y: 2)
+                                Image(systemName: "heart.fill").foregroundColor(.white).font(.system(size: 12))
+                            }.position(x: box.size.width * place.anchor.x, y: box.size.height * place.anchor.y)
+                        }
+                    } else {
+                        Label("地图暂未载入，轻点查看", systemImage: "map")
+                            .font(.footnote).foregroundColor(tint)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }.clipped()
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        heading
+                        Spacer(minLength: 6)
+                        Text(stamp).foregroundColor(tint).font(.system(size: 11, weight: .medium))
+                    }
+                    Text(place.label).font(.system(size: large ? 21 : 16, weight: .semibold))
+                }.lineLimit(1).minimumScaleFactor(0.65).padding(.horizontal, 15).frame(height: large ? 96 : 61)
+            }
+        }
+    }
+
+    private func parse(_ raw: String?) -> Date? {
+        guard let value = raw else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    }
+
+    private func format(_ date: Date, _ style: String) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "zh_CN")
+        f.timeZone = ShanghaiDay.calendar.timeZone
+        f.dateFormat = style
+        return f.string(from: date)
+    }
+
+    private func relativeDay(_ date: Date) -> String {
+        let calendar = ShanghaiDay.calendar
+        if calendar.isDate(date, inSameDayAs: entry.date) { return "今天" }
+        if let yesterday = calendar.date(byAdding: .day, value: -1, to: entry.date),
+           calendar.isDate(date, inSameDayAs: yesterday) { return "昨天" }
+        return format(date, calendar.isDate(date, equalTo: entry.date, toGranularity: .year) ? "M月d日" : "yyyy.M.d")
     }
 }

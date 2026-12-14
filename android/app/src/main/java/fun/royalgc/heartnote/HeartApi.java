@@ -32,8 +32,11 @@ final class HeartApi {
     static JSONObject request(String path, String token, JSONObject payload) throws IOException, JSONException {
         HttpURLConnection connection = (HttpURLConnection) new URL(SITE + "api" + path).openConnection();
         try {
-            connection.setConnectTimeout(8000);
-            connection.setReadTimeout(path.contains("wait=") ? 32000 : 10000);
+            // Widget broadcasts have a short running window. Chat long polling
+            // and uploads keep their existing timeouts.
+            boolean summary = path.startsWith("/widget/cards");
+            connection.setConnectTimeout(summary ? 3000 : 8000);
+            connection.setReadTimeout(summary ? 4200 : path.contains("wait=") ? 32000 : 10000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Accept", "application/json");
             if (!token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);

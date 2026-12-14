@@ -33,7 +33,7 @@ enum ShanghaiDay {
 }
 
 enum HeartWidgetDestination: String {
-    case anniversary, meals, home
+    case anniversary, miss, location, home
 
     init?(url: URL) {
         guard url.scheme == "heartnote", let host = url.host, url.path.isEmpty,
@@ -45,26 +45,48 @@ enum HeartWidgetDestination: String {
 }
 
 struct HeartWidgetSnapshot: Codable, Equatable {
-    enum Meal: String, CaseIterable, Codable {
-        case breakfast, lunch, dinner
+    struct Point: Codable, Equatable {
+        let lat: Double
+        let lon: Double
+        let at: String
     }
-
     let anniversary: String?
-    let today: String
-    let myMeals: [Meal]
-    let peerMeals: [Meal]
     let unreadNotes: Int
     let peerCooking: Bool
+    var cards: Bool?
+    var lastMissAt: String?
+    var peerLocation: Point?
+    var coverWaiting: Bool?
+    var coverKey: String?
+    var coverJPEG: Data?
 
-    func meals(on date: Date) -> (mine: Set<Meal>, peer: Set<Meal>)? {
-        guard ShanghaiDay.encode(date) == today else { return nil }
-        return (Set(myMeals), Set(peerMeals))
+    var knownCoverQuery: String {
+        guard let key = coverKey, coverJPEG != nil,
+              key.utf8.count == 64, key.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) })
+        else { return "" }
+        return "?known=" + key
+    }
+
+    func reusingCover(_ previous: HeartWidgetSnapshot?) -> Self {
+        var next = self
+        if let digest = coverKey, digest == previous?.coverKey, coverJPEG == nil {
+            next.coverJPEG = previous?.coverJPEG
+        }
+        return next
+    }
+
+    var withoutLocation: Self {
+        var next = self
+        next.peerLocation = nil
+        return next
     }
 }
 
 enum HeartWidgetSnapshotStore {
     static let suite = "group.fun.royalgc.heartnote"
-    private static let key = "heart-widget-snapshot-v1"
+    private static let key = "heart-widget-snapshot-v2"
+    private static let syncKey = "heart-widget-sync-v2"
+    static var synced: Date? { sharedDefaults?.object(forKey: syncKey) as? Date }
     static var canShare: Bool {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) != nil
     }
@@ -89,17 +111,23 @@ enum HeartWidgetSnapshotStore {
     }
 
     @discardableResult static func write(_ value: HeartWidgetSnapshot) -> Bool {
-        guard let defaults = sharedDefaults, read() != value,
-              let bytes = try? JSONEncoder().encode(value) else { return false }
+        guard let defaults = sharedDefaults else { return false }
+        let stale = Date().timeIntervalSince(synced ?? .distantPast) > 1800
+        defaults.set(Date(), forKey: syncKey)
+        defaults.removeObject(forKey: "heart-widget-snapshot-v1")
+        guard read() != value, let bytes = try? JSONEncoder().encode(value) else { return stale }
         defaults.set(bytes, forKey: key)
         return true
     }
 
     @discardableResult static func clear() -> Bool {
-        guard let defaults = sharedDefaults, defaults.object(forKey: key) != nil else { return false }
+        guard let defaults = sharedDefaults else { return false }
+        let changed = defaults.object(forKey: key) != nil || defaults.object(forKey: "heart-widget-snapshot-v1") != nil
+        defaults.removeObject(forKey: "heart-widget-snapshot-v1")
+        defaults.removeObject(forKey: syncKey)
         defaults.removeObject(forKey: key)
         defaults.removeObject(forKey: lastReadKey)
-        return true
+        return changed
     }
 }
 

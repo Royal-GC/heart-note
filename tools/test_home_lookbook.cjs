@@ -68,7 +68,40 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     await p.mouse.move(rect.x+rect.width*.49,rect.y+rect.height*.68);
     await p.mouse.down();await p.mouse.move(rect.x+rect.width*.49,rect.y+rect.height*.38,{steps:4});await p.mouse.up();
     assert.ok(await frame()!==zoomed,'drag should pan the close-up without changing the garment');
+    const fitting=await frame();
+    await cmd('wardrobe-original');
+    assert.equal(await canvas.getAttribute('data-view'),'original');
+    assert.ok(await frame()!==fitting);
+    assert.equal(await p.locator('[data-command="wardrobe-favorite"]').isDisabled(),true);
+    await snap('01-before');
+    await p.locator('.wardrobe-actions [data-command="wardrobe-draft"]').tap();await wait();
+    assert.equal(await canvas.getAttribute('data-view'),'draft');
+    assert.ok(await frame()===fitting,'compare should preserve the draft, camera and focus');
+    await cmd('wardrobe-detail');
+    const area=await canvas.boundingBox();
+    const px=area.x+area.width*.50,py=area.y+area.height*.52;
+    await p.mouse.dblclick(px,py,{delay:60});
+    await p.locator('.wardrobe-preview.is-detail').waitFor();await wait();
+    await cmd('wardrobe-detail');
+    const device=await context.newCDPSession(p);
+    const gesture=async(type,radius=0)=>device.send('Input.dispatchTouchEvent',{
+      type,touchPoints:radius?[{x:px-radius,y:py,id:1},{x:px+radius,y:py,id:2}]:[]
+    });
+    for(const [start,end] of [[24,66],[66,24]]){
+      await gesture('touchStart',start);
+      await gesture('touchMove',end);
+      await gesture('touchEnd');
+      await p.locator('.wardrobe-preview.is-detail').waitFor({state:start<end?'visible':'hidden'});
+      await wait();
+    }
+    await device.detach();
+    await tab('wearing');await snap('01-pieces');
+    await action('[data-wardrobe-jump="top"]');
+    await active('[data-wardrobe-tab="top"]');
+    await active('[data-wardrobe-item="honey-hoodie"]');
+    await p.locator('.wardrobe-preview.is-detail').waitFor();
     await cmd('wardrobe-detail');await tab('sets');
+    console.log('PASS compare, return to draft, double tap, pinch both ways and worn-item navigation');
     console.log('PASS stale load, retained preview, direct category picker and close-up panning');
     await set(0);await cmd('wardrobe-duo');await snap('02-forest');
     assert.equal((await p.evaluate(()=>HomeResidents.stats().filter(s=>s.slot==='together'&&s.ready&&s.triangles>0))).length,1);
@@ -77,7 +110,14 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
       await set(i);await active('[data-wardrobe-set="'+i+'"]');await snap('pair-'+i);
     }
     assert.deepEqual((await home(first)).garments,prior);
-    await set(2);await cmd('wardrobe-favorite');
+    await set(2);
+    const paired=await frame();
+    await cmd('wardrobe-original');await snap('02-paired-original');
+    assert.ok(await frame()!==paired,'saved looks must replace both previews temporarily');
+    await p.locator('.wardrobe-compare [data-command="wardrobe-draft"]').tap();await wait();
+    assert.ok(await frame()===paired);
+    await snap('02-paired-try');
+    await cmd('wardrobe-favorite');
     await p.waitForFunction(()=>document.querySelector('.closet-message')?.textContent.includes('已收藏'));
     const favorite=(await home(first)).lookbook[0];
     assert.equal(favorite.garments.top,'honey-hoodie');

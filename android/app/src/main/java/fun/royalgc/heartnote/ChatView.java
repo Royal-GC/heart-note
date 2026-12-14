@@ -614,20 +614,24 @@ final class ChatView extends LinearLayout {
 
     void shatter(long sequence) {
         if (!isShown() || !ValueAnimator.areAnimatorsEnabled()) return;
-        int visible = adapter.positionOf(sequence) - list.getFirstVisiblePosition();
-        if (visible < 0 || visible >= list.getChildCount()) return;
-        View bubble = list.getChildAt(visible).findViewWithTag("message");
-        if (bubble == null || bubble.getWidth() == 0) return;
-        int[] origin = new int[2];
-        int[] container = new int[2];
-        bubble.getLocationInWindow(origin);
-        list.getLocationInWindow(container);
-        JSONObject message = adapter.messageAt(adapter.positionOf(sequence));
-        int tint = message != null && message.optBoolean("mine") ? WINE : SHORTCUT_INK;
-        Shards shards = new Shards(new Rect(origin[0] - container[0], origin[1] - container[1],
-                origin[0] - container[0] + bubble.getWidth(), origin[1] - container[1] + bubble.getHeight()), tint);
-        shards.setBounds(0, 0, list.getWidth(), list.getHeight());
-        list.getOverlay().add(shards);
+        // The adapter may already describe the next layout, especially when
+        // several recalls arrive together. Look up the bound, visible row.
+        MessageRow match = null;
+        for (int i = 0; i < list.getChildCount(); i++) {
+            View child = list.getChildAt(i);
+            if (child instanceof MessageRow && ((MessageRow) child).boundSequence == sequence) {
+                match = (MessageRow) child;
+                break;
+            }
+        }
+        if (match == null || !match.bubble.isShown()) return;
+        Rect frame = new Rect();
+        match.bubble.getDrawingRect(frame);
+        conversation.offsetDescendantRectToMyCoords(match.bubble, frame);
+        if (!frame.intersect(0, 0, conversation.getWidth(), conversation.getHeight())) return;
+        Shards shards = new Shards(frame, match.boundMine ? WINE : SHORTCUT_INK);
+        shards.setBounds(0, 0, conversation.getWidth(), conversation.getHeight());
+        conversation.getOverlay().add(shards);
         ValueAnimator effect = ValueAnimator.ofFloat(0, 1);
         effect.setDuration(480);
         effect.addUpdateListener(value -> {
@@ -635,7 +639,7 @@ final class ChatView extends LinearLayout {
             shards.invalidateSelf();
         });
         effect.addListener(new AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(Animator animation) { list.getOverlay().remove(shards); }
+            @Override public void onAnimationEnd(Animator animation) { conversation.getOverlay().remove(shards); }
         });
         effect.start();
     }
@@ -644,22 +648,25 @@ final class ChatView extends LinearLayout {
         private final Rect bubble;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private float progress;
+        private final int count;
 
         Shards(Rect bubble, int tint) {
             this.bubble = bubble;
+            count = Math.max(24, Math.min(156, bubble.width() * bubble.height() / Math.max(1, dp(10) * dp(14))));
             paint.setColor(tint);
         }
 
         @Override public void draw(Canvas canvas) {
-            for (int index = 0; index < 52; index++) {
-                float column = ((index * 17) % 53) / 52f;
-                float row = ((index * 23) % 53) / 52f;
+            for (int index = 0; index < count; index++) {
+                float column = ((index * 755 + 43) % 1000) / 1000f;
+                float row = ((index * 569 + 17) % 1000) / 1000f;
                 float spread = dp(18 + index % 7 * 6);
                 float x = bubble.left + column * bubble.width() + (column - .5f) * spread * progress;
-                float y = bubble.top + (.14f + row * .72f) * bubble.height() + (row - .58f) * spread * progress;
-                float side = dp(2 + index % 4);
-                paint.setAlpha(Math.round(220 * (1 - progress) * (.6f + row * .4f)));
-                canvas.drawRoundRect(x, y, x + side, y + side * .6f, 1, 1, paint);
+                float y = bubble.top + row * bubble.height() + (row - .64f) * spread * progress
+                        + dp(7) * progress * progress;
+                float side = dp(2 + index % 4) * (1f - .54f * progress);
+                paint.setAlpha(Math.round(225 * (1 - progress) * (.66f + row * .34f)));
+                canvas.drawRoundRect(x - side * .5f, y - side * .3f, x + side * .5f, y + side * .3f, 1, 1, paint);
             }
         }
 
@@ -788,6 +795,8 @@ final class ChatView extends LinearLayout {
     }
 
     private final class MessageRow extends LinearLayout {
+        private long boundSequence;
+        private boolean boundMine;
         private final TextView day;
         private final LinearLayout aligned;
         private final LinearLayout bubble;
@@ -848,6 +857,8 @@ final class ChatView extends LinearLayout {
         }
 
         void bind(JSONObject message, JSONObject previous) {
+            boundSequence = message.optLong("seq");
+            boundMine = message.optBoolean("mine");
             setPadding(0, dp(spacing / 2), 0, dp((spacing + 1) / 2));
             ZonedDateTime currentTime = timestamp(message);
             ZonedDateTime previousTime = previous == null ? null : timestamp(previous);

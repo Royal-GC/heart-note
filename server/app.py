@@ -46,6 +46,7 @@ INVITE_PATTERN = re.compile(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}")
 WIDGET_BEARER = re.compile(r"hw1_[a-f0-9]{64}")
 WIDGET_ID = re.compile(r"[a-f0-9]{64}")
 WIDGET_IDLE = 90 * 86400
+WIDGET_COVER_LIMIT = 150 * 1024
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}")
 MESSAGE_KINDS = {"miss", "hug", "goodnight", "home", "note"}
 PHOTO_MIME_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
@@ -73,6 +74,14 @@ CREATE TABLE IF NOT EXISTS widget_devices (
     last_read INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS member_widgets ON widget_devices(member_id);
+CREATE TABLE IF NOT EXISTS widget_covers (
+    room_id INTEGER PRIMARY KEY REFERENCES rooms(id) ON DELETE CASCADE,
+    digest TEXT NOT NULL, jpeg BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS last_expired_miss (
+    member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    seq INTEGER NOT NULL, at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS member_locations (
     member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
     lat REAL NOT NULL, lon REAL NOT NULL, accuracy REAL NOT NULL, at TEXT NOT NULL
@@ -91,6 +100,7 @@ CREATE TABLE IF NOT EXISTS messages (
 """
 
 CHAT_COLUMNS = {
+    "widget_devices": {"cards": "INTEGER NOT NULL DEFAULT 0"},
     "rooms": {"state_version": "INTEGER NOT NULL DEFAULT 0", "anniversary": "TEXT",
               "retraction_version": "INTEGER NOT NULL DEFAULT 0"},
     "members": {"read_seq": "INTEGER NOT NULL DEFAULT 0", "typing_until": "REAL NOT NULL DEFAULT 0"},
@@ -318,6 +328,33 @@ def photo_fields(body):
     return client_id, Attachment(mime, data), reply_target(body)
 
 
+def valid_widget_cover(data):
+    """Bound the dimensions before phones decompress a member-supplied JPEG."""
+    if not matches_photo_type("image/jpeg", data):
+        return False
+    cursor, sized = 2, False
+    while cursor + 4 <= len(data) and data[cursor] == 0xff:
+        marker = data[cursor + 1]
+        cursor += 2
+        length = int.from_bytes(data[cursor:cursor + 2], "big")
+        if length < 2 or cursor + length > len(data):
+            return False
+        if marker in (0xc0, 0xc2):
+            if sized or length < 11:
+                return False
+            height = int.from_bytes(data[cursor + 3:cursor + 5], "big")
+            width = int.from_bytes(data[cursor + 5:cursor + 7], "big")
+            if not (1 <= width <= 1024 and 1 <= height <= 1024):
+                return False
+            sized = True
+        elif marker == 0xda:
+            return sized and cursor + length + 2 < len(data)
+        elif marker not in (0xc4, 0xdb, 0xdd, 0xe0, 0xe1, 0xe2, 0xee, 0xfe):
+            return False
+        cursor += length
+    return False
+
+
 def meal_jpeg_still(data):
     """Extract the primary JPEG from an Android motion photo with an appended video."""
     if not data.startswith(b"\xff\xd8\xff") or data.endswith(b"\xff\xd9"):
@@ -441,6 +478,8 @@ class Store:
                 "CREATE INDEX IF NOT EXISTS active_meal_days "
                 "ON meal_entries(room_id, meal_day DESC) WHERE removed = 0"
             )
+            db.execute("CREATE INDEX IF NOT EXISTS recent_miss ON messages (sender_id, seq DESC) "
+                       "WHERE kind='miss' OR (kind='note' AND text='想你了')")
             db.execute("CREATE INDEX IF NOT EXISTS room_retractions ON messages (room_id, retract_version) WHERE retract_version > 0")
             db.execute("CREATE INDEX IF NOT EXISTS room_voice_reads ON messages (room_id, voice_read_version) WHERE voice_read_version > 0")
             db.execute("CREATE INDEX IF NOT EXISTS quick_expiration ON messages (quick_expires_at) WHERE quick_expires_at IS NOT NULL")
@@ -717,7 +756,11 @@ class Store:
         """A tap passes only the public digest. The app never sees the extension secret."""
         now = int(time.time())
         owner = member["id"]
-        if action != "list" and (not isinstance(body, dict) or set(body) != {"device"} or
+        # Existing widget keys stay limited to the original meal/home summary.
+        # A signed-in member must confirm the new scope for this exact device.
+        grant = action == "link" and isinstance(body, dict) and body.get("cards") is True
+        allowed = {"device", "cards"} if grant else {"device"}
+        if action != "list" and (not isinstance(body, dict) or set(body) != allowed or
                                  not isinstance(body["device"], str) or not WIDGET_ID.fullmatch(body["device"])):
             raise ApiError(400, "invalid_widget")
         with closing(self.connect()) as db, db:
@@ -737,16 +780,24 @@ class Store:
                         raise ApiError(409, "widget_limit")
                     db.execute("""INSERT INTO widget_devices(device, member_id, session_hash, created)
                                   SELECT ?,id,token_hash,? FROM members WHERE id=?""", (device, now, owner))
+                if grant:
+                    db.execute("UPDATE widget_devices SET cards=1 WHERE device=? AND member_id=?", (device, owner))
             elif action == "unlink":
                 db.execute("DELETE FROM widget_devices WHERE device=? AND member_id=?", (body["device"], owner))
             devices = db.execute("""
-                SELECT d.device,d.created,d.last_read AS lastRead FROM widget_devices d
+                SELECT d.device,d.created,d.last_read AS lastRead,d.cards FROM widget_devices d
                 JOIN members m ON d.member_id=m.id AND d.session_hash=m.token_hash
                 WHERE d.member_id=? AND MAX(d.created,d.last_read)>? ORDER BY d.created DESC,d.device
             """, (owner, now - WIDGET_IDLE))
-            return {"devices": [dict(row) for row in devices]}
+            result = []
+            for row in devices:
+                item = dict(row)
+                if item.pop("cards"):
+                    item["cards"] = True
+                result.append(item)
+            return {"devices": result}
 
-    def widget_feed(self, token):
+    def widget_feed(self, token, *, cards=False, known=None):
         # This authentication path is deliberately separate from full member sessions.
         if not WIDGET_BEARER.fullmatch(token):
             raise ApiError(401, "widget_unlinked")
@@ -754,20 +805,91 @@ class Store:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             member = db.execute("""
-                SELECT m.id,m.room_id,m.role FROM widget_devices d
+                SELECT m.id,m.room_id,m.role,d.cards FROM widget_devices d
                 JOIN members m ON m.id=d.member_id AND m.token_hash=d.session_hash
                 WHERE d.device=? AND MAX(d.created,d.last_read)>?
             """, (device, now - WIDGET_IDLE)).fetchone()
             if member is None:
                 raise ApiError(401, "widget_unlinked")
-            summary = self._widget_summary(db, member)
+            summary = (self._widget_cards(db, member, known, bool(member["cards"])) if cards
+                       else self._widget_summary(db, member))
             db.execute("UPDATE widget_devices SET last_read=? WHERE device=? AND last_read<>?", (now, device, now))
             return summary
 
-    def widget_snapshot(self, member):
+    def widget_snapshot(self, member, *, cards=False, known=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN")
+            if cards:
+                return self._widget_cards(db, member, known, True)
             return self._widget_summary(db, member)
+
+    def _widget_cards(self, db, member, known, granted):
+        room, owner = member["room_id"], member["id"]
+        peer = db.execute("SELECT id FROM members WHERE room_id=? AND id<>?", (room, owner)).fetchone()
+        if peer is None:
+            raise ApiError(403, "not_paired")
+        result = {
+            "anniversary": db.execute("SELECT anniversary FROM rooms WHERE id=?", (room,)).fetchone()[0],
+            "cards": granted, **self.home.widget_status(db, room, str(member["role"])),
+        }
+        if not granted:
+            # Let an existing anniversary card ask for permission only when
+            # a shared photo exists, without returning an image or digest.
+            result["coverWaiting"] = db.execute("SELECT 1 FROM widget_covers WHERE room_id=?", (room,)).fetchone() is not None
+            return result
+        # A normal note with exactly this label has the same heart treatment in chat.
+        # Read live messages so a manual recall immediately removes the event.
+        miss = db.execute("""
+            SELECT seq,at FROM messages WHERE sender_id=? AND room_id=? AND
+              (kind='miss' OR (kind='note' AND text='想你了'))
+            ORDER BY seq DESC LIMIT 1""", (peer["id"], room)).fetchone()
+        previous = db.execute("SELECT seq,at FROM last_expired_miss WHERE member_id=?", (peer["id"],)).fetchone()
+        if previous and (not miss or previous["seq"] > miss["seq"]):
+            miss = previous
+        result["lastMissAt"] = miss["at"] if miss else None
+        location = db.execute("SELECT lat,lon,at FROM member_locations WHERE member_id=?", (peer["id"],)).fetchone()
+        result["peerLocation"] = ({"lat": round(location["lat"], 3), "lon": round(location["lon"], 3),
+                                   "at": location["at"]} if location else None)
+        cover = db.execute("SELECT digest FROM widget_covers WHERE room_id=?", (room,)).fetchone()
+        if cover:
+            result["coverKey"] = cover["digest"]
+            if known != cover["digest"]:
+                data = db.execute("SELECT jpeg FROM widget_covers WHERE room_id=?", (room,)).fetchone()[0]
+                result["coverJPEG"] = base64.b64encode(data).decode("ascii")
+        return result
+
+    def read_widget_cover(self, member):
+        # Settings only needs the photo, never a location or chat metadata.
+        with closing(self.connect()) as db:
+            if not self.has_partner(db, member["room_id"]):
+                raise ApiError(403, "not_paired")
+            image = db.execute("SELECT jpeg FROM widget_covers WHERE room_id=?", (member["room_id"],)).fetchone()
+            return {"jpeg": base64.b64encode(image[0]).decode("ascii") if image else None}
+
+    def widget_cover(self, member, body):
+        if not isinstance(body, dict) or set(body) != {"jpeg"}:
+            raise ApiError(400, "invalid_cover")
+        data = None
+        if body["jpeg"] is not None:
+            if not isinstance(body["jpeg"], str):
+                raise ApiError(400, "invalid_cover")
+            try:
+                data = base64.b64decode(body["jpeg"], validate=True)
+            except (ValueError, binascii.Error) as exc:
+                raise ApiError(400, "invalid_cover") from exc
+            if len(data) > WIDGET_COVER_LIMIT or not valid_widget_cover(data):
+                raise ApiError(400, "invalid_cover")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if not self.has_partner(db, member["room_id"]):
+                raise ApiError(403, "not_paired")
+            if data is None:
+                db.execute("DELETE FROM widget_covers WHERE room_id=?", (member["room_id"],))
+            else:
+                db.execute("""INSERT INTO widget_covers(room_id,digest,jpeg) VALUES (?,?,?)
+                              ON CONFLICT(room_id) DO UPDATE SET digest=excluded.digest,jpeg=excluded.jpeg""",
+                           (member["room_id"], hashlib.sha256(data).hexdigest(), data))
+            return {"hasCover": data is not None}
 
     def _widget_summary(self, db, member):
         room, sender = member["room_id"], member["id"]
@@ -890,6 +1012,7 @@ class Store:
             if current["sender_id"] != member_id:
                 raise ApiError(403, "not_message_author")
             if current["kind"] == "retracted":
+                db.execute("DELETE FROM last_expired_miss WHERE member_id=? AND seq=?", (member_id, seq))
                 return {"message": serialize_message(current, member_id)}
             self.remove_message_content(db, room_id, seq, current["kind"])
             retracted = db.execute(query, (room_id, seq)).fetchone()
@@ -923,6 +1046,13 @@ class Store:
                 "SELECT room_id, seq, kind FROM messages WHERE quick_expires_at <= ? ORDER BY quick_expires_at, seq", (now,),
             ).fetchall()
             for room_id, seq, kind in due:
+                if kind == "miss":
+                    # Keep only the last timestamp and sequence after automatic
+                    # expiry, never the body. Manual recalls do not enter this table.
+                    db.execute("""INSERT INTO last_expired_miss(member_id,seq,at)
+                                  SELECT sender_id,seq,at FROM messages WHERE room_id=? AND seq=?
+                                  ON CONFLICT(member_id) DO UPDATE SET seq=excluded.seq,at=excluded.at
+                                  WHERE excluded.seq>last_expired_miss.seq""", (room_id, seq))
                 self.remove_message_content(db, room_id, seq, kind)
             deadline = db.execute("SELECT MIN(quick_expires_at) FROM messages WHERE quick_expires_at IS NOT NULL").fetchone()[0]
         if due:
@@ -1201,6 +1331,25 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(404, "not_found")
         path = path[len(API_ROOT):]
         store = self.server.store
+        if path in ("/widget/cards", "/widget/feed/cards"):
+            if self.command != "GET":
+                raise ApiError(405, "method_not_allowed")
+            if route.query and not re.fullmatch(r"known=[a-f0-9]{64}", route.query):
+                raise ApiError(400, "invalid_request")
+            known = route.query[6:] or None
+            if path == "/widget/feed/cards":
+                return store.widget_feed(self.bearer(), cards=True, known=known)
+            return store.widget_snapshot(self.member(), cards=True, known=known)
+        if path == "/widget/cover":
+            if route.query:
+                raise ApiError(400, "invalid_request")
+            if self.command == "GET":
+                return store.read_widget_cover(self.member())
+            if self.command != "POST":
+                raise ApiError(405, "method_not_allowed")
+            # Mobile JSON encoders can escape every slash in a base64 payload.
+            # The decoded JPEG is independently bounded by WIDGET_COVER_LIMIT.
+            return store.widget_cover(self.member(), self.read_json(8 * WIDGET_COVER_LIMIT // 3 + 256))
         if path in ("/widget/feed", "/widget/devices", "/widget/link", "/widget/unlink"):
             if route.query:
                 raise ApiError(400, "invalid_request")

@@ -91,6 +91,22 @@ let mealConfirmation;
 let mealSource;
 let mealMutation = false;
 let chatPosition = 0;
+const settingsScroll = document.querySelector('.settings-scroll');
+const bookmark = 'heart-note-settings-scroll';
+let coverGeneration = 0;
+let coverBusy = false;
+function rememberSettings() {
+  if (currentTab !== 'settings' || !settingsScroll.clientHeight) return;
+  const end = settingsScroll.scrollHeight - settingsScroll.clientHeight;
+  const top = Math.max(0, settingsScroll.scrollTop);
+  try { localStorage.setItem(bookmark, end > 0 && top >= end - 2 ? '-1' : String(top)); } catch {}
+}
+function restoreSettings() {
+  let y = 0;
+  try { y = Number(localStorage.getItem(bookmark)) || 0; } catch {}
+  settingsScroll.scrollTop = y < 0 ? settingsScroll.scrollHeight : y;
+}
+window.addEventListener('pagehide', rememberSettings);
 let nativeKeyboard = false;
 let nativeHeight;
 const voiceMimes = new Set(['audio/mp4', 'audio/webm', 'audio/ogg']);
@@ -282,12 +298,18 @@ async function selectTab(tab) {
   if (currentTab === 'home' && window.heartHomeMayLeave && !await window.heartHomeMayLeave()) return;
   if (currentTab === 'chat') {
     chatPosition = viewport.scrollTop;
+    viewport.parentElement.querySelectorAll('.shatter-effect').forEach(effect => effect.remove());
     note.blur();
     stopRecording(true);
   }
+  if (currentTab === 'settings') rememberSettings();
   currentTab = tab;
   showTab(tab);
-  if (tab === 'settings') updateAnniversary();
+  if (tab === 'settings') {
+    updateAnniversary();
+    restoreSettings();
+    void reloadCover();
+  }
   if (tab !== 'album') stopPhotoPane();
   if (tab === 'chat') {
     if (keepFollowing) scrollLatest();
@@ -550,10 +572,10 @@ async function identifyPhoto(file) {
   return '';
 }
 
-async function preparePhoto(file, { limit = photoLimit, wallpaper: local = false } = {}) {
+async function preparePhoto(file, { limit = photoLimit, wallpaper: local = false, cover = false } = {}) {
   if (!file.size) throw new Error('invalid_photo');
   const actualType = await identifyPhoto(file);
-  if (!local && actualType && file.size <= limit) {
+  if (!local && !cover && actualType && file.size <= limit) {
     return file.type === actualType ? file : new Blob([file], { type: actualType });
   }
   const objectUrl = URL.createObjectURL(file);
@@ -565,7 +587,7 @@ async function preparePhoto(file, { limit = photoLimit, wallpaper: local = false
       image.src = objectUrl;
     });
     const canvas = document.createElement('canvas');
-    const dimensions = local ? [1440, 1080, 768, 480] : [2048, 1536, 1024, 640];
+    const dimensions = cover ? [896, 720, 576, 440, 320] : local ? [1440, 1080, 768, 480] : [2048, 1536, 1024, 640];
     for (const dimension of dimensions) {
       const scale = Math.min(1, dimension / Math.max(image.naturalWidth, image.naturalHeight));
       canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
@@ -579,6 +601,43 @@ async function preparePhoto(file, { limit = photoLimit, wallpaper: local = false
     }
     throw new Error('photo_too_large');
   } finally { URL.revokeObjectURL(objectUrl); }
+}
+
+function showCover(jpeg) {
+  const picture = $('cover-view');
+  if (jpeg) picture.src = 'data:image/jpeg;base64,' + jpeg;
+  else picture.removeAttribute('src');
+  picture.hidden = $('cover-remove').hidden = !jpeg;
+  $('cover-choose').textContent = jpeg ? '更换照片' : '选择照片';
+}
+
+async function reloadCover() {
+  if (coverBusy) return;
+  const version = ++coverGeneration;
+  try {
+    const result = await api('/widget/cover');
+    if (version === coverGeneration) showCover(result.jpeg);
+  } catch {
+    // A transient read error should leave any previous preview untouched.
+  }
+}
+
+async function writeCover(file) {
+  if (coverBusy || !paired) return;
+  const version = ++coverGeneration, session = token;
+  coverBusy = $('cover-remove').disabled = $('cover-choose').disabled = true;
+  try {
+    const jpeg = file ? await toBase64(await preparePhoto(file, { limit: 150 * 1024, cover: true })) : null;
+    if (version !== coverGeneration) return;
+    await api('/widget/cover', { session, data: { jpeg }, timeout: 30000 });
+    if (version !== coverGeneration) return;
+    showCover(jpeg);
+    flash(file ? '合照已保存，桌面刷新后就能看见。' : '已移除两个人的合照。');
+  } catch {
+    if (version === coverGeneration) flash('合照没有更新，请检查网络或换一张照片。', true);
+  } finally {
+    if (version === coverGeneration) coverBusy = $('cover-remove').disabled = $('cover-choose').disabled = false;
+  }
 }
 
 async function saveWallpaper(file) {
@@ -1570,31 +1629,47 @@ function normalizeMessage(message) {
 function shatterMessage(seq) {
   if (currentTab !== 'chat' || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const bubble = findMessage(seq)?.querySelector('.bubble');
-  if (!bubble) return;
+  const host = viewport.parentElement;
+  if (!bubble || !host?.offsetWidth || !host.offsetHeight) return;
   const rect = bubble.getBoundingClientRect();
   const frame = viewport.getBoundingClientRect();
-  if (rect.bottom <= frame.top || rect.top >= frame.bottom) return;
+  const bounds = host.getBoundingClientRect();
+  // A scroll, soft keyboard or visual viewport offset can move the thread.
+  // Keep particles in the non-scrolling layer that clips the conversation.
+  const scaleX = bounds.width / host.offsetWidth, scaleY = bounds.height / host.offsetHeight;
+  const x0 = Math.max(frame.left, rect.left), x1 = Math.min(frame.right, rect.right);
+  const y0 = Math.max(frame.top, rect.top), y1 = Math.min(frame.bottom, rect.bottom);
+  if (x1 <= x0 || y1 <= y0 || scaleX <= 0 || scaleY <= 0) return;
   const effect = document.createElement('div');
   effect.className = 'shatter-effect';
   effect.setAttribute('aria-hidden', 'true');
-  Object.assign(effect.style, { left: rect.left + 'px', top: rect.top + 'px', width: rect.width + 'px', height: rect.height + 'px' });
-  for (let index = 0; index < 48; index++) {
+  const width = (x1 - x0) / scaleX, height = (y1 - y0) / scaleY;
+  Object.assign(effect.style, {
+    left: ((x0 - bounds.left) / scaleX - host.clientLeft) + 'px',
+    top: ((y0 - bounds.top) / scaleY - host.clientTop) + 'px',
+    width: width + 'px', height: height + 'px'
+  });
+  const count = Math.min(156, Math.max(24, Math.floor(width * height / 140)));
+  for (let index = 0; index < count; index++) {
     const shard = document.createElement('i');
-    const x = ((index * 17) % 49) / 48;
-    const y = ((index * 23) % 49) / 48;
-    const spread = 22 + index % 7 * 7;
+    const x = ((index * 755 + 43) % 1000) / 1000;
+    const y = ((index * 569 + 17) % 1000) / 1000;
+    const spread = 18 + index % 7 * 6;
     Object.assign(shard.style, { left: x * 100 + '%', top: y * 100 + '%' });
     shard.style.setProperty('--dx', (x - 0.5) * spread + 'px');
-    shard.style.setProperty('--dy', (y - 0.58) * spread + 'px');
+    shard.style.setProperty('--dy', (y - 0.64) * spread + 7 + 'px');
     effect.append(shard);
   }
-  document.body.append(effect);
+  host.append(effect);
   setTimeout(() => effect.remove(), 500);
 }
 
-function retractLocal(sequences) {
-  for (const seq of sequences) {
-    if (!retracted.has(seq)) shatterMessage(seq);
+function retractLocal(sequences, refresh = true) {
+  const changes = [...new Set(sequences)].filter(seq => !retracted.has(seq));
+  if (!changes.length) return;
+  // Measure the whole batch before removing quotes or changing the composer.
+  changes.forEach(shatterMessage);
+  for (const seq of changes) {
     retracted.add(seq);
     const message = allMessages.get(seq);
     if (message?.photo) discardPhoto(message.photo.url);
@@ -1605,7 +1680,7 @@ function retractLocal(sequences) {
     }
   }
   for (const [seq, message] of allMessages) allMessages.set(seq, normalizeMessage(message));
-  if (allMessages.size) displayMessages([], { refresh: true });
+  if (refresh && allMessages.size) displayMessages([], { refresh: true });
 }
 
 async function syncRetractions() {
@@ -1650,7 +1725,7 @@ async function retractMessage() {
   try {
     const { message } = await api('/messages/retract', { data: { seq }, session });
     if (session !== token) return;
-    retractLocal([seq]);
+    retractLocal([seq], false);
     displayMessages([message]);
     vibration('select');
   } catch (error) {
@@ -1681,6 +1756,8 @@ function restoreAnchor(anchor, previous) {
 
 function displayMessages(newMessages, { older = false, initial = false, available, refresh = false } = {}) {
   if (!newMessages.length && available === undefined && !refresh) return;
+  const deleted = newMessages.filter(m => m.kind === 'retracted' && allMessages.has(m.seq)).map(m => m.seq);
+  if (deleted.length) retractLocal(deleted, false);
   const visible = currentTab === 'chat';
   const follow = visible && !older && (initial || nearEnd());
   const anchor = visible && !follow ? scrollAnchor() : null;
@@ -1765,6 +1842,8 @@ function showWelcome() {
 }
 
 function expireSession() {
+  ++coverGeneration;
+  showCover(null);
   token = '';
   saveToken(token);
   writeDraft(null);
@@ -1774,6 +1853,9 @@ function expireSession() {
 
 function openInbox(newToken, newInvite = '', restoreDraft = false) {
   stopWatching();
+  ++coverGeneration;
+  coverBusy = $('cover-remove').disabled = $('cover-choose').disabled = false;
+  showCover(null);
   token = newToken;
   memberRole = undefined;
   saveToken(token);
@@ -2401,14 +2483,19 @@ $('wallpaper-color').addEventListener('change', (event) => {
   writeSettings();
   applySettings();
 });
-$('notify-enable').addEventListener('click', () => {
-  window.dispatchEvent(new Event('heart-note-enable-notifications'));
+$('cover-choose').addEventListener('click', () => $('cover-file').click());
+$('cover-file').addEventListener('change', event => {
+  const file = event.target.files?.[0];
+  event.target.value = '';
+  if (file) void writeCover(file);
+});
+$('cover-remove').addEventListener('click', () => {
+  if (window.confirm('从两个人的纪念日卡片移除这张照片？')) void writeCover(null);
 });
 window.addEventListener('heart-note-photo-save-result', (event) => {
   flash(event.detail?.ok ? '照片已存到相册。' : event.detail?.message || '照片保存失败，请重试。');
 });
 window.addEventListener('heart-note-notification-status', (event) => {
-  if (event.detail?.label) $('notify-enable').textContent = event.detail.label;
   if (event.detail?.message) flash(event.detail.message, true);
 });
 window.addEventListener('heart-home-meal', () => {

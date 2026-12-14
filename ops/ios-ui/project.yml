@@ -33,6 +33,7 @@ targets:
     platform: iOS
     sources:
       - path: sim-source/HeartWidgetSnapshot.swift
+      - path: sim-source/HeartChinaMap.swift
       - path: sim-source/Widgets
         excludes: ["Info.plist", "*.entitlements"]
     settings:

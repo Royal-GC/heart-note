@@ -37,9 +37,9 @@ async function run(instant,entry,parameter,size='small'){
   for (const invalid of ['2026-02-31','12-20','2027-01-01','toString','javascript:bad']) {
     assert((await run(at,'',invalid)).lines.includes('请检查日期'));
   }
-  assert.equal((await run(at,'','吃饭打卡')).url,'heartnote://meals');
+  assert.equal((await run(at,'','对方位置')).url,'heartnote://location');
   assert.equal((await run(at,'','小家')).url,'heartnote://home');
   assert.deepEqual((await run(at,'','2022-11-12','medium')).links,[
-    'heartnote://anniversary','heartnote://home','heartnote://meals']);
+    'heartnote://anniversary','heartnote://home','heartnote://location']);
   console.log('PASS offline day count, Shanghai date boundary, leap day, invalid dates, shortcuts and medium links');
 })().catch(err=>{console.error(err);process.exitCode=1;});

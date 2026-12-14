@@ -145,6 +145,16 @@
               <input type="date" id="date-input" required>
               <button type="submit" id="date-save" class="secondary">保存</button>
             </form>
+            <div class="anniversary-cover">
+              <img id="cover-view" width="68" height="72" alt="两个人的纪念日合照" hidden>
+              <div>
+                <h3>纪念日合照</h3>
+                <button class="secondary" id="cover-choose" type="button">选择照片</button>
+                <input hidden type="file" accept="image/*" id="cover-file">
+                <button class="secondary" type="button" id="cover-remove" hidden>移除</button>
+              </div>
+            </div>
+            <p class="date-caption">两个人的桌面大卡共用这张照片，双方都能更换或移除。</p>
           </section>
           <section class="paper settings-group" aria-labelledby="appearance-title">
             <h3 id="appearance-title">聊天外观</h3>
@@ -158,10 +168,10 @@
             <label class="setting-check"><input type="checkbox" id="metadata-setting" checked> 显示时间和已读状态</label>
           </section>
           <section class="paper settings-group" aria-labelledby="alerts-title">
-            <h3 id="alerts-title">通知与反馈</h3>
+            <h3 id="alerts-title">操作反馈</h3>
             <label class="setting-check"><input type="checkbox" id="haptics-setting" checked> 触感反馈</label>
-            <button type="button" id="notify-enable" class="secondary">开启消息通知</button>
           </section>
+          <footer class="settings-version">心上铃 · v2.13.0</footer>
         </div>
       </section>
 

@@ -146,7 +146,7 @@ struct NativeAPI: Sendable {
         if !token.isEmpty { req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let payload = payload {
             req.httpMethod = "POST"
-            req.httpBody = try JSONSerialization.data(withJSONObject: payload)
+            req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
         let (body, response) = try await Self.session.data(for: req)
@@ -236,10 +236,15 @@ private func caption(_ kind: String, _ text: String) -> String {
     }
 }
 
-private struct ChatRowFrames: PreferenceKey {
-    static let defaultValue: [Int: CGRect] = [:]
+private struct ChatBubbleBounds: Equatable {
+    let rect: CGRect
+    let canMarkRead: Bool
+}
 
-    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) {
+private struct ChatRowFrames: PreferenceKey {
+    static let defaultValue: [Int: ChatBubbleBounds] = [:]
+
+    static func reduce(value: inout [Int: ChatBubbleBounds], nextValue: () -> [Int: ChatBubbleBounds]) {
         value.merge(nextValue(), uniquingKeysWith: { _, current in current })
     }
 }
@@ -250,6 +255,7 @@ private struct ChatRowFrames: PreferenceKey {
     @Published var paired = false
     @Published var messages: [NativeMessage] = []
     @Published var revoked = Set<Int>()
+    let shatters = ChatShatters()
     @Published var heardVoice = Set<Int>()
     @Published var roomState: NativeState?
     @Published var hasOlder = false
@@ -266,6 +272,7 @@ private struct ChatRowFrames: PreferenceKey {
     private var retractionVersion = 0
     private var active = true
     private var retry: (String, String)?
+    @Published private(set) var cards: HeartWidgetSnapshot?
     private var widgetRefresh: Task<Void, Never>?
     private var widgetGeneration = 0
     private var lastWidgetRead = Date.distantPast
@@ -295,6 +302,7 @@ private struct ChatRowFrames: PreferenceKey {
         token = stored
         paired = false
         quickRetries.removeAll()
+        shatters.detach()
         messages = []; revoked = []; heardVoice = []; roomState = nil
         cursor = 0; retractionVersion = 0; visibleRead = 0; nextRead = 0
         begin()
@@ -313,12 +321,9 @@ private struct ChatRowFrames: PreferenceKey {
 
     func refreshWidgets(force: Bool = false) {
         guard active, paired, !token.isEmpty else { return }
-        guard HeartWidgetSnapshotStore.canShare else {
-            // WidgetKit budgets automatic reloads. Request new timelines on writes
-            // and foreground transitions, never on every long-poll heartbeat.
-            if force { WidgetCenter.shared.reloadAllTimelines() }
-            return
-        }
+        // The shared cover preview must also work after third-party signing.
+        // The extension always keeps its own restricted credential.
+        if !HeartWidgetSnapshotStore.canShare && force { WidgetCenter.shared.reloadAllTimelines() }
         if !force && (widgetRefresh != nil || Date().timeIntervalSince(lastWidgetRead) < 60) { return }
         widgetRefresh?.cancel()
         widgetGeneration += 1
@@ -326,10 +331,17 @@ private struct ChatRowFrames: PreferenceKey {
         let connection = api
         widgetRefresh = Task {
             defer { if widgetGeneration == generation { widgetRefresh = nil } }
-            guard let snapshot: HeartWidgetSnapshot = try? await connection.json("/widget"),
+            let previous = cards
+            let path = "/widget/cards" + (previous?.knownCoverQuery ?? "")
+            guard let value: HeartWidgetSnapshot = try? await connection.json(path),
                   !Task.isCancelled, token == connection.token, paired, active else { return }
+            let snapshot = value.reusingCover(previous)
             lastWidgetRead = Date()
-            if HeartWidgetSnapshotStore.write(snapshot) { WidgetCenter.shared.reloadAllTimelines() }
+            let changed = snapshot != previous
+            if changed { cards = snapshot }
+            if HeartWidgetSnapshotStore.write(snapshot) || (changed && !force && !HeartWidgetSnapshotStore.canShare) {
+                WidgetCenter.shared.reloadAllTimelines()
+            }
         }
     }
 
@@ -337,6 +349,7 @@ private struct ChatRowFrames: PreferenceKey {
         widgetRefresh?.cancel()
         widgetRefresh = nil
         lastWidgetRead = .distantPast
+        cards = nil
         if HeartWidgetSnapshotStore.clear() { WidgetCenter.shared.reloadAllTimelines() }
     }
 
@@ -402,8 +415,10 @@ private struct ChatRowFrames: PreferenceKey {
 
     func retract(_ item: NativeMessage) async {
         do {
-            let response: NativeMessageWrite = try await api.json("/messages/retract", ["seq": item.seq])
-            applyRetractions([item.seq], connection: api)
+            let connection = api
+            let response: NativeMessageWrite = try await connection.json("/messages/retract", ["seq": item.seq])
+            guard token == connection.token else { return }
+            applyRetractions([item.seq], connection: connection)
             merge([response.message])
         } catch { status = error.localizedDescription }
     }
@@ -490,7 +505,10 @@ private struct ChatRowFrames: PreferenceKey {
                     if let latest = fresh.last { HeartMessageAlerts.shared.enqueue(latest.seq, count: fresh.count) }
                 }
                 scheduleRead()
-                refreshWidgets()
+                let newHeart = !needsHistory && result.messages.contains {
+                    !$0.mine && ($0.kind == "miss" || ($0.kind == "note" && $0.text == "想你了"))
+                }
+                refreshWidgets(force: newHeart)
                 while retractionVersion < (result.state.retractionVersion ?? 0) {
                     let history: NativeRetractions = try await connection.json("/retractions?after=\(retractionVersion)")
                     guard !Task.isCancelled else { return }
@@ -524,21 +542,24 @@ private struct ChatRowFrames: PreferenceKey {
     private func applyRetractions(_ sequences: [Int], connection: NativeAPI) {
         let changed = Set(sequences).subtracting(revoked)
         guard !changed.isEmpty else { return }
+        // Snapshot the visible bubbles before the list removes or reflows any row.
+        // A local response and the long poll may report the same sequence.
         for item in messages where changed.contains(item.seq) {
+            if active && item.kind != "retracted" { shatters.emit(item.seq, mine: item.mine) }
             if let photo = item.photo { forgetNativePhoto(photo.url, token: connection.token) }
         }
-        withAnimation(.easeOut(duration: 0.48)) { revoked.formUnion(changed) }
+        if messages.contains(where: {
+            changed.contains($0.seq) && !$0.mine && ($0.kind == "miss" || ($0.kind == "note" && $0.text == "想你了"))
+        }) { refreshWidgets(force: true) }
+        revoked.formUnion(changed)
     }
 
     private func merge(_ arrived: [NativeMessage]) {
         guard !arrived.isEmpty else { return }
         var bySequence = Dictionary(uniqueKeysWithValues: messages.map { ($0.seq, $0) })
-        for message in arrived {
-            if message.kind == "retracted", let photo = bySequence[message.seq]?.photo {
-                forgetNativePhoto(photo.url, token: token)
-            }
-            bySequence[message.seq] = message
-        }
+        let removals = arrived.filter { $0.kind == "retracted" && bySequence[$0.seq] != nil }.map(\.seq)
+        if !removals.isEmpty { applyRetractions(removals, connection: api) }
+        for message in arrived { bySequence[message.seq] = message }
         messages = bySequence.values.sorted { $0.seq < $1.seq }
     }
 
@@ -572,7 +593,10 @@ struct HeartNativeRoot: View {
     @State private var inviteCode = ""
     @State private var lastMiss: Date?
     @State private var sendingMiss = false
-    @State private var messageNotificationSettings: UNNotificationSettings?
+    @StateObject private var settingsBookmark = SettingsBookmark()
+    @State private var savingCover = false
+    @State private var removeCover = false
+    @State private var coverNotice = ""
     @State private var voiceDraft: (bytes: Data, duration: Int)?
     @State private var voiceMode = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -597,7 +621,7 @@ struct HeartNativeRoot: View {
         }
     }
     private enum PhotoTab { case meals, vault }
-    private enum Destination { case chat, wallpaper, vault, meal(String, String?, String) }
+    private enum Destination { case chat, wallpaper, cover, vault, meal(String, String?, String) }
     private struct PickRequest: Identifiable {
         let id = UUID()
         let destination: Destination
@@ -638,12 +662,13 @@ struct HeartNativeRoot: View {
         .onAppear {
             location.configure(token: model.paired ? model.token : "", active: phase == .active)
             openWidget(lifecycle.widgetLink)
-            if lifecycle.pendingDevice != nil { tab = .settings }
+            if lifecycle.pendingDevice != nil { settingsBookmark.jump(bottom: true); tab = .settings }
             updateMessageAlerts(requestPermission: true)
         }
         .onChange(of: lifecycle.pendingDevice) { device in
             if device != nil {
                 composing = false; audio.cancel(); preview = nil; selected = nil; removal = nil
+                settingsBookmark.jump(bottom: true)
                 tab = .settings
             }
         }
@@ -686,8 +711,9 @@ struct HeartNativeRoot: View {
         guard let link = link else { return }
         composing = false; audio.cancel(); preview = nil; selected = nil; removal = nil
         switch link.destination {
-        case .anniversary: tab = .settings
-        case .meals: tab = .photos; photoTab = .meals; mealPresentation += 1
+        case .anniversary: settingsBookmark.jump(bottom: false); tab = .settings
+        case .miss: tab = .chat
+        case .location: tab = .location
         case .home: tab = .home
         }
     }
@@ -828,14 +854,8 @@ struct HeartNativeRoot: View {
                 Text("还没有消息").font(.subheadline).foregroundColor(ink.opacity(0.65)).padding(30)
             }
             ForEach(visible, id: \.seq) { item in
-                bubble(item, photoWidth: min(216, max(1, width - 90))).id(item.seq).background {
-                    if !item.mine && item.kind != "voice" {
-                        GeometryReader { row in
-                            Color.clear.preference(key: ChatRowFrames.self, value: [item.seq: row.frame(in: .named("chatViewport"))])
-                        }
-                    }
-                }.transition(reduceMotion ? .identity : .asymmetric(insertion: .identity,
-                                                                   removal: ShatterMessage.transition(mine: item.mine)))
+                bubble(item, photoWidth: min(216, max(1, width - 90))).id(item.seq)
+                    .transition(.identity)
             }
         }.padding(12)
     }
@@ -867,8 +887,16 @@ struct HeartNativeRoot: View {
                 }
                 .coordinateSpace(name: "chatViewport")
                 .onPreferenceChange(ChatRowFrames.self) { rows in
+                    model.shatters.frames = rows
                     markVisibleChatRows(rows, viewport: viewport.size)
                 }
+                .overlay {
+                    if !reduceMotion && phase == .active {
+                        ChatShatterLayer(store: model.shatters)
+                            .allowsHitTesting(false).accessibilityHidden(true).clipped()
+                    }
+                }
+                .onDisappear { model.shatters.detach() }
                 .onAppear {
                     chatScroll.jumpToLatest()
                     proxy.scrollTo("bottom", anchor: .bottom)
@@ -882,11 +910,12 @@ struct HeartNativeRoot: View {
         }
     }
 
-    private func markVisibleChatRows(_ rows: [Int: CGRect], viewport: CGSize) {
+    private func markVisibleChatRows(_ rows: [Int: ChatBubbleBounds], viewport: CGSize) {
         guard tab == .chat, phase == .active else { return }
         let visible = CGRect(origin: .zero, size: viewport)
         var latest = 0
-        for (seq, frame) in rows {
+        for (seq, bounds) in rows where bounds.canMarkRead {
+            let frame = bounds.rect
             let overlap = visible.intersection(frame)
             if frame.height > 0 && !overlap.isNull && overlap.height >= min(64, frame.height / 2) { latest = max(latest, seq) }
         }
@@ -972,6 +1001,16 @@ struct HeartNativeRoot: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 16).strokeBorder(shortcut != nil ? shortcutBorder : outgoing ? berry : outlineColor)
                     .allowsHitTesting(false)
+            }
+            .background {
+                // This view includes the bubble padding, quote and timestamp.
+                // The outside alignment spacer must never contribute pixels.
+                GeometryReader { bubble in
+                    Color.clear.preference(key: ChatRowFrames.self, value: [
+                        item.seq: ChatBubbleBounds(rect: bubble.frame(in: .named("chatViewport")),
+                                                   canMarkRead: !item.mine && item.kind != "voice")
+                    ])
+                }
             }
             .contextMenu {
                 if !revoked {
@@ -1199,12 +1238,16 @@ struct HeartNativeRoot: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     anniversaryCard
-                    WidgetHealth(anniversary: model.roomState?.anniversary, api: model.api, pending: $lifecycle.pendingDevice) { model.refreshWidgets(force: true) }
                     HeartLocationSettings(model: location)
                     chatAppearance
-                    reminders
+                    WidgetHealth(anniversary: model.roomState?.anniversary, api: model.api, pending: $lifecycle.pendingDevice) { model.refreshWidgets(force: true) }
+                    Text("心上铃  ·  v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")  (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
+                        .font(.footnote.monospacedDigit()).foregroundColor(muted)
+                        .frame(maxWidth: .infinity).padding(.vertical, 9)
+                        .accessibilityIdentifier("settings.version")
                 }.padding(.horizontal, 14).padding(.top, 6).padding(.bottom, 8)
-            }
+                    .background(SettingsScrollAnchor(memory: settingsBookmark))
+            }.onAppear { model.refreshWidgets() }
         }
     }
 
@@ -1276,6 +1319,8 @@ struct HeartNativeRoot: View {
                 } label: { Label(current == nil ? "设置纪念日" : "修改纪念日", systemImage: "pencil") }
                 .buttonStyle(.bordered)
             }
+            Divider()
+            coverControl
         }
         .padding(18).frame(maxWidth: .infinity, alignment: .leading)
         .background(LinearGradient(colors: [blush, card, lavender], startPoint: .topLeading, endPoint: .bottomTrailing),
@@ -1283,38 +1328,61 @@ struct HeartNativeRoot: View {
         .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(berry.opacity(0.15)) }
     }
 
-    private var reminders: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 7) { HeartGlyph(name: "bell"); Text("消息提醒").font(.headline) }
-            if let settings = messageNotificationSettings {
-                Text(messageNotificationStatus(settings)).font(.footnote).foregroundColor(muted)
+    private var coverControl: some View {
+        let image = model.cards?.coverJPEG.flatMap { UIImage(data: $0) }
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 13).fill(blush)
+                    if let image = image { Image(uiImage: image).resizable().scaledToFill() }
+                    else { Image(systemName: "photo.on.rectangle.angled").font(.title2).foregroundColor(berry) }
+                }.frame(width: 72, height: 78).clipShape(RoundedRectangle(cornerRadius: 13))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("纪念日合照").font(.subheadline.bold())
+                    HStack {
+                        Button(image == nil ? "选择照片" : "更换照片") { openPicker(.cover, camera: false) }
+                            .buttonStyle(.bordered).accessibilityIdentifier("cover.choose")
+                        if image != nil {
+                            Button("移除", role: .destructive) { removeCover = true }
+                                .accessibilityIdentifier("cover.remove")
+                        }
+                        if savingCover { ProgressView() }
+                    }.font(.subheadline)
+                }.disabled(savingCover)
             }
-            Button {
-                Task {
-                    await HeartMessageAlerts.shared.authorize(manual: true)
-                    messageNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
-                }
-            } label: {
-                Text(messageNotificationSettings?.authorizationStatus == .notDetermined ? "开启 iPhone 消息提醒" : "管理 iPhone 通知")
-            }.buttonStyle(.bordered)
-        }.task(id: phase) {
-            messageNotificationSettings = await UNUserNotificationCenter.current().notificationSettings()
-        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(card, in: RoundedRectangle(cornerRadius: 18))
-            .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(outlineColor) }
+            Text("中号和大号纪念日卡片共用这张照片。两个人都能更换或移除。")
+                .font(.footnote).foregroundColor(muted).fixedSize(horizontal: false, vertical: true)
+            if !coverNotice.isEmpty { Text(coverNotice).font(.footnote).foregroundColor(berry) }
+        }
+        .confirmationDialog("从两个人的纪念日卡片移除这张照片？", isPresented: $removeCover, titleVisibility: .visible) {
+            Button("移除合照", role: .destructive) { Task { await saveCover(nil) } }
+            Button("取消", role: .cancel) {}
+        }
     }
 
-    private func messageNotificationStatus(_ settings: UNNotificationSettings) -> String {
-        switch settings.authorizationStatus {
-        case .authorized, .ephemeral:
-            if settings.alertSetting == .enabled && settings.alertStyle != .none &&
-               settings.soundSetting == .enabled && settings.badgeSetting == .enabled {
-                return "横幅、声音和桌面角标已开启。"
+    private func saveCover(_ bytes: Data?) async {
+        guard !savingCover else { return }
+        let connection = model.api
+        savingCover = true
+        coverNotice = ""
+        defer { savingCover = false }
+        var payload: [String: Any] = ["jpeg": NSNull()]
+        if let bytes = bytes {
+            guard let image = UIImage(data: bytes), let jpeg = coverJPEG(image) else {
+                coverNotice = "这张照片没能处理，请换一张。"
+                return
             }
-            return "可在系统通知设置中开启横幅、声音和桌面角标。"
-        case .denied: return "系统已关闭通知，可在 iPhone 的通知设置中开启。"
-        case .provisional: return "系统当前为安静递送，可在通知设置中开启横幅和声音。"
-        default: return "此 iPhone 尚未授权消息通知。"
+            payload["jpeg"] = jpeg.base64EncodedString()
+        }
+        do {
+            struct Response: Decodable { let hasCover: Bool }
+            let result: Response = try await connection.json("/widget/cover", payload)
+            guard connection.token == model.token else { return }
+            coverNotice = result.hasCover ? "合照已保存，桌面刷新后就能看见。" : "已移除两个人的合照。"
+            model.refreshWidgets(force: true)
+        } catch {
+            if connection.token == model.token { coverNotice = "合照没有更新，请检查网络后重试。" }
         }
     }
 
@@ -1343,6 +1411,7 @@ struct HeartNativeRoot: View {
             do {
                 switch destination {
                 case .chat: if await model.send(reply: quoted?.seq, data: bytes) { quoted = nil }
+                case .cover: await saveCover(bytes)
                 case .wallpaper:
                     try bytes.write(to: wallpaperURL(), options: [.atomic, .completeFileProtection])
                     wallpaper = "photo"; wallPhoto = UIImage(data: bytes)
@@ -1398,6 +1467,25 @@ struct HeartNativeRoot: View {
 }
 
 private struct NativeImage: Identifiable { let id = UUID(); let image: UIImage }
+
+private func coverJPEG(_ image: UIImage) -> Data? {
+    // Re-rendering applies orientation and strips any camera location metadata.
+    let maximum = max(image.size.width, image.size.height)
+    guard maximum > 0 else { return nil }
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1; format.opaque = true
+    for edge in [CGFloat(896), 720, 576, 440, 320] {
+        let scale = min(1, edge / maximum)
+        let size = CGSize(width: max(1, round(image.size.width * scale)), height: max(1, round(image.size.height * scale)))
+        let jpeg = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.78) { renderer in
+            UIColor.white.setFill()
+            renderer.fill(CGRect(origin: .zero, size: size))
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        if jpeg.count <= 150 * 1024 { return jpeg }
+    }
+    return nil
+}
 
 private func normalizedJPEG(_ image: UIImage) -> Data? {
     let maximum = max(image.size.width, image.size.height)
@@ -1683,40 +1771,71 @@ private struct NativeHomeScreen: View {
     }
 }
 
-private struct ShatterMessage: AnimatableModifier {
-    var progress: Double
-    let mine: Bool
+/// The overlay is fixed to the scroll viewport, not the disappearing row. It
+/// holds only geometry and colour. It never snapshots message contents.
+private final class ChatShatters: ObservableObject {
+    struct Burst {
+        let frame: CGRect
+        let mine: Bool
+        let start: TimeInterval
+    }
+    static let lifetime: TimeInterval = 0.48
+    var frames: [Int: ChatBubbleBounds] = [:]
+    @Published private(set) var bursts: [Burst] = []
 
-    var animatableData: Double {
-        get { progress }
-        set { progress = newValue }
+    func detach() {
+        frames.removeAll()
+        if !bursts.isEmpty { bursts = [] }
     }
 
-    static func transition(mine: Bool) -> AnyTransition {
-        .modifier(active: Self(progress: 1, mine: mine), identity: Self(progress: 0, mine: mine))
+    func emit(_ seq: Int, mine: Bool) {
+        guard !UIAccessibility.isReduceMotionEnabled,
+              let frame = frames.removeValue(forKey: seq)?.rect, !frame.isEmpty,
+              frame.minX.isFinite, frame.minY.isFinite, frame.width.isFinite, frame.height.isFinite else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        bursts.append(Burst(frame: frame, mine: mine, start: now))
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.lifetime) { [weak self] in
+            self?.bursts.removeAll { $0.start <= now }
+        }
     }
+}
 
-    func body(content: Content) -> some View {
-        content.opacity(max(0, 1 - progress * 2.6)).overlay {
-            Canvas { context, size in
-                guard progress > 0, progress < 1 else { return }
-                let width = Double(size.width)
-                let height = Double(size.height)
-                let span = min(180, width * 0.55)
-                let origin = mine ? width - span : 0
-                let tint = mine ? berry : lavender
-                for index in 0..<52 {
-                    let column = Double((index * 17) % 53) / 52
-                    let row = Double((index * 23) % 53) / 52
-                    let spread = 18 + Double(index % 7) * 6
-                    let x = origin + column * span + (column - 0.5) * spread * progress
-                    let y = (0.14 + row * 0.72) * height + (row - 0.58) * spread * progress
-                    let length = 2 + Double(index % 4) * 0.85
-                    let shard = CGRect(x: x, y: y, width: length, height: max(1, length * 0.58))
-                    context.fill(Path(roundedRect: shard, cornerRadius: 0.7),
-                                 with: .color(tint.opacity(sin(progress * Double.pi) * (0.6 + row * 0.4))))
+private struct ChatShatterLayer: View {
+    @ObservedObject var store: ChatShatters
+
+    var body: some View {
+        if !store.bursts.isEmpty {
+            TimelineView(.animation) { _ in
+                let now = ProcessInfo.processInfo.systemUptime
+                let bursts = store.bursts
+                Canvas { context, size in
+                    let viewport = CGRect(origin: .zero, size: size)
+                    for burst in bursts {
+                        let frame = burst.frame
+                        let visible = frame.intersection(viewport)
+                        let t = max(0, (now - burst.start) / ChatShatters.lifetime)
+                        guard t < 1, !visible.isEmpty else { continue }
+                        let move = CGFloat(t * (2 - t))
+                        let shade = burst.mine ? berry : Color(red: 0.59, green: 0.42, blue: 0.64)
+                        let count = max(24, min(156, Int(visible.width * visible.height / 140)))
+                        let shape = Path(roundedRect: frame, cornerRadius: 16)
+                        for index in 0..<count {
+                            let u = CGFloat((index * 755 + 43) % 1000) / 1000
+                            let v = CGFloat((index * 569 + 17) % 1000) / 1000
+                            let start = CGPoint(x: visible.minX + u * visible.width, y: visible.minY + v * visible.height)
+                            guard shape.contains(start) else { continue }
+                            let spread = CGFloat(18 + index % 7 * 6)
+                            let x = start.x + (u - 0.5) * spread * move
+                            let y = start.y + (v - 0.64) * spread * move + 7 * move * move
+                            let width = (2 + CGFloat(index % 4) * 0.85) * (1 - 0.54 * move)
+                            let height = max(1, width * 0.58)
+                            let rect = CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height)
+                            let alpha = (1 - t) * (0.66 + Double(v) * 0.34)
+                            context.fill(Path(roundedRect: rect, cornerRadius: 0.7), with: .color(shade.opacity(alpha)))
+                        }
+                    }
                 }
-            }.allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
     }
 }

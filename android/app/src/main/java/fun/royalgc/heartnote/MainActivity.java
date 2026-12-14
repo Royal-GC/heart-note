@@ -89,6 +89,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private static final int PICK_MEAL = 52;
     private static final int TAKE_MEAL = 53;
     private static final int SAVE_MEAL = 54;
+    private static final int PICK_COVER = 55;
+    private static final String SETTINGS_TOP = "settings-offset-v1";
     private static final int VOICE_LIMIT = 2 * 1024 * 1024;
     private static final int TAB_CHAT = 0;
     private static final int TAB_PHOTOS = 1;
@@ -166,6 +168,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     private FrameLayout pagesHost;
     private View conversationPage;
     private View settingsPage;
+    private ScrollView settingsScroll;
+    private TextView widgetInfo;
+    private TextView coverChoose, coverRemove;
+    private ImageView coverPreview;
+    private boolean changingCover, settingsReady, goToAnniversary;
+    private final SharedPreferences.OnSharedPreferenceChangeListener widgetUpdates = (preferences, key) -> {
+        if (widgetInfo != null && key != null && key.startsWith("widget-")) {
+            widgetInfo.setText(HeartWidgets.status(this));
+            showCover();
+        }
+    };
     private AlbumsPage albums;
     private HomePage homePage;
     private LocationPage locationPage;
@@ -207,6 +220,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         super.onCreate(state);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         prefs = HeartApi.settings(this);
+        prefs.registerOnSharedPreferenceChangeListener(widgetUpdates);
         token = prefs.getString(HeartApi.TOKEN, "");
         photoCache = HeartPhotoCache.from(this);
         photoCache.useSession(token);
@@ -242,12 +256,12 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
         if (getIntent().getBooleanExtra(OPEN_CHAT, false)) selectedTab = TAB_CHAT;
         String widget = HeartWidgets.destination(getIntent());
-        if (HeartWidgets.ANNIVERSARY.equals(widget)) selectedTab = TAB_SETTINGS;
-        else if (HeartWidgets.HOME.equals(widget)) selectedTab = TAB_HOME;
-        else if (HeartWidgets.MEALS.equals(widget)) {
-            selectedTab = TAB_PHOTOS;
-            albumSection = AlbumsPage.MEALS;
-        }
+        if (HeartWidgets.ANNIVERSARY.equals(widget)) {
+            selectedTab = TAB_SETTINGS;
+            goToAnniversary = true;
+        } else if (HeartWidgets.HOME.equals(widget)) selectedTab = TAB_HOME;
+        else if (HeartWidgets.LOCATION.equals(widget)) selectedTab = TAB_LOCATION;
+        else if (HeartWidgets.MISS.equals(widget)) selectedTab = TAB_CHAT;
         ensureShell();
         render();
         if ("photo".equals(prefs.getString(HeartApi.WALLPAPER_MODE, ""))) loadWallpaper();
@@ -285,11 +299,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     @Override protected void onPause() {
+        if (selectedTab == TAB_SETTINGS) rememberSettings();
         visible = false;
         resumed = false;
         screenGeneration++;
         main.removeCallbacks(refresh);
         main.removeCallbacks(refreshMeals);
+        if (paired && selectedTab == TAB_HOME) HeartWidgets.afterChange(this);
         homePage.setOpen(false);
         updateLocationActivity();
         stopTypingNow();
@@ -299,6 +315,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     }
 
     @Override protected void onDestroy() {
+        prefs.unregisterOnSharedPreferenceChangeListener(widgetUpdates);
         discardVoice();
         stopVoice();
         main.removeCallbacksAndMessages(null);
@@ -415,6 +432,18 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             LinearLayout.LayoutParams cell = new LinearLayout.LayoutParams(0, -2, 1);
             if (index > 0) cell.leftMargin = dp(5);
             if (tab == TAB_CHAT) {
+                item.setOnLongClickListener(v -> {
+                    if (!paired) return false;
+                    LinearLayout privacy = column();
+                    privacy.setPadding(dp(16), dp(4), dp(16), dp(8));
+                    add(privacy, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false,
+                            () -> BellService.refreshPrivacy(this)), 4);
+                    new AlertDialog.Builder(this).setTitle("聊天通知").setView(privacy)
+                            .setNeutralButton("系统设置", (dialog, which) -> openNotificationSettings())
+                            .setNegativeButton("完成", null)
+                            .setPositiveButton("后台收信", (dialog, which) -> notificationDialog()).show();
+                    return true;
+                });
                 FrameLayout slot = new FrameLayout(this);
                 slot.addView(item, new FrameLayout.LayoutParams(-1, -2));
                 chatBadge = style.label("", 10, Color.WHITE);
@@ -469,6 +498,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             discardVoice();
             stopVoice();
         }
+        if (paired && selectedTab == TAB_HOME && tab != TAB_HOME) HeartWidgets.afterChange(this);
+        if (selectedTab == TAB_SETTINGS && tab != TAB_SETTINGS) rememberSettings();
+        boolean enteringSettings = tab == TAB_SETTINGS && (selectedTab != tab || !settingsReady || goToAnniversary);
         selectedTab = tab;
         if (conversationPage != null) conversationPage.setVisibility(tab == TAB_CHAT ? View.VISIBLE : View.GONE);
         albums.setVisibility(tab == TAB_PHOTOS ? View.VISIBLE : View.GONE);
@@ -477,6 +509,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         locationPage.setVisibility(tab == TAB_LOCATION ? View.VISIBLE : View.GONE);
         updateLocationActivity();
         settingsPage.setVisibility(tab == TAB_SETTINGS ? View.VISIBLE : View.GONE);
+        if (enteringSettings) {
+            boolean top = goToAnniversary;
+            goToAnniversary = false;
+            settingsScroll.post(() -> {
+                if (selectedTab != TAB_SETTINGS) return;
+                int offset = top ? 0 : prefs.getInt(SETTINGS_TOP, 0);
+                settingsScroll.scrollTo(0, offset < 0 ? settingsScroll.getChildAt(0).getHeight() : offset);
+                settingsReady = true;
+            });
+            if (paired) HeartWidgets.previewCover(this, false);
+        }
         for (int index = 0; index < tabs.length; index++) {
             TextView item = tabs[index];
             boolean isSelected = tab == index;
@@ -505,12 +548,13 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         String widget = HeartWidgets.destination(intent);
-        if (HeartWidgets.ANNIVERSARY.equals(widget)) selectTab(TAB_SETTINGS);
-        else if (HeartWidgets.HOME.equals(widget)) selectTab(TAB_HOME);
-        else if (HeartWidgets.MEALS.equals(widget)) {
-            albums.openMeals();
-            selectTab(TAB_PHOTOS);
+        if (HeartWidgets.ANNIVERSARY.equals(widget)) {
+            goToAnniversary = true;
+            selectTab(TAB_SETTINGS);
         }
+        else if (HeartWidgets.HOME.equals(widget)) selectTab(TAB_HOME);
+        else if (HeartWidgets.LOCATION.equals(widget)) selectTab(TAB_LOCATION);
+        else if (HeartWidgets.MISS.equals(widget)) selectTab(TAB_CHAT);
         if (intent.getBooleanExtra(OPEN_CHAT, false)) selectTab(TAB_CHAT);
     }
 
@@ -545,7 +589,68 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         LinearLayout.LayoutParams edit = new LinearLayout.LayoutParams(-2, -2);
         edit.topMargin = dp(12);
         card.addView(anniversaryEdit, edit);
+        add(card, style.sectionTitle("纪念日合照"), 14);
+        LinearLayout cover = new LinearLayout(this);
+        cover.setGravity(Gravity.CENTER_VERTICAL);
+        coverPreview = new ImageView(this);
+        coverPreview.setClipToOutline(true);
+        coverPreview.setBackground(surface(CARD, 12, 0));
+        coverPreview.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        coverPreview.setContentDescription("我们的合照");
+        cover.addView(coverPreview, new LinearLayout.LayoutParams(dp(65), dp(69)));
+        coverChoose = button("选择照片", false, () -> openImagePicker(PICK_COVER));
+        coverRemove = button("移除", false, () -> new AlertDialog.Builder(this)
+                .setTitle("从两个人的纪念日卡片移除合照？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("移除合照", (dialog, which) -> saveCover(null)).show());
+        for (TextView control : new TextView[]{coverChoose, coverRemove}) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, control == coverChoose ? 1.45f : 1f);
+            lp.leftMargin = dp(7);
+            control.setPadding(dp(3), dp(6), dp(3), dp(6));
+            cover.addView(control, lp);
+        }
+        add(card, cover, 8);
+        add(card, label("两个人共用一张照片，任一方都可以更换或移除。", 12, MUTED), 6);
+        showCover();
         return card;
+    }
+
+    private void showCover() {
+        if (coverPreview == null) return;
+        Bitmap picture = HeartWidgets.cover(this);
+        coverPreview.setVisibility(picture == null ? View.GONE : View.VISIBLE);
+        coverPreview.setImageBitmap(picture);
+        coverChoose.setText(changingCover ? "正在同步…" : picture == null ? "选择照片" : "更换照片");
+        coverChoose.setEnabled(!changingCover);
+        coverRemove.setVisibility(picture == null ? View.GONE : View.VISIBLE);
+        coverRemove.setEnabled(!changingCover);
+    }
+
+    private void saveCover(Uri uri) {
+        if (changingCover || !paired || token.isEmpty()) return;
+        String credential = token;
+        changingCover = true;
+        showCover();
+        photos.execute(() -> {
+            try {
+                JSONObject body = new JSONObject().put("jpeg", uri == null ? JSONObject.NULL : WidgetPictures.encodeCover(this, uri));
+                HeartApi.request("/widget/cover", credential, body);
+                main.post(() -> {
+                    if (!activeSession(credential)) return;
+                    changingCover = false;
+                    showCover();
+                    HeartWidgets.previewCover(this, true);
+                    Toast.makeText(this, uri == null ? "已移除合照" : "合照已保存，桌面刷新后显示", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception problem) {
+                main.post(() -> {
+                    if (!activeSession(credential)) return;
+                    changingCover = false;
+                    showCover();
+                    Toast.makeText(this, "照片没有更新，请检查网络或换张照片重试", Toast.LENGTH_SHORT).show();
+                });
+            }
+        });
     }
 
     private void refreshAnniversary() {
@@ -626,6 +731,12 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         });
     }
 
+    private static boolean peerHeart(JSONObject message) {
+        if (message == null || message.optBoolean("mine")) return false;
+        String kind = message.optString("kind");
+        return "miss".equals(kind) || ("note".equals(kind) && "想你了".equals(message.optString("text")));
+    }
+
     private boolean merge(JSONArray items, boolean advance) {
         if (items == null) return false;
         boolean changed = false;
@@ -650,6 +761,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 }
             }
             JSONObject previous = history.put(seq, message);
+            if (previous == null && advance && !initialHistory && peerHeart(message)) HeartWidgets.afterChange(this);
             changed |= previous == null || !previous.toString().equals(message.toString());
             if (advance) cursor = Math.max(cursor, seq);
         }
@@ -677,7 +789,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         updateChatBadge(Math.max(0, state.optInt("unread")));
         peerTyping = state.optBoolean("peerTyping");
         String date = state.isNull("anniversary") ? "" : state.optString("anniversary");
-        anniversary = date.isEmpty() ? null : LocalDate.parse(date);
+        LocalDate nextAnniversary = date.isEmpty() ? null : LocalDate.parse(date);
+        if (!java.util.Objects.equals(anniversary, nextAnniversary)) HeartWidgets.afterChange(this);
+        anniversary = nextAnniversary;
         return readChanged;
     }
 
@@ -940,9 +1054,17 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         return Math.max(0, Math.min(WALL_COLORS.length - 1, prefs.getInt(HeartApi.CHAT_BACKGROUND, 0)));
     }
 
+    private void rememberSettings() {
+        if (!settingsReady || settingsScroll == null || settingsScroll.getHeight() < 1) return;
+        int top = settingsScroll.getScrollY();
+        if (top > 0 && !settingsScroll.canScrollVertically(1)) top = -1;
+        prefs.edit().putInt(SETTINGS_TOP, top).apply();
+    }
+
     private View makeSettingsPage() {
         LinearLayout page = column();
         ScrollView scroll = new ScrollView(this);
+        settingsScroll = scroll;
         LinearLayout options = column();
         options.setPadding(dp(16), 0, dp(16), dp(16));
         scroll.addView(options);
@@ -957,6 +1079,28 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         page.addView(heading, new LinearLayout.LayoutParams(-1, -2));
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         add(options, makeAnniversaryCard(), 9);
+        LinearLayout widgets = settingsGroup("桌面小组件");
+        widgetInfo = label(HeartWidgets.status(this), 13, MUTED);
+        add(widgets, widgetInfo, 6);
+        LinearLayout widgetButtons = new LinearLayout(this);
+        TextView pin = button("添加桌面小组件", false, () -> HeartWidgets.offerPin(this));
+        TextView reload = button("立即刷新", false, () -> {});
+        reload.setOnClickListener(v -> {
+            reload.setEnabled(false);
+            reload.setText("同步中…");
+            HeartWidgets.refreshFromSettings(this, result -> {
+                if (isDestroyed() || isFinishing()) return;
+                reload.setText("立即刷新");
+                reload.setEnabled(true);
+                widgetInfo.setText(HeartWidgets.status(this));
+                if (resumed) Toast.makeText(this, result, Toast.LENGTH_SHORT).show();
+            });
+        });
+        widgetButtons.addView(pin, new LinearLayout.LayoutParams(0, -2, 1.5f));
+        LinearLayout.LayoutParams refreshLayout = new LinearLayout.LayoutParams(0, -2, 1);
+        refreshLayout.leftMargin = dp(8);
+        widgetButtons.addView(reload, refreshLayout);
+        add(widgets, widgetButtons, 9);
 
         LinearLayout appearance = settingsGroup("聊天外观");
         add(appearance, settingSlider("聊天字号", HeartApi.CHAT_FONT, 12, 18, chatFont(), ""), 4);
@@ -970,17 +1114,16 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         add(appearance, settingSwitch("发送时触感", HeartApi.HAPTICS, true, () -> {}), 4);
         add(options, appearance, 12);
 
-        LinearLayout reminders = settingsGroup("通知");
-        add(reminders, settingSwitch("隐藏通知里的消息类型", HeartApi.PRIVATE_NOTIFY, false,
-                () -> BellService.refreshPrivacy(this)), 4);
-        TextView notification = label("", 13, MUTED);
-        notification.setTag("notification");
-        add(reminders, notification, 2);
-        add(reminders, button("管理后台提醒", false, this::notificationDialog), 6);
-        add(reminders, button("Android 通知设置", false, this::openNotificationSettings), 7);
-        add(options, reminders, 12);
         add(options, locationPage.settings(), 12);
-        add(options, button("添加桌面小组件", false, () -> HeartWidgets.offerPin(this)), 12);
+        add(widgets, label("大号纪念日显示你们的合照。位置地图使用对方最近共享的大致位置，关闭共享后会在下次刷新时清除。", 12, MUTED), 8);
+        add(options, widgets, 12);
+        try {
+            android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            TextView version = label("心上铃  ·  v" + info.versionName + "  (" + info.versionCode + ")", 13, MUTED);
+            version.setGravity(Gravity.CENTER);
+            add(options, version, 18);
+        } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {}
+
         return page;
     }
 
@@ -1036,8 +1179,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
 
     private void refreshSettings() {
         if (settingsPage == null) return;
+        if (widgetInfo != null) widgetInfo.setText(HeartWidgets.status(this));
         TextView background = settingsPage.findViewWithTag("background");
-        TextView notification = settingsPage.findViewWithTag("notification");
+        showCover();
         String mode = prefs.getString(HeartApi.WALLPAPER_MODE, "");
         android.widget.SeekBar wallpaperSlider = settingsPage.findViewWithTag(HeartApi.WALLPAPER_TRANSPARENCY);
         TextView wallpaperValue = settingsPage.findViewWithTag(HeartApi.WALLPAPER_TRANSPARENCY + ":value");
@@ -1046,10 +1190,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (wallpaperValue != null) wallpaperValue.setText("壁纸透明度  ·  " + transparency + "%");
         String choice = "photo".equals(mode) ? "自选照片" : "color".equals(mode) ? colorHex(wallpaperColor(mode)) : WALL_NAMES[wallpaperPreset()];
         if (background != null) background.setText("聊天背景  ·  " + choice);
-        if (notification != null) notification.setText(!canNotify() ? "通知状态：系统权限关闭"
-                : BellService.isActive() ? "通知状态：正在后台收信"
-                : prefs.getBoolean(HeartApi.BACKGROUND, false) ? "通知状态：正在开启"
-                : "通知状态：后台提醒未开启");
     }
 
     private void chooseWallpaper() {
@@ -1235,7 +1375,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         Uri uri = data == null ? null : data.getData();
-        if (request == PICK_WALLPAPER && result == RESULT_OK && uri != null) {
+        if (request == PICK_COVER && result == RESULT_OK && uri != null) {
+            saveCover(uri);
+        } else if (request == PICK_WALLPAPER && result == RESULT_OK && uri != null) {
             saveWallpaper(uri);
         } else if (request == PICK_PHOTO && result == RESULT_OK && uri != null && chat != null) {
             sendPhoto(uri);
@@ -1709,7 +1851,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                                 if (activeSession(credential)) {
                                     JSONObject photo = meal.optJSONObject("photo");
                                     if (photo != null) forgetPhoto("meal:" + photo.optString("url"), photo);
-                                    HeartWidgets.requestRefresh(this);
+                                    HeartWidgets.afterChange(this);
                                     refreshMeals();
                                 }
                             });
@@ -1803,7 +1945,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             main.post(() -> {
                 mealSaving = false;
                 if (!activeSession(credential)) return;
-                HeartWidgets.requestRefresh(this);
+                HeartWidgets.afterChange(this);
                 refreshMeals();
                 Toast.makeText(this, "打卡已保存", Toast.LENGTH_SHORT).show();
             });
@@ -2385,6 +2527,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         if (seq <= 0 || !retractedRows.add(seq)) return;
         JSONObject original = history.get(seq);
         if (original != null) {
+            if (peerHeart(original)) HeartWidgets.afterChange(this);
             if (chat != null && selectedTab == TAB_CHAT) chat.shatter(seq);
             JSONObject photo = original.optJSONObject("photo");
             if (photo != null) forgetPhoto("chat:" + photo.optString("id"), photo);
@@ -2556,7 +2699,6 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 main.post(() -> {
                     if (!activeSession(credential)) return;
                     receiveState(state);
-                    if (body.has("anniversary")) HeartWidgets.requestRefresh(this);
                 });
             } catch (Exception error) {
                 if (showFailure) main.post(() -> {
@@ -2660,7 +2802,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             return;
         }
         new AlertDialog.Builder(this).setTitle("开启后台提醒？")
-                .setMessage("对方寄来消息时，手机会提醒你。开启后通知栏会常驻一条收信状态，可随时回来关闭。")
+                .setMessage("对方寄来消息时，手机会提醒你。开启后通知栏会常驻一条收信状态。长按底部「聊天」即可管理。")
                 .setNegativeButton("稍后", null).setPositiveButton("开启", (dialog, which) -> {
                     if (canNotify()) enableBell();
                     else if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

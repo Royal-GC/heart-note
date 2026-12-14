@@ -1,7 +1,7 @@
 import Foundation
 import CryptoKit
 
-/// Private to the single WidgetKit extension that supplies all three kinds.
+/// Private to the single WidgetKit extension that supplies all four kinds.
 /// There is no App Group, shared keychain, clipboard, or app login token here.
 private struct Installation {
     let directory: URL
@@ -48,6 +48,7 @@ private final class DirectConnection: NSObject, URLSessionTaskDelegate {
 struct HeartFeedResult {
     let snapshot: HeartWidgetSnapshot?
     var link: WidgetDevice?
+    var upgrade: WidgetDevice?
     var fetched: Date?
     var offline = false
 }
@@ -80,30 +81,40 @@ actor WidgetFeed {
 
     private static func fetch() async -> HeartFeedResult {
         let local = HeartWidgetSnapshotStore.readForTimeline()
-        guard let install = try? Installation() else {
-            return HeartFeedResult(snapshot: local, offline: local == nil)
+        let synced = HeartWidgetSnapshotStore.synced
+        let age = Date().timeIntervalSince(synced ?? .distantPast)
+        let shared = local.map { value in
+            HeartFeedResult(snapshot: age < 3600 ? value : value.withoutLocation,
+                            fetched: synced, offline: age >= 3600)
         }
-        // An App Group can keep serving the existing local feed, even offline.
+        if let shared = shared, (0..<100).contains(age) { return shared }
+        guard let install = try? Installation() else {
+            return shared ?? HeartFeedResult(snapshot: nil, offline: true)
+        }
         let saved = (try? Data(contentsOf: install.cache)).flatMap { try? JSONDecoder().decode(Saved.self, from: $0) }
-        if let local = local { return HeartFeedResult(snapshot: local) }
-        var request = URLRequest(url: URL(string: "https://royalgc.fun/heart-note/api/widget/feed")!)
+        let previous = saved?.device == install.device.id ? saved?.snapshot : nil
+        let path = "https://royalgc.fun/heart-note/api/widget/feed/cards" + (previous?.knownCoverQuery ?? "")
+        var request = URLRequest(url: URL(string: path)!)
         request.setValue("Bearer " + install.token, forHTTPHeaderField: "Authorization")
         do {
             let (data, response) = try await session.data(for: request)
             switch (response as? HTTPURLResponse)?.statusCode {
             case 200:
-                let value = try JSONDecoder().decode(HeartWidgetSnapshot.self, from: data)
-                let record = Saved(device: install.device.id, fetched: Date(), snapshot: value)
+                let value = try JSONDecoder().decode(HeartWidgetSnapshot.self, from: data).reusingCover(previous)
+                let record = Saved(device: install.device.id, fetched: Date(), snapshot: value.withoutLocation)
                 try? JSONEncoder().encode(record).write(to: install.cache, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-                return HeartFeedResult(snapshot: value, fetched: record.fetched)
+                if value.cards != true, let shared = shared { return shared }
+                return HeartFeedResult(snapshot: value, upgrade: value.cards == true ? nil : install.device, fetched: record.fetched)
             case 401, 403:
                 try? FileManager.default.removeItem(at: install.cache)
-                return HeartFeedResult(snapshot: nil, link: install.device)
+                return shared ?? HeartFeedResult(snapshot: nil, link: install.device)
             default: break
             }
-        } catch { /* a cache is usable only after a temporary network error */ }
-        if let saved = saved, saved.device == install.device.id, (0..<86400).contains(Date().timeIntervalSince(saved.fetched)) {
-            return HeartFeedResult(snapshot: saved.snapshot, fetched: saved.fetched, offline: true)
+        } catch { /* Retain decoration during a brief outage, never a cached map. */ }
+        if let shared = shared { return shared }
+        if let saved = saved, let previous = previous, (0..<86400).contains(Date().timeIntervalSince(saved.fetched)) {
+            return HeartFeedResult(snapshot: previous.withoutLocation, upgrade: previous.cards == true ? nil : install.device,
+                                   fetched: saved.fetched, offline: true)
         }
         return HeartFeedResult(snapshot: nil, link: install.device, offline: true)
     }

@@ -2,6 +2,11 @@ name: Verify widgets in SpringBoard
 on:
   workflow_dispatch:
     inputs:
+      recall_check:
+        description: Exercise both chat retraction paths with a slowed simulator-only animation
+        type: boolean
+        required: false
+        default: false
       without_group:
         description: Simulate unavailable shared storage
         required: false
@@ -12,7 +17,7 @@ permissions:
 jobs:
   simulator:
     runs-on: macos-15
-    timeout-minutes: 14
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -20,6 +25,7 @@ jobs:
       - name: Test the gallery and install the widget on an iPhone
         shell: bash
         env:
+          RECALL_CHECK: ${{ inputs.recall_check }}
           WITHOUT_GROUP: ${{ inputs.without_group }}
         run: |
           set -euo pipefail
@@ -35,9 +41,16 @@ jobs:
           test -n "$device"
           echo "Running with iOS $sdk and $DEVELOPER_DIR" | tee "$dest/version.txt"
           xcrun simctl boot "$device"
-          cp ops/ios-ui/WidgetControls.swift "$RUNNER_TEMP/tests/"
+          if [[ "$RECALL_CHECK" = true ]]; then
+            cp ops/ios-ui/RecallControls.swift "$RUNNER_TEMP/tests/"
+          else
+            cp ops/ios-ui/WidgetControls.swift "$RUNNER_TEMP/tests/"
+          fi
           bash ops/ios-ui/stage.sh
-          if [[ "$WITHOUT_GROUP" = true ]]; then
+          if [[ "$RECALL_CHECK" = true ]]; then
+            sed -i '' 's/static let lifetime: TimeInterval = 0.48/static let lifetime: TimeInterval = 5.2/' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
+          fi
+          if [[ "$WITHOUT_GROUP" = true && "$RECALL_CHECK" != true ]]; then
             # The Simulator can grant named containers even without entitlements.
             # Also make the simulator's container lookup fail, as on an unentitled device.
             for entitlements in "$RUNNER_TEMP"/sim-source/*.entitlements "$RUNNER_TEMP"/sim-source/Widgets/*.entitlements; do
@@ -81,15 +94,21 @@ jobs:
           echo 'Install and launch the local-only simulator fixture'
           xcrun simctl install "$device" "$bundle"
           xcrun simctl launch --console "$device" fun.royalgc.heartnote > "$dest/launch.log" 2>&1 &
-          sleep 7
+          # A fresh simulator may not have indexed the new extension yet.
+          if [[ "$RECALL_CHECK" = true ]]; then sleep 7; else
+            for n in {1..24}; do
+              if xcrun simctl spawn "$device" log show --last 4m --style compact --predicate 'process == "chronod" AND eventMessage CONTAINS "heart-note-anniversary"' 2>/dev/null | grep 'Found: <CHSWidgetDescriptor' >/dev/null; then break; fi
+              sleep 4
+            done
+          fi
           xcrun simctl io "$device" screenshot "$dest/app.png"
           tail -n 15 "$dest/launch.log" | cut -c1-250
           head -n 3 "$dest/fixture.log"
           echo 'Launching the UI test'
           set +e
-          xcodebuild "${base[@]}" -resultBundlePath "$RUNNER_TEMP/widgets.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 355 -maximum-test-execution-time-allowance 385 test-without-building > "$dest/test.log" 2>&1 &
+          xcodebuild "${base[@]}" -resultBundlePath "$RUNNER_TEMP/widgets.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 525 -maximum-test-execution-time-allowance 555 test-without-building > "$dest/test.log" 2>&1 &
           runner=$!
-          for tick in {1..41}; do
+          for tick in {1..58}; do
             kill -0 "$runner" 2>/dev/null || break
             sleep 10
             tail -n 3 "$dest/test.log" | cut -c1-270

@@ -6,7 +6,7 @@
 
 在已安装 `cryptography` 的 Python 环境中，从仓库根目录运行 `python3 tools/play_home.py --local-album --port 8318`。用两个独立浏览器会话打开 [本机试玩入口](http://127.0.0.1:8318/heart-note/)，一端创建配对，另一端输入邀请码，然后分别进入「小家」。本地试玩使用临时 SQLite 和内存相册，退出服务后清理，无需生产账号。
 
-2.12 的小组件连接、双人衣橱和复测方法见[联网小组件与双人衣橱](docs/home-2.12.md)。2.11 的资源构建、空间关系、存档兼容和小组件测试见[立体小家与 iPhone 小组件](docs/home-2.11.md)。此前版本的美术、玩法、存档和原生端的验证范围见[按报告章节列出的验收记录](docs/home-overhaul.md)。针对上一轮试玩反馈的改动和画面见[第二版补丁复测](docs/home-review-r2.md)。
+2.13 的合照、位置、想你了、衣橱手势和撤回复测见[桌面卡片与小家试穿](docs/home-2.13.md)。2.12 的小组件连接、双人衣橱和复测方法见[联网小组件与双人衣橱](docs/home-2.12.md)。2.11 的资源构建、空间关系、存档兼容和小组件测试见[立体小家与 iPhone 小组件](docs/home-2.11.md)。此前版本的美术、玩法、存档和原生端的验证范围见[按报告章节列出的验收记录](docs/home-overhaul.md)。针对上一轮试玩反馈的改动和画面见[第二版补丁复测](docs/home-review-r2.md)。
 
 ## 换对话交接
 
@@ -35,6 +35,7 @@
 | 2.10.0 | 安卓 `versionCode=28`，iPhone `CFBundleVersion=30`。小家从上次的房间打开，可直接换装、比心、布置地毯和拍双人合影。合影可保存到共享相册并挂进相框。 |
 | 2.11.0 | 安卓 `versionCode=29`，iPhone `CFBundleVersion=31`。小家用同一幅两层剖面场景连接五处空间，3D 骨骼人物走过房门和楼梯。iPhone 设置页可检查小组件安装和共享情况。 |
 | 2.12.0 | 安卓 `versionCode=30`，iPhone `CFBundleVersion=32`。三种 iPhone 小组件可独立联网，核对桌面编号后只需连接一次。小家衣橱加入八组双人搭配、单件混搭、撤销和个人收藏。 |
+| 2.13.0 | 安卓 `versionCode=31`，iPhone `CFBundleVersion=33`。纪念日中大卡可放双方共用的合照，新增想你了与对方位置，保留小家门牌。设置记住位置、衣橱支持对比与双指缩放，撤回特效对齐可见气泡。 |
 
 ## 主站项目更新日志
 
@@ -46,9 +47,9 @@
 2. 发布工作流仅手动触发，包含一个 `macos-15` 上的 `ipa` 任务。默认分支已有同名工作流时运行 `gh workflow run ios.yml --repo Chaochao-test/heart-note111 --ref <构建分支>`。使用 `gh run view <运行编号> --repo Chaochao-test/heart-note111` 查看结果。发布任务与模拟器验收分开，查看结果时不要重复发起构建。
 3. 下载 `HeartNote-unsigned-IPA` 工件中的 `HeartNote-unsigned.ipa`。工件保留 30 天，下载后核对 ZIP 完整性、主 App 与扩展的 arm64 架构、版本号及 bundle ID，并记录 SHA-256。主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上。确认包与指定源码提交对应，避免把同版本号的旧工件当成本次产物。
 
-真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。如果有 App Group 权限，两侧可用同一个 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。从 2.12 起，缺少 App Group 的安装也可以联网读取摘要。打开已配对的应用，再回桌面轻点显示编号的组件，核对编号并确认。签名工具需保留并签署 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和三种桌面组件跳转。IPA 构建成功仅表示已生成可签名的包。
+真机安装前须对主 App `fun.royalgc.heartnote` 和扩展 `fun.royalgc.heartnote.widgets` 分别签名，两者使用同一团队及匹配的 provisioning profile。如果有 App Group 权限，两侧可用同一个 App Group `group.fun.royalgc.heartnote`，对应模板为 `ios/HeartNote.entitlements` 和 `ios/Widgets/HeartNoteWidgets.entitlements`。从 2.12 起，缺少 App Group 的安装也可以联网读取摘要。打开已配对的应用，再回桌面轻点显示编号的组件，核对编号并确认。签名工具需保留并签署 `.appex`。覆盖升级须沿用此前安装的签名身份和 App 标识。签名后验证真机安装、原配对与历史、小家打开和四种桌面组件跳转。IPA 构建成功仅表示已生成可签名的包。
 
-iPhone 前台提醒、声音和图标角标使用系统通知权限，可从 App 的消息提醒设置开启。安卓桌面是否显示数字角标取决于桌面启动器的支持。
+iPhone 前台提醒、声音和图标角标使用系统通知权限，可从 iPhone 的「设置 → 通知 → 心上铃」管理。安卓在底栏长按「聊天」管理聊天通知。安卓桌面是否显示数字角标取决于桌面启动器的支持。
 
 工作流出错时先看该任务的注释或日志。账户付款或预算拦截需要由构建仓所有者处理，再决定是否重跑。功能验证用已有安装包、本机模拟器或获准使用的真机，保持与发布构建分开。
 
@@ -58,7 +59,7 @@ iPhone 前台提醒、声音和图标角标使用系统通知权限，可从 App
 - 用 PowerShell 7 运行脚本，默认使用 JDK 17、本机 Android 35 平台及 Build Tools 35.0.1。根据需要传入 `-SdkRoot`、`-JavaHome` 和 `-OutputApk`。默认产物是工作树下的 `output/心上铃.apk`，当前支持 Android 8.0（API 26）及以上。
 - 构建脚本使用当前 Windows 用户本地保存的发布密钥与 DPAPI 口令。维护已有安装时先确认原发布密钥可正常读取。换电脑或账户时先恢复同一密钥及受保护口令，保留现有签名证书以支持覆盖安装。
 - 用同一套 SDK 的 `apksigner verify --verbose --print-certs <APK>` 验签并和上一版比较证书。检查包名 `fun.royalgc.heartnote`、Android 版本号、APK 哈希和覆盖升级后的配对记录。若本次只发 iPhone IPA，沿用现有安卓包。
-- 安卓提供在一起的日子、今日吃饭打卡和小家门牌三个桌面小组件。支持固定小组件的桌面可以从 App 设置直接添加。HarmonyOS 7 经卓易通运行 APK 时，鸿蒙系统桌面的原生服务卡片需要独立的鸿蒙应用或元服务扩展。
+- 安卓有纪念日、想你了、对方位置和小家门牌四类桌面小组件，另列纪念日合照与对方位置地图两个大号入口。支持固定小组件的桌面可以从 App 设置直接添加。HarmonyOS 7 经卓易通运行 APK 时，鸿蒙系统桌面的原生服务卡片需要独立的鸿蒙应用或元服务扩展。
 
 ```powershell
 pwsh -NoProfile -File android/build.ps1 -OutputApk ./output/HeartNote-Android-2.8.0.apk

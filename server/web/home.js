@@ -696,6 +696,9 @@
   }
   function draw(now=performance.now()){
     cancelAnimationFrame(frame);clearTimeout(ambientTimer);
+    // The fitting room fully covers the scene. Keep processing shared state
+    // but stop the room camera and idle renders until it is uncovered.
+    if(panel==='wardrobe')return;
     const {width:w,height:h}=canvas.getBoundingClientRect();
     if(!screen||!w||!h||!active||document.hidden)return;
     const ratio=Math.min(2.35,devicePixelRatio||1);
@@ -876,6 +879,7 @@
     if(switched){
       // The first native login can resolve an unknown role during a web fitting.
       wardrobeBase=savedOutfit();wardrobeDraft=savedOutfit();wardrobeTab='sets';
+      comparing=false;duo=false;focusY=null;closeUp=false;
       fittingHistory=[];fittingMessage='已切换到'+memberName(model.role)+'的衣橱';
     }
     if(arriving){overview=true;overviewWide=false;focusResidents(currentRoom);camera=null;transition=null;}
@@ -1025,7 +1029,8 @@
   window.addEventListener('pagehide',()=>recordDraft());
   function closePanel() {
     if(panel==='wardrobe'){
-      ++previewTicket;clearTimeout(previewTick);previewReady=false;window.HomeResidents?.drop('closet');window.HomeResidents?.drop('together');window.HomeResidents?.drop('saved-mini');
+      ++previewTicket;clearTimeout(previewTick);cancelAnimationFrame(previewFrame);previewFrame=0;
+      comparing=false;previewReady=false;window.HomeResidents?.drop('closet');window.HomeResidents?.drop('together');window.HomeResidents?.drop('saved-mini');
     }
     if(panel==='portrait'){portraitSession?.dispose();portraitSession=null;}
     pendingLeave?.();closeEditorAfterChoice=false;++galleryTicket;
@@ -1289,7 +1294,7 @@
       previewYaw=.16;previewPose='idle';previewError=false;closeUp=false;focusY=null;
       const cached=readDraft(kind);
       const kept=cached?.closet===undefined||cached.closet===wardrobe.sideFor(model)?cached:null;
-      fittingHistory=[];duo=false;fittingMessage='';
+      fittingHistory=[];duo=false;comparing=false;fittingMessage='';
       wardrobeBase=kept?.wardrobeBase||savedOutfit();
       wardrobeDraft=kept?.wardrobeDraft||savedOutfit();wardrobeTab=Object.prototype.hasOwnProperty.call(tabsFor(wardrobe.sideFor(model)),kept?.wardrobeTab)?kept.wardrobeTab:'sets';
       if(kept)notice='已恢复上次的试穿。';
@@ -1470,7 +1475,7 @@
       if(bouquet?.step==='leave'){
         drawer.append(el('p',memberName(bouquet.by)+'摘了一束花，放在卧室床头。'));
         if(bouquet.by===model.role && model.relayVersion)command(drawer,'撤回未领取的花束','withdraw-flowers');
-        if(bouquet.by!==model.role && currentRoom==='bedroom')command(drawer,'收下花束','keep');
+        if(bouquet.by!==model.role && currentRoom==='bedroom')command(drawer,'收下花束','keep').dataset.bouquet=bouquet.id;
         else if(currentRoom==='balcony')addButton(drawer,'去卧室看看',false,{room:'bedroom'});
       } else if(currentRoom==='balcony'){
         command(drawer,'摘一束花留在对方床头','leave-flowers');
@@ -1549,7 +1554,11 @@
     return wardrobe.resolve(model,model.role);
   }
   let previewPose='idle',previewYaw=.24,previewTick=0,previewTicket=0,previewReady=false,previewError=false;
-  let closeUp=false,focusY=null;
+  let closeUp=false,focusY=null,comparing=false,previewFrame=0;
+  function queuePreview(){
+    if(previewFrame)return;
+    previewFrame=requestAnimationFrame(()=>{previewFrame=0;drawWardrobePreview();});
+  }
   function focusLine(){
     if(focusY!==null)return focusY;
     if(previewPose==='sit')return ['bottom','shoes'].includes(wardrobeTab)?.12:.27;
@@ -1586,8 +1595,11 @@
       window.HomeResidents.paint(c,key,x,y,size,{pose:previewPose,yaw,
         phase:animated?t/136+phase:1.1,detail:true,now:animated?t:0});
     }
-    show('closet',w/2-(duo?separation:0),previewYaw,0);
-    if(duo)show('together',w/2+separation,-previewYaw,Math.PI);
+    // The two room actors are already the saved looks. Reuse their real
+    // meshes, camera and pose, keeping the fitting-room draft untouched.
+    show(comparing?model.role:'closet',w/2-(duo?separation:0),previewYaw,0);
+    if(duo)show(comparing?peer():'together',w/2+separation,-previewYaw,Math.PI);
+    preview.dataset.view=comparing?'original':'draft';
     if(animated)previewTick=setTimeout(drawWardrobePreview,52);
   }
   function currentSet(look){
@@ -1607,14 +1619,17 @@
     try{
       await wardrobe.load();
       if(ticket!==previewTicket||!wardrobeDraft)return;
-      await Promise.all([window.HomeResidents.ensure('closet',wardrobeDraft),
-        duo?window.HomeResidents.ensure('together',pairPreview()):window.HomeResidents.drop('together')]);
+      const engine=window.HomeResidents;
+      await Promise.all([engine.ensure('closet',wardrobeDraft),
+        duo?engine.ensure('together',pairPreview()):engine.drop('together'),
+        comparing&&engine.ensure(model.role,savedOutfit()),
+        comparing&&duo&&engine.ensure(peer(),wardrobe.resolve(model,peer()))]);
       if(ticket!==previewTicket||!wardrobeDraft)return;
       previewReady=true;previewError=false;
       if(waiting)waiting.hidden=true;
-      if(save)save.disabled=wardrobe.equal(wardrobeDraft,savedOutfit());
+      if(save)save.disabled=comparing||wardrobe.equal(wardrobeDraft,savedOutfit());
       const mark=drawer.querySelector('[data-command="wardrobe-favorite"]');
-      if(mark)mark.disabled=!Array.isArray(model.lookbook);
+      if(mark)mark.disabled=comparing||!Array.isArray(model.lookbook);
       drawWardrobePreview();
       if(wardrobeTab==='saved')void showSavedThumbnails(ticket);
     }catch{
@@ -1624,21 +1639,61 @@
     }
   }
   function spinPreview(canvas){
-    let touch=null;
+    let touch=null,tap=null,pinch=null;
+    const points=new Map();
+    function distance(){
+      const [a,b]=points.values();
+      return Math.hypot(a.x-b.x,a.y-b.y);
+    }
+    function zoomPreview(detail,y){
+      if(previewPose==='sleep'||detail===closeUp)return;
+      const rect=canvas.getBoundingClientRect();
+      const size=Number(canvas.dataset.scale)||380;
+      const line=(previewPose==='sit'?.28:.525)+(rect.top+rect.height/2-y)/size;
+      focusY=detail?clamp(line,.08,.932):null;
+      closeUp=detail;
+      renderWardrobe();
+    }
     canvas.addEventListener('pointerdown',e=>{
-      if(e.button!==0)return;
+      if(e.button!==0||!previewReady)return;
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(points.size===2){
+        pinch={start:distance(),y:[...points.values()].reduce((v,p)=>v+p.y/2,0)};
+        tap=touch=null;canvas.setPointerCapture(e.pointerId);return;
+      }
+      if(points.size>2)return;
       canvas.setPointerCapture(e.pointerId);
       touch={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:previewYaw,focus:focusLine()};
     });
     canvas.addEventListener('pointermove',e=>{
+      if(!points.has(e.pointerId))return;
+      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(pinch&&points.size===2){
+        const delta=distance()-pinch.start;
+        if(Math.abs(delta)>30){const y=pinch.y;pinch=null;zoomPreview(delta>0,y);}
+        return;
+      }
       if(e.pointerId!==touch?.id)return;
       const dx=e.clientX-touch.x,dy=e.clientY-touch.y;
       if(!touch.axis&&Math.max(Math.abs(dx),Math.abs(dy))>4)touch.axis=closeUp&&Math.abs(dy)>Math.abs(dx)?'pan':'spin';
       if(touch.axis==='pan')focusY=Math.max(.08,Math.min(.932,touch.focus+dy/(Number(canvas.dataset.scale)||380)));
       if(touch.axis==='spin')previewYaw=touch.yaw+dx*Math.PI*2/Math.min(440,canvas.clientWidth);
-      drawWardrobePreview();
+      if(touch.axis)queuePreview();
     });
-    canvas.addEventListener('lostpointercapture',()=>{touch=null;});
+    function finish(e){
+      points.delete(e.pointerId);
+      if(points.size<2)pinch=null;
+      if(e.pointerId!==touch?.id)return;
+      const moved=touch.axis;
+      touch=null;
+      if(moved){tap=null;drawWardrobePreview();return;}
+      if(e.type!=='pointerup')return;
+      const time=performance.now();
+      if(tap&&time-tap.time<360&&Math.hypot(tap.x-e.clientX,tap.y-e.clientY)<28){
+        tap=null;zoomPreview(!closeUp,e.clientY);
+      }else tap={x:e.clientX,y:e.clientY,time};
+    }
+    for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,finish);
   }
   function iconTile(button,key){
     const index=wardrobe.tiles.indexOf(key);
@@ -1672,7 +1727,7 @@
       if(miniatures.has(key))mini.getContext('2d').drawImage(miniatures.get(key),0,0);
     }
   }
-  const commonTabs={sets:'套装',saved:'收藏',top:'上装',bottom:'下装',dress:'连体衣',hat:'帽饰',
+  const commonTabs={sets:'套装',wearing:'身上',saved:'收藏',top:'上装',bottom:'下装',dress:'连体衣',hat:'帽饰',
     shoes:'鞋子',accessory:'配饰',base:'造型',hair:'发型',face:'面部'};
   function tabsFor(side){
     if(side)return {...commonTabs,bottom:'裙裤',dress:'连衣裙'};
@@ -1683,11 +1738,13 @@
   function renderWardrobe(){
     recordDraft();
     if(!wardrobeDraft)return;
+    if(!model.paired)duo=false;
     const side=wardrobe.sideFor(model),closetTabs=tabsFor(side);
     const changed=!wardrobe.equal(savedOutfit(),wardrobeDraft), looks=model.lookbook||[];
+    if(!changed)comparing=false;
     const saved=looks.some(look=>wardrobe.equal(look,wardrobeDraft));
     const key=JSON.stringify([wardrobeTab,wardrobeDraft,changed,previewPose,previewYaw,model.boyRole,model.role,
-      previewError,closeUp,duo,duo&&pairPreview(),looks,fittingMessage,fittingHistory.length]);
+      previewError,closeUp,duo,comparing,comparing&&savedOutfit(),duo&&pairPreview(),looks,fittingMessage,fittingHistory.length]);
     if(drawer.dataset.wardrobe===key)return;
     const focused=drawer.contains(document.activeElement) && document.activeElement.matches(':focus-visible')?
       {...document.activeElement.dataset}:null;
@@ -1703,12 +1760,20 @@
     preview.classList.toggle('is-detail',closeUp);
     const heading=panelHeading(memberName(model.role)+'的衣橱');
     drawer.dataset.owner=side?'xuan':'chao';
-    const guide=el('span',closeUp?'左右转身 · 上下移动':duo?(currentSet(wardrobeDraft)>=0?'情侣装 · 只保存自己':'左边是我 · 右边是对方'):'拖动转身 · 360°','wardrobe-studio');
-    heading.lastElementChild.before(guide);
+    if(changed){
+      const controls=el('div',undefined,'wardrobe-compare');
+      controls.setAttribute('role','group');controls.setAttribute('aria-label','对比穿搭');
+      command(controls,'原搭','wardrobe-original',comparing);
+      command(controls,'试穿','wardrobe-draft',!comparing);
+      heading.lastElementChild.before(controls);
+    }else{
+      const guide=el('span',closeUp?'左右转身 · 上下移动':duo?(currentSet(wardrobeDraft)>=0?'情侣装 · 只保存自己':'左边是我 · 右边是对方'):'拖动转身 · 双击细看','wardrobe-studio');
+      heading.lastElementChild.before(guide);
+    }
     preview.append(heading);
     const portrait=prior||el('canvas');
     portrait.setAttribute('role','img');
-    portrait.setAttribute('aria-label',(duo?'双人试穿':'当前搭配')+' · '+wardrobe.poses[previewPose]);
+    portrait.setAttribute('aria-label',(comparing?'原搭':duo?'双人试穿':'当前搭配')+' · '+wardrobe.poses[previewPose]);
     if(!prior)spinPreview(portrait);
     const progress=el('button','正在试穿…','wardrobe-progress');progress.type='button';
     preview.append(portrait,progress);
@@ -1755,6 +1820,21 @@
         const item=addButton(choices,name,active===i,{wardrobeSet:String(i)});
         iconTile(item,'set-'+i+'-'+side);
       });
+    }else if(wardrobeTab==='wearing'){
+      const look=comparing?savedOutfit():wardrobeDraft;
+      const worn=wardrobe.wornPieces(look);
+      const slots=['hat',...(worn.dress?['dress']:['top','bottom']),'shoes','accessory'];
+      for(const slot of slots){
+        const id=worn[slot],dest=slot==='dress'&&!side?'top':slot;
+        const item=wardrobe.catalog[slot]?.find(([key])=>key===id);
+        const name=item?.[1]||({top:'基础衬衫',bottom:'基础长裤',shoes:'袜子',hat:'加帽饰',accessory:'加配饰'})[slot]||closetTabs[dest];
+        const piece=addButton(choices,name,false,{wardrobeJump:dest});
+        piece.removeAttribute('aria-pressed');
+        piece.setAttribute('aria-label',name+'，前往'+closetTabs[dest]);
+        if(item)iconTile(piece,id);
+        else piece.prepend(el('span',slot==='hat'||slot==='accessory'?'＋':'↗','wardrobe-blank'));
+      }
+      choices.append(el('p','点单件，直接换这一处。','closet-empty'));
     }else if(wardrobeTab==='saved'){
       if(model.paired)clearItem('配对方一套','command','wardrobe-match','♡');
       looks.forEach((look,i)=>{
@@ -1800,7 +1880,7 @@
     command(actions,'穿回原搭','wardrobe-reset').disabled=!changed;
     const favorite=command(actions,saved?'取消收藏':'♡ 收藏','wardrobe-favorite',saved);
     favorite.disabled=true;
-    command(actions,'穿这套','wardrobe-save').disabled=true;
+    command(actions,comparing?'返回试穿':'穿这套',comparing?'wardrobe-draft':'wardrobe-save').disabled=!comparing;
     for(const b of actions.querySelectorAll('button:not([data-command="wardrobe-favorite"])'))b.removeAttribute('aria-pressed');
     closet.append(actions);
     if(fittingMessage){
@@ -1828,6 +1908,18 @@
     if(!draft)return;
     const before=wardrobe.normalize(draft),side=wardrobe.sideFor(model),closetTabs=tabsFor(side);
     fittingMessage='';
+    if(data.command==='wardrobe-original'||data.command==='wardrobe-draft'){
+      comparing=data.command==='wardrobe-original'&&!wardrobe.equal(draft,savedOutfit());
+      renderWardrobe();return;
+    }
+    if(data.wardrobeJump&&Object.prototype.hasOwnProperty.call(closetTabs,data.wardrobeJump)){
+      comparing=false;wardrobeTab=data.wardrobeJump;focusY=null;
+      if(previewPose!=='sleep')closeUp=true;
+      renderWardrobe();
+      const grid=drawer.querySelector('.wardrobe-choices'),item=grid?.querySelector('[aria-pressed="true"]');
+      if(item)grid.scrollTop+=item.getBoundingClientRect().top-grid.getBoundingClientRect().top;
+      return;
+    }
     if(data.wardrobeTab && Object.prototype.hasOwnProperty.call(closetTabs,data.wardrobeTab)){
       wardrobeTab=data.wardrobeTab;focusY=null;
     }else if(data.wardrobeBase!==undefined){
@@ -1862,7 +1954,7 @@
       draft.garments=wardrobe.forSet(theme,side);
       fittingMessage='和'+memberName(peer())+'搭配 · '+wardrobe.sets[theme][0];
     }else if(data.command==='wardrobe-favorite'){
-      if(!previewReady)return;
+      if(!previewReady||comparing)return;
       const save=!model.lookbook.some(look=>wardrobe.equal(look,draft));
       const ok=await update({action:'lookbook',look:before,save,closet:side});
       if(wardrobeDraft!==draft)return;
@@ -1878,7 +1970,7 @@
     }else if(data.command==='wardrobe-reset'){
       wardrobeDraft=savedOutfit();wardrobeBase=savedOutfit();
     }else if(data.command==='wardrobe-save'){
-      if(!previewReady)return;
+      if(!previewReady||comparing)return;
       const legacyAvatar=(draft.avatar%2===0)===(model.role===model.boyRole)?draft.avatar:model.avatars[model.role];
       const payload={action:'outfit',...draft,closet:side,avatar:legacyAvatar,bodyAvatar:draft.avatar,outfit:wardrobe.project(draft.garments)};
       if(await update(payload) && wardrobeDraft===draft){
@@ -1888,6 +1980,7 @@
       }
       return;
     }else return;
+    if(!wardrobe.equal(before,wardrobeDraft))comparing=false;
     if(data.command!=='wardrobe-undo'&&!wardrobe.equal(before,wardrobeDraft)){
       fittingHistory.push(before);if(fittingHistory.length>32)fittingHistory.shift();
     }
@@ -2407,7 +2500,12 @@
     if(cmd==='withdraw-flowers' && model.bouquet){
       await update({action:'bouquet',step:'withdraw',id:model.bouquet.id});return;
     }
-    if(cmd==='keep'){await update({action:'bouquet',step:'keep',id:model.bouquet.id});return;}
+    if(cmd==='keep'){
+      if(data.bouquet!==model.bouquet?.id||model.bouquet?.step!=='leave'){
+        notice=errors.house_flowers_wait;render();return;
+      }
+      await update({action:'bouquet',step:'keep',id:data.bouquet});return;
+    }
     if(cmd==='enjoy' && model.supper?.step==='serve'){
       await update({action:'enjoy',id:model.supper.id});return;
     }

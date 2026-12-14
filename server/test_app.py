@@ -41,7 +41,7 @@ class ApiTests(unittest.TestCase):
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"
-            data = json.dumps(body).encode()
+            data = body if isinstance(body, bytes) else json.dumps(body).encode()
         if token:
             headers["Authorization"] = f"Bearer {token}"
         with closing(http.client.HTTPConnection(*self.server.server_address, timeout=5)) as connection:
@@ -99,6 +99,127 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/widget/unlink", token=first, body=device), (200, {"devices": []}))
         self.assertEqual(read()[0], 401)
         self.assertEqual(self.request("GET", "/widget", token=first)[0], 200)
+
+    def test_new_cards_require_confirmed_scope_and_obey_partner_sharing(self):
+        first, peer, _ = self.create_pair()
+        unrelated, _, _ = self.create_pair()
+        key = "hw1_" + "e" * 64
+        device = {"device": token_hash(key)}
+        read = lambda: self.request("GET", "/widget/feed/cards", token=key)
+        self.assertEqual(read()[0], 401)
+        fix = {"lat": 30.231753, "lon": 120.161018, "accuracy": 17}
+        self.assertEqual(self.request("POST", "/location", token=peer, body=fix)[0], 200)
+        self.assertEqual(self.request("POST", "/widget/link", token=first, body=device)[0], 200)
+        self.assertFalse(read()[1]["cards"])
+        self.assertNotIn("peerLocation", read()[1])
+        self.assertNotIn("peerLocation", self.request("GET", "/widget/feed", token=key)[1])
+        self.assertEqual(self.request("POST", "/widget/link", token=peer, body={**device, "cards": True})[0], 409)
+        self.assertEqual(self.request("POST", "/widget/link", token=first, body={**device, "cards": 1})[0], 400)
+        result = self.request("POST", "/widget/link", token=first, body={**device, "cards": True})[1]
+        self.assertTrue(result["devices"][0]["cards"])
+        self.assertEqual(self.request("GET", "/widget/cards", token=key)[0], 401)
+        self.assertEqual(self.request("GET", "/widget/feed/cards", token=first)[0], 401)
+        self.assertEqual(self.request("GET", "/widget/feed/cards?token=no", token=key)[0], 400)
+        self.assertEqual(self.request("GET", "/location", token=key)[0], 401)
+        data = read()[1]
+        self.assertEqual(data, self.request("GET", "/widget/cards", token=first)[1])
+        self.assertEqual(set(data["peerLocation"]), {"at", "lat", "lon"})
+        self.assertEqual(data["peerLocation"]["lat"], 30.232)
+        self.assertEqual(data["peerLocation"]["lon"], 120.161)
+        self.assertIsNone(self.request("GET", "/widget/cards", token=unrelated)[1]["peerLocation"])
+        self.assertIsNone(self.request("GET", "/widget/cards", token=peer)[1]["peerLocation"])
+        self.assertNotIn("myMeals", data)
+        self.request("POST", "/location", token=peer, body={"sharing": False})
+        self.assertIsNone(read()[1]["peerLocation"])
+        self.request("POST", "/widget/unlink", token=first, body=device)
+        self.assertEqual(read()[0], 401)
+
+    def test_miss_card_distinguishes_automatic_expiry_and_manual_recall(self):
+        mine, peer, _ = self.create_pair()
+        def post(who, text=None):
+            body = {"id": str(uuid.uuid4()), "kind": "miss"}
+            if text is not None:
+                body.update(kind="note", text=text)
+            return self.request("POST", "/messages", token=who, body=body)[1]["message"]
+        def when():
+            return self.request("GET", "/widget/cards", token=mine)[1]["lastMissAt"]
+        post(mine)
+        post(peer, "我想你了")
+        self.assertIsNone(when())
+        first = post(peer)
+        second = post(peer, "想你了")
+        self.assertEqual(when(), second["at"])
+        self.request("POST", "/messages/retract", token=peer, body={"seq": second["seq"]})
+        self.assertEqual(when(), first["at"])
+        self.store.expire_quick_messages(first["expiresAt"] + 1)
+        self.assertEqual(when(), first["at"])
+        latest = post(peer)
+        self.assertEqual(when(), latest["at"])
+        self.request("POST", "/messages/retract", token=peer, body={"seq": latest["seq"]})
+        self.assertEqual(when(), first["at"])
+        self.request("POST", "/messages/retract", token=peer, body={"seq": first["seq"]})
+        self.assertIsNone(when())
+
+    def test_widget_cover_allows_mobile_json_escaping_at_the_limit(self):
+        from app import WIDGET_COVER_LIMIT
+        mine, peer, _ = self.create_pair()
+        # A JPEG comment padded with FF bytes generates runs of '/' in base64.
+        jpeg = bytes.fromhex("ffd8")
+        frame = bytes.fromhex("ffc0 000b 08 0001 0001 01 01 11 00 ffda 0008 01 01 00 00 3f 00 01 ffd9")
+        for n in (60000, 60000, WIDGET_COVER_LIMIT - len(frame) - 14 - 120000):
+            jpeg += b"\xff\xfe" + (n+2).to_bytes(2, "big") + b"\xff" * n
+        jpeg += frame
+        self.assertEqual(len(jpeg), WIDGET_COVER_LIMIT)
+        photo = base64.b64encode(jpeg).decode()
+        wire = json.dumps({"jpeg": photo}).replace("/", "\\/").encode()
+        self.assertGreater(len(wire), 390 * 1024)
+        self.assertEqual(self.request("POST", "/widget/cover", token=mine, body=wire)[0], 200)
+        self.assertTrue(self.request("GET", "/widget/cover", token=peer)[1]["jpeg"] == photo)
+        too_big = base64.b64encode(jpeg[:-2] + b"a\xff\xd9").decode()
+        self.assertEqual(self.request("POST", "/widget/cover", token=peer, body={"jpeg": too_big})[0], 400)
+        self.assertTrue(self.request("GET", "/widget/cover", token=mine)[1]["jpeg"] == photo)
+
+    def test_cover_is_shared_in_one_pair_conditional_and_removable(self):
+        mine, peer, _ = self.create_pair()
+        other, _, _ = self.create_pair()
+        unpaired = self.store.create_room()["token"]
+        key = "hw1_" + "c" * 64
+        device = {"device": token_hash(key)}
+        self.request("POST", "/widget/link", token=mine, body=device)
+        def upload(user, image):
+            return self.request("POST", "/widget/cover", token=user, body={"jpeg": image})
+        def read(user, path="/widget/cards"):
+            return self.request("GET", path, token=user)[1]
+        # Small JPEG with explicit dimensions. Reject oversized images before decoding.
+        header = bytes.fromhex("ffd8 ffc0 000b 08 0001 0001 01 01 11 00 ffda 0008 01 01 00 00 3f 00")
+        def encode(b):
+            return base64.b64encode(b).decode()
+        photo = encode(header + b"abc" + bytes.fromhex("ffd9"))
+        changed = encode(header + b"def" + bytes.fromhex("ffd9"))
+        for invalid in ("", 5, "???", encode(PNG), encode(header), encode(header[:7]+bytes.fromhex("ffff")+header[9:]+bytes.fromhex("ffd9"))):
+            self.assertEqual(upload(mine, invalid)[0], 400)
+        self.assertEqual(upload(key, photo)[0], 401)
+        self.assertEqual(upload(unpaired, photo)[0], 403)
+        self.assertEqual(upload(mine, photo), (200, {"hasCover": True}))
+        feed = "/widget/feed/cards"
+        self.assertTrue(read(key, feed)["coverWaiting"])
+        self.assertNotIn("coverJPEG", read(key, feed))
+        self.assertNotIn("coverJPEG", read(other))
+        self.assertNotIn("coverJPEG", read(peer, "/widget"))
+        self.assertEqual(read(peer)["coverJPEG"], photo)
+        self.assertEqual(read(peer, "/widget/cover"), {"jpeg": photo})
+        self.assertEqual(read(other, "/widget/cover"), {"jpeg": None})
+        self.assertEqual(self.request("GET", "/widget/cover", token=key)[0], 401)
+        self.request("POST", "/widget/link", token=mine, body={**device, "cards": True})
+        payload = read(key, feed)
+        self.assertEqual(payload["coverJPEG"], photo)
+        known = feed + "?known=" + payload["coverKey"]
+        self.assertNotIn("coverJPEG", read(key, known))
+        self.assertEqual(upload(peer, changed)[0], 200)
+        self.assertEqual(read(key, known)["coverJPEG"], changed)
+        self.assertEqual(upload(mine, None), (200, {"hasCover": False}))
+        self.assertNotIn("coverKey", read(key, known))
+        self.assertNotIn("coverJPEG", read(peer))
 
     def test_widget_expiry_session_rotation_and_limit(self):
         user, other, _ = self.create_pair()

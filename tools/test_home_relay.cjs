@@ -70,7 +70,11 @@ async function scenario(browser) {
   await command(a,'water');
   await a.waitForFunction(()=>document.querySelector('[data-command=water]')?.title.includes('1 次'));
   await command(a,'flowers');await command(a,'leave-flowers');await command(a,'withdraw-flowers');
-  await command(a,'leave-flowers');await command(b,'flowers');await command(b,'keep');
+  await command(a,'leave-flowers');
+  await a.locator('button[data-command="withdraw-flowers"]:visible').waitFor();
+  const gift=(await api(a,'home?scene=2')).bouquet.id;
+  await command(b,'flowers');
+  await b.locator('button[data-command="keep"][data-bouquet="'+gift+'"]:visible').tap();
   await b.getByText('上次的花束已经收好。').waitFor();
   assert.equal((await api(b,'home?scene=2')).careTotal,1);
   console.log('Garden: water once, withdraw unclaimed flowers, leave another bouquet and receive it in the bedroom.');
