@@ -1,32 +1,190 @@
-name: Build unsigned iOS IPA
-
+name: Verify widgets in SpringBoard
 on:
   workflow_dispatch:
-
-concurrency:
-  group: iphone-ipa
-  cancel-in-progress: false
-
+    inputs:
+      photo_layout:
+        description: Measure the installed medium and large cards with four different photo shapes
+        type: boolean
+        required: false
+        default: false
+      cover_check:
+        description: Exercise PhotosUI, the production API and both members of a temporary pair
+        type: boolean
+        required: false
+        default: false
+      recall_check:
+        description: Exercise both chat retraction paths with a slowed simulator-only animation
+        type: boolean
+        required: false
+        default: false
+      without_group:
+        description: Simulate unavailable shared storage
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
-
 jobs:
-  ipa:
+  simulator:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - name: Compile iPhoneOS bundle
+      - name: Test the gallery and install the widget on an iPhone
         shell: bash
+        env:
+          PHOTO_LAYOUT: ${{ inputs.photo_layout }}
+          COVER_CHECK: ${{ inputs.cover_check }}
+          RECALL_CHECK: ${{ inputs.recall_check }}
+          WITHOUT_GROUP: ${{ inputs.without_group }}
         run: |
           set -euo pipefail
+          dest="$RUNNER_TEMP/verification"
+          mkdir -p "$dest" "$RUNNER_TEMP/tests" "$RUNNER_TEMP/HomeScene"
+          device=""
+          for developer in "$(xcode-select -p)" /Applications/Xcode_*.app/Contents/Developer; do
+            export DEVELOPER_DIR="$developer"
+            sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+            device=$(xcrun simctl list devices available --json | SDK="$sdk" python3 -c 'import json,os,sys; devices=json.load(sys.stdin)["devices"]; key="com.apple.CoreSimulator.SimRuntime.iOS-"+os.environ["SDK"].replace(".","-"); print(next((d["udid"] for d in devices.get(key,[]) if d["name"].startswith("iPhone")), ""))')
+            if [[ -n "$device" ]]; then break; fi
+          done
+          test -n "$device"
+          echo "Running with iOS $sdk and $DEVELOPER_DIR" | tee "$dest/version.txt"
+          xcrun simctl boot "$device"
+          if [[ "$COVER_CHECK" = true ]]; then
+            cp ops/ios-ui/CoverControls.swift "$RUNNER_TEMP/tests/"
+          elif [[ "$RECALL_CHECK" = true ]]; then
+            cp ops/ios-ui/RecallControls.swift "$RUNNER_TEMP/tests/"
+          else
+            cp ops/ios-ui/WidgetControls.swift "$RUNNER_TEMP/tests/"
+          fi
+          if [[ "$PHOTO_LAYOUT" = true ]]; then
+            test -f "$RUNNER_TEMP/tests/WidgetControls.swift"
+            sed -i '' 's/let photoLayout = false/let photoLayout = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
+            xcrun swiftc ios/Widgets/AnniversaryLayout.swift ops/ios-ui/CheckAnniversaryLayout.swift -o "$RUNNER_TEMP/check-layout"
+            "$RUNNER_TEMP/check-layout"
+            source_photo=ops/ios-ui/widget-pair.jpg
+            cp "$source_photo" "$RUNNER_TEMP/photo-square.jpg"
+            sips -c 393 221 --cropOffset 0 0 "$source_photo" --out "$RUNNER_TEMP/photo-portrait.jpg"
+            sips -c 221 393 --cropOffset 8 0 "$source_photo" --out "$RUNNER_TEMP/photo-wide.jpg"
+            sips -c 295 393 --cropOffset 18 0 "$source_photo" --out "$RUNNER_TEMP/photo-classic.jpg"
+          fi
           bash ops/ios-ui/stage.sh
-          bash ops/ios-ui/device.sh
+          if [[ "$RECALL_CHECK" = true ]]; then
+            sed -i '' 's/static let lifetime: TimeInterval = 0.48/static let lifetime: TimeInterval = 5.2/' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
+          fi
+          if [[ "$WITHOUT_GROUP" = true && "$RECALL_CHECK" != true ]]; then
+            # The Simulator can grant named containers even without entitlements.
+            # Also make the simulator's container lookup fail, as on an unentitled device.
+            for entitlements in "$RUNNER_TEMP"/sim-source/*.entitlements "$RUNNER_TEMP"/sim-source/Widgets/*.entitlements; do
+              /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "$entitlements"
+            done
+            sed -i '' 's/FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) != nil/false/' "$RUNNER_TEMP/sim-source/HeartWidgetSnapshot.swift"
+            if [[ "$COVER_CHECK" != true ]]; then
+              sed -i '' 's/let missingGroup = false/let missingGroup = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
+            fi
+          fi
+          sed -i '' 's@https://royalgc.fun/heart-note/@http://127.0.0.1:18317/heart-note/@g' "$RUNNER_TEMP"/sim-source/*.swift "$RUNNER_TEMP"/sim-source/Widgets/*.swift
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Info.plist"
+          plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Widgets/Info.plist"
+          sed -i '' 's@updateMessageAlerts(requestPermission: true)@updateMessageAlerts(requestPermission: false)@g' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
+          python3 - "$RUNNER_TEMP/sim-source/App.swift" <<'PY'
+          from pathlib import Path
+          import sys
+          f = Path(sys.argv[1])
+          token = 'UserDefaults.standard.register(defaults: ["heart-note-native-token": String(repeating: "A", count: 43), "heart-note-native-migration-v24": true])'
+          anchor = 'UNUserNotificationCenter.current().delegate = self'
+          f.write_text(f.read_text().replace(anchor, token + '\n        ' + anchor))
+          PY
+          if [[ "$COVER_CHECK" = true ]]; then
+            api_python=""
+            for exe in python3.12 python3.13 python3.11 python3.10 python3; do
+              if "$exe" -c 'import sys; assert sys.version_info[:2] >= (3,10)' 2>/dev/null; then api_python="$exe"; break; fi
+            done
+            test -n "$api_python"
+            "$api_python" -u ops/ios-ui/cover-fixture.py > "$dest/fixture.log" 2>&1 &
+          else
+            python3 ops/ios-ui/widget-fixture.py > "$dest/fixture.log" 2>&1 &
+          fi
+          fixture=$!
+          trap 'kill "$fixture" 2>/dev/null || true' EXIT
+          xcrun simctl bootstatus "$device" -b
+          if [[ "$COVER_CHECK" = true ]]; then
+            xcrun simctl addmedia "$device" ios/AppIcon60x60@3x.png ops/ios-ui/widget-pair.jpg
+            sleep 1
+            curl -fsS http://127.0.0.1:18317/heart-note/api/healthz
+          fi
+          echo 'Building Controls and the embedded widget extension'
+          derived="$RUNNER_TEMP/derived"
+          base=(-project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -derivedDataPath "$derived" -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO)
+          # WebKit bug 293831 affects iOS 18.5 simulators only. Preserve the iOS 15 target on device.
+          if [[ "$sdk" = 18.5 ]]; then base+=(IPHONEOS_DEPLOYMENT_TARGET=18.4); fi
+          xcodebuild "${base[@]}" build-for-testing > "$dest/build.log" 2>&1 &
+          build=$!
+          for tick in {1..24}; do
+            kill -0 "$build" 2>/dev/null || break
+            sleep 10
+            tail -n 2 "$dest/build.log" | cut -c1-240
+          done
+          if kill -0 "$build" 2>/dev/null; then kill "$build"; fi
+          if ! wait "$build"; then tail -n 35 "$dest/build.log" | cut -c1-350; exit 1; fi
+          bundle="$derived/Build/Products/Debug-iphonesimulator/HeartNote.app"
+          plutil -p "$bundle/PlugIns/HeartNoteWidgets.appex/Info.plist"
+          echo 'Install and launch the local-only simulator fixture'
+          xcrun simctl install "$device" "$bundle"
+          xcrun simctl launch --console "$device" fun.royalgc.heartnote > "$dest/launch.log" 2>&1 &
+          # A fresh simulator may not have indexed the new extension yet.
+          if [[ "$RECALL_CHECK" = true || "$COVER_CHECK" = true ]]; then sleep 7; else
+            for n in {1..24}; do
+              if xcrun simctl spawn "$device" log show --last 4m --style compact --predicate 'process == "chronod" AND eventMessage CONTAINS "heart-note-anniversary"' 2>/dev/null | grep 'Found: <CHSWidgetDescriptor' >/dev/null; then break; fi
+              sleep 4
+            done
+          fi
+          xcrun simctl io "$device" screenshot "$dest/app.png"
+          tail -n 15 "$dest/launch.log" | cut -c1-250
+          head -n 3 "$dest/fixture.log"
+          echo 'Launching the UI test'
+          set +e
+          xcodebuild "${base[@]}" -resultBundlePath "$RUNNER_TEMP/widgets.xcresult" -test-timeouts-enabled YES -default-test-execution-time-allowance 525 -maximum-test-execution-time-allowance 555 test-without-building > "$dest/test.log" 2>&1 &
+          runner=$!
+          for tick in {1..58}; do
+            kill -0 "$runner" 2>/dev/null || break
+            sleep 10
+            tail -n 3 "$dest/test.log" | cut -c1-270
+            if [[ $((tick % 4)) == 1 ]]; then xcrun simctl io "$device" screenshot "$dest/step-$tick.png"; fi
+          done
+          if kill -0 "$runner" 2>/dev/null; then kill "$runner"; fi
+          wait "$runner"
+          result=$?
+          tail -n 20 "$dest/test.log" | cut -c1-320
+          xcrun simctl io "$device" screenshot "$dest/final.png"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/widgets.xcresult" --output-path "$dest/report"
+          xcrun simctl spawn "$device" log show --last 8m --style compact --predicate 'eventMessage CONTAINS[c] "fun.royalgc.heartnote" OR process == "HeartNote" OR process == "HeartNoteWidgets"' > "$dest/extension.log"
+          grep -i -e "query returned" -e "Found: <CHSWidgetDescriptor" "$dest/extension.log" | tail -n 8
+          for crash in "$HOME"/Library/Logs/DiagnosticReports/HeartNote*.ips; do
+            if [[ -f "$crash" ]]; then cp "$crash" "$dest/"; head -n 20 "$crash" | cut -c1-180; fi
+          done
+          mkdir -p "$RUNNER_TEMP/sources"
+          for image in "$dest"/*.png "$dest"/report/*.png; do
+            if [[ -f "$image" ]]; then
+              sips -s format jpeg -s formatOptions 82 -Z 1720 "$image" --out "$image.jpg" >/dev/null && mv "$image" "$RUNNER_TEMP/sources/"
+            fi
+          done
+          exit "$result"
       - uses: actions/upload-artifact@v7.0.2
+        if: always()
         with:
-          name: HeartNote-unsigned-IPA
-          path: ios-artifact/HeartNote-unsigned.ipa
+          name: Widget-simulator
+          path: |
+            ${{ runner.temp }}/verification/*.log
+            ${{ runner.temp }}/verification/*.txt
+            ${{ runner.temp }}/verification/*.jpg
+            ${{ runner.temp }}/verification/*.ips
+            ${{ runner.temp }}/verification/report/*.jpg
+            ${{ runner.temp }}/verification/report/*.png
+            ${{ runner.temp }}/verification/report/*.txt
+            ${{ runner.temp }}/verification/report/*.json
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7

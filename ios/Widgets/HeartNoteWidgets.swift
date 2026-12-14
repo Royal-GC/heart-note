@@ -241,17 +241,12 @@ private struct HeartWidgetView: View {
 
     @ViewBuilder private func anniversary(_ snapshot: HeartWidgetSnapshot) -> some View {
         let date = ShanghaiDay.parse(snapshot.anniversary)
-        if large {
+        if !small, let data = snapshot.coverJPEG, let image = UIImage(data: data) {
+            photoAnniversary(image, date: date)
+        } else if large {
             VStack(alignment: .leading, spacing: 0) {
-                cover(snapshot)
-                HStack(alignment: .center, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 7) {
-                        heading
-                        if let date = date { since(date) }
-                    }
-                    Spacer(minLength: 0)
-                    dayCount(date)
-                }.padding(.horizontal, 18).frame(height: 96)
+                emptyCover
+                caption(date).padding(.horizontal, 12).frame(height: 96)
             }
         } else {
             HStack(spacing: 0) {
@@ -261,7 +256,7 @@ private struct HeartWidgetView: View {
                     dayCount(date)
                     if let date = date { since(date) }
                 }.padding(16).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                if !small { cover(snapshot) }
+                if !small { emptyCover }
             }
         }
     }
@@ -286,39 +281,78 @@ private struct HeartWidgetView: View {
             .foregroundColor(ink.opacity(0.76)).lineLimit(1).minimumScaleFactor(0.8)
     }
 
-    private func cover(_ snapshot: HeartWidgetSnapshot) -> some View {
+    @ViewBuilder private func photograph(_ image: UIImage, size: CGSize) -> some View {
+        let photo = Image(uiImage: image).resizable()
+        Group {
+            if #available(iOS 18.0, *) {
+                photo.widgetAccentedRenderingMode(.fullColor)
+            } else {
+                photo
+            }
+        }
+        .aspectRatio(contentMode: .fit)
+        .frame(width: size.width, height: size.height)
+        .clipShape(RoundedRectangle(cornerRadius: min(large ? 16 : 13, min(size.width, size.height) * 0.12),
+                                    style: .continuous))
+        .accessibilityLabel("我们的合照")
+    }
+
+    private func photoAnniversary(_ image: UIImage, date: Date?) -> some View {
         GeometryReader { box in
-            ZStack {
-                if let data = snapshot.coverJPEG, let image = UIImage(data: data) {
-                    // A tall portrait and a wide group shot can be shared by
-                    // different widget families. Preserve both edges of the photo.
-                    let aspect = image.size.width / max(1, image.size.height)
-                    let boxAspect = box.size.width / max(1, box.size.height)
-                    if aspect < boxAspect * 0.90 || aspect > boxAspect / 0.90 {
-                        Image(uiImage: image).resizable().scaledToFill()
-                            .frame(width: box.size.width, height: box.size.height)
-                            .clipped().blur(radius: 12, opaque: true).opacity(0.55)
-                            .accessibilityHidden(true)
-                        Image(uiImage: image).resizable().scaledToFit()
-                            .frame(width: box.size.width, height: box.size.height)
-                            .accessibilityLabel("我们的合照")
-                    } else {
-                        Image(uiImage: image).resizable().scaledToFill().accessibilityLabel("我们的合照")
-                    }
-                } else {
-                    LinearGradient(colors: [Color(red: 1, green: 0.886, blue: 0.782),
-                                             Color(red: 0.931, green: 0.603, blue: 0.642)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                    VStack(spacing: 10) {
-                        ZStack {
-                            Image(systemName: "heart.fill").foregroundColor(tint).rotationEffect(.degrees(-15)).offset(x: -16)
-                            Image(systemName: "heart.fill").foregroundColor(.white).rotationEffect(.degrees(14)).offset(x: 16, y: 6)
-                            Image(systemName: "sparkles").font(.system(size: 16)).foregroundColor(.white).offset(x: 33, y: -30)
-                        }.font(.system(size: large ? 70 : 46)).shadow(color: tint.opacity(0.15), radius: 3, y: 3)
-                        Text("在设置中添加合照").font(.caption2.weight(.medium)).foregroundColor(ink)
-                    }
-                }
-            }.frame(width: box.size.width, height: box.size.height).clipped()
+            let layout = AnniversaryLayout(image: image.size, space: box.size, large: large)
+            let photo = photograph(image, size: layout.size)
+            if layout.beside {
+                HStack(spacing: layout.gap) {
+                    VStack(spacing: large ? 13 : 8) {
+                        heading
+                        dayCount(date)
+                        if let date = date { since(date) }
+                    }.frame(maxWidth: .infinity)
+                    photo.padding(.trailing, layout.trailing)
+                }.frame(width: box.size.width, height: box.size.height)
+            } else if layout.splitCaption {
+                VStack(spacing: 0) {
+                    HStack {
+                        heading
+                        Spacer(minLength: 4)
+                        if let date = date { since(date) }
+                    }.padding(.horizontal, 6).frame(height: (box.size.height - layout.size.height) * 0.35)
+                    photo
+                    dayCount(date).frame(maxHeight: .infinity)
+                }.frame(width: box.size.width, height: box.size.height)
+            } else {
+                VStack(spacing: layout.gap) {
+                    photo
+                    caption(date).frame(maxHeight: .infinity)
+                }.frame(width: box.size.width, height: box.size.height)
+            }
+        }.padding(large ? 12 : 10)
+    }
+
+    private func caption(_ date: Date?) -> some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: large ? 7 : 3) {
+                heading
+                if let date = date { since(date) }
+            }
+            Spacer(minLength: 0)
+            dayCount(date)
+        }.padding(.horizontal, 6)
+    }
+
+    private var emptyCover: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 1, green: 0.886, blue: 0.782),
+                                    Color(red: 0.931, green: 0.603, blue: 0.642)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            VStack(spacing: 10) {
+                ZStack {
+                    Image(systemName: "heart.fill").foregroundColor(tint).rotationEffect(.degrees(-15)).offset(x: -16)
+                    Image(systemName: "heart.fill").foregroundColor(.white).rotationEffect(.degrees(14)).offset(x: 16, y: 6)
+                    Image(systemName: "sparkles").font(.system(size: 16)).foregroundColor(.white).offset(x: 33, y: -30)
+                }.font(.system(size: large ? 70 : 46)).shadow(color: tint.opacity(0.15), radius: 3, y: 3)
+                Text("在设置中添加合照").font(.caption2.weight(.medium)).foregroundColor(ink)
+            }
         }.clipShape(RoundedRectangle(cornerRadius: large ? 16 : 13, style: .continuous))
             .padding(.vertical, large ? 0 : 10).padding(.top, large ? 12 : 0)
             .padding(.leading, large ? 12 : 0).padding(.trailing, large ? 12 : 10)

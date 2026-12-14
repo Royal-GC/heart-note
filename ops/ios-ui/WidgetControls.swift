@@ -3,6 +3,7 @@ import XCTest
 @MainActor
 final class WidgetControls: XCTestCase {
     private let missingGroup = false
+    private let photoLayout = false
     private lazy var spring = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private lazy var app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
 
@@ -74,10 +75,10 @@ final class WidgetControls: XCTestCase {
     /// The app icon and existing widgets share a label on SpringBoard.
     /// Pick the small app icon to edit, and the actual result cell in the gallery.
     private func addWidget(_ index: Int) throws {
-        let first = index == 7
+        let first = photoLayout ? index == 2 : index == 7
         let names = ["纪念日", "纪念日", "纪念日", "想你了", "对方位置", "对方位置", "对方位置", "小家门牌"]
         let kind = names[index]
-        let label = index == 3 ? "11-miss" : (index == 6 ? "12-map" : "13-anniversary")
+        let label = index == 1 ? "medium" : index == 3 ? "11-miss" : (index == 6 ? "12-map" : "13-anniversary")
         print("Opening SpringBoard")
         if app.state == .runningForeground { XCUIDevice.shared.press(.home) }
         sleep(2)
@@ -166,11 +167,11 @@ final class WidgetControls: XCTestCase {
         sleep(3)
         capture(first ? "08-installed" : label + "-installed", spring)
         let widget = item(kind)
-        if index < 3 { XCTAssertTrue(item("第 .* 天").waitForExistence(timeout: 9)) }
+        if index < 3 && !(first && missingGroup) { XCTAssertTrue(item("第 .* 天").waitForExistence(timeout: 9)) }
         if index == 3 { XCTAssertTrue(item("17:27").waitForExistence(timeout: 9)) }
         if index == 6 { sleep(6); capture("12-map-ready", spring) }
         if first {
-            XCTAssertTrue(item(missingGroup ? "轻点连接小组件" : "3 张新便签").waitForExistence(timeout: 6))
+            XCTAssertTrue(item(missingGroup ? "轻点连接小组件" : photoLayout ? "我们的合照" : "3 张新便签").waitForExistence(timeout: 6))
         }
         guard widget.waitForExistence(timeout: 5), widget.isHittable else {
             XCTFail("Missing installed widget " + kind); return
@@ -181,8 +182,54 @@ final class WidgetControls: XCTestCase {
         }
     }
 
+
+    /// Measure the two installed widgets after each change. The images come
+    /// from the local-only fixture, never the user's photo library.
+    private func checkPhotoLayout() throws {
+        try addWidget(2)
+        if missingGroup {
+            let confirm = app.buttons["确认连接"]
+            guard confirm.waitForExistence(timeout: 9) else { return XCTFail("No pairing prompt") }
+            confirm.tap()
+            let connected = app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label CONTAINS %@", "联网已授权")).firstMatch
+            XCTAssertTrue(connected.waitForExistence(timeout: 10))
+            sleep(3)
+        }
+        try addWidget(1)
+        XCTAssertTrue(app.buttons["tab.settings"].isSelected)
+        let pictures = spring.images.matching(identifier: "我们的合照")
+        for (kind, ratio) in [("square", 1.0), ("portrait", 221.0 / 393), ("wide", 393.0 / 221), ("classic", 393.0 / 295)] {
+            let url = URL(string: "http://127.0.0.1:18317/test-photo/" + kind)!
+            let result = try Data(contentsOf: url)
+            XCTAssertTrue(String(decoding: result, as: UTF8.self).contains(kind))
+            // On foreground the main app and extension fetch the same revision.
+            if app.state == .runningForeground { XCUIDevice.shared.press(.home); sleep(2) }
+            app.activate()
+            sleep(4)
+            capture("photo-" + kind + "-settings", app)
+            XCUIDevice.shared.press(.home)
+            sleep(3)
+            var frames: [CGRect] = []
+            for _ in 0..<12 {
+                frames = pictures.allElementsBoundByIndex.map { $0.frame }.filter {
+                    !$0.isEmpty && self.spring.frame.contains($0)
+                }
+                if frames.count >= 2, frames.allSatisfy({ abs(Double($0.width / $0.height) - ratio) < 0.04 }) { break }
+                sleep(1)
+            }
+            capture("photo-" + kind, spring)
+            print("Photo dimensions \(kind) \(frames)")
+            XCTAssertEqual(frames.count, 2, "Expected one image per installed widget")
+            for frame in frames {
+                XCTAssertEqual(Double(frame.width / frame.height), ratio, accuracy: 0.04)
+            }
+        }
+    }
+
     func testWidgetGallery() throws {
         openApp()
+        if photoLayout { return try checkPhotoLayout() }
         try addWidget(7)
         if missingGroup {
             let confirm = app.buttons["确认连接"]

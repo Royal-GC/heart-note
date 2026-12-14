@@ -2,6 +2,11 @@ name: Verify widgets in SpringBoard
 on:
   workflow_dispatch:
     inputs:
+      photo_layout:
+        description: Measure the installed medium and large cards with four different photo shapes
+        type: boolean
+        required: false
+        default: false
       cover_check:
         description: Exercise PhotosUI, the production API and both members of a temporary pair
         type: boolean
@@ -30,6 +35,7 @@ jobs:
       - name: Test the gallery and install the widget on an iPhone
         shell: bash
         env:
+          PHOTO_LAYOUT: ${{ inputs.photo_layout }}
           COVER_CHECK: ${{ inputs.cover_check }}
           RECALL_CHECK: ${{ inputs.recall_check }}
           WITHOUT_GROUP: ${{ inputs.without_group }}
@@ -53,6 +59,17 @@ jobs:
             cp ops/ios-ui/RecallControls.swift "$RUNNER_TEMP/tests/"
           else
             cp ops/ios-ui/WidgetControls.swift "$RUNNER_TEMP/tests/"
+          fi
+          if [[ "$PHOTO_LAYOUT" = true ]]; then
+            test -f "$RUNNER_TEMP/tests/WidgetControls.swift"
+            sed -i '' 's/let photoLayout = false/let photoLayout = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
+            xcrun swiftc ios/Widgets/AnniversaryLayout.swift ops/ios-ui/CheckAnniversaryLayout.swift -o "$RUNNER_TEMP/check-layout"
+            "$RUNNER_TEMP/check-layout"
+            source_photo=ops/ios-ui/widget-pair.jpg
+            cp "$source_photo" "$RUNNER_TEMP/photo-square.jpg"
+            sips -c 393 221 --cropOffset 0 0 "$source_photo" --out "$RUNNER_TEMP/photo-portrait.jpg"
+            sips -c 221 393 --cropOffset 8 0 "$source_photo" --out "$RUNNER_TEMP/photo-wide.jpg"
+            sips -c 295 393 --cropOffset 18 0 "$source_photo" --out "$RUNNER_TEMP/photo-classic.jpg"
           fi
           bash ops/ios-ui/stage.sh
           if [[ "$RECALL_CHECK" = true ]]; then
