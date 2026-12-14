@@ -82,6 +82,15 @@ Windows 上使用 Playwright 时，用 `chromium.launch({ channel: 'chromium', h
 
 ## iPhone IPA 构建记录
 
+### 2.13.2 (35)
+
+- [发布源码](https://github.com/Royal-GC/heart-note/tree/fde9dd83c37b1323494d16e0d3ce911686c78975) 和 [主仓真机目标构建](https://github.com/Royal-GC/heart-note/actions/runs/49228403032) 对应 [v2.13.2](https://github.com/Royal-GC/heart-note/releases/tag/v2.13.2)。两份公开下载的文件均已与本地包核对 SHA-256。Android 为构建 33，iPhone 主应用与小组件均为构建 35，两端 39 份小家资源与源码一致。
+- [iPhone 桌面验收](https://github.com/Royal-GC/heart-note/actions/runs/49226502622) 在未开通 App Group 的模拟环境下，检查了中号、大号组件的四类实际照片和 3,200 组布局尺寸。[相册上传复测](https://github.com/Royal-GC/heart-note/actions/runs/49228887034) 验证了选择、替换、移除和另一方读取。相册测试等待可用的缩略图后再点选，测试脚本不进入正式包。Android 14 模拟器已验证原签名 APK 覆盖升级，另用临时配对检查组件比例。个人设备的签名与桌面刷新仍以实机表现为准。
+
+### 2.13.1 (34)
+
+- [v2.13.1](https://github.com/Royal-GC/heart-note/releases/tag/v2.13.1) 从 [主仓 1b64c55](https://github.com/Royal-GC/heart-note/actions/runs/49222802267) 构建。用 2.13.0 模拟器从相册选出的有效 JPEG 复现了上传错误，修正服务端校验后同一份文件通过了独立配对的读写测试。
+
 ### 2.11.0 (31)
 
 - [发布源码](https://github.com/Royal-GC/heart-note/tree/3101deb57acf69d1753dabfa60e2a40e8d90cf79) 的 77 份打包输入和构建快照 `865364d` 一致，两份权限文件仅有 CRLF 与 LF 的区别，解析后的 App Group 相同。[构建 48977898913](https://github.com/Chaochao-test/heart-note111/actions/runs/48977898913) 生成了 [v2.11.0 未签名 IPA](https://github.com/Royal-GC/heart-note/releases/tag/v2.11.0)。主应用和扩展均为 arm64、iOS 15 及以上、构建号 31。Android 使用原签名，构建号 29。两包各 34 份小家资源都与源码逐字节一致。
