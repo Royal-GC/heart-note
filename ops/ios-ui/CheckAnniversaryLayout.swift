@@ -8,13 +8,15 @@ struct CheckAnniversaryLayout {
                               (364, 170, false), (292, 311, true), (338, 354, true),
                               (364, 382, true), (400, 425, true)] {
             let pad = large ? 24 : 20
-            let space = CGSize(width: w - pad, height: h - pad)
+            let space = CGSize(width: CGFloat(w - pad), height: CGFloat(h - pad))
             for n in 1...400 {
-                let src = CGSize(width: n, height: 100)
+                let src = CGSize(width: CGFloat(n), height: 100)
                 let plan = AnniversaryLayout(image: src, space: space, large: large)
                 let photo = plan.size
                 precondition(photo.width > 0 && photo.height > 0)
-                precondition(abs(photo.width / photo.height - src.width / src.height) < 0.00001)
+                let photoRatio = photo.width / photo.height
+                let originalRatio = src.width / src.height
+                precondition(abs(photoRatio - originalRatio) < 0.00001)
                 precondition(photo.width <= space.width + 0.001 && photo.height <= space.height + 0.001)
                 if plan.beside {
                     precondition(photo.width + plan.trailing + plan.gap + 102 <= space.width + 0.001)
