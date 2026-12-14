@@ -11,16 +11,16 @@ struct AnniversaryLayout {
 
     init(image: CGSize, space: CGSize, large: Bool) {
         let gap: CGFloat = large ? 12 : 9
-        let captionWidth = min(122, max(102, space.width * 0.34))
+        let captionWidth: CGFloat = min(122, max(102, space.width * 0.34))
         let captionHeight: CGFloat = large ? 62 : 44
-        let ratio = max(1, image.width) / max(1, image.height)
-        let width = max(0, space.width)
-        let height = max(0, space.height)
-        let side = min(max(0, width - captionWidth - gap), height * ratio)
-        let above = min(width, max(0, height - captionHeight - gap) * ratio)
+        let ratio: CGFloat = max(1, image.width) / max(1, image.height)
+        let width: CGFloat = max(0, space.width)
+        let height: CGFloat = max(0, space.height)
+        let side: CGFloat = min(max(0, width - captionWidth - gap), height * ratio)
+        let above: CGFloat = min(width, max(0, height - captionHeight - gap) * ratio)
         let beside = side >= above
-        let photoWidth = max(side, above)
-        let photoHeight = photoWidth / ratio
+        let photoWidth: CGFloat = max(side, above)
+        let photoHeight: CGFloat = photoWidth / ratio
         self.size = CGSize(width: photoWidth, height: photoHeight)
         self.beside = beside
         self.gap = gap

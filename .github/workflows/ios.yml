@@ -63,8 +63,7 @@ jobs:
           if [[ "$PHOTO_LAYOUT" = true ]]; then
             test -f "$RUNNER_TEMP/tests/WidgetControls.swift"
             sed -i '' 's/let photoLayout = false/let photoLayout = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
-            xcrun swiftc ios/Widgets/AnniversaryLayout.swift ops/ios-ui/CheckAnniversaryLayout.swift -o "$RUNNER_TEMP/check-layout"
-            "$RUNNER_TEMP/check-layout"
+            cp ios/Widgets/AnniversaryLayout.swift ops/ios-ui/CheckAnniversaryLayout.swift "$RUNNER_TEMP/tests/"
             source_photo=ops/ios-ui/widget-pair.jpg
             cp "$source_photo" "$RUNNER_TEMP/photo-square.jpg"
             sips -c 393 221 --cropOffset 0 0 "$source_photo" --out "$RUNNER_TEMP/photo-portrait.jpg"
