@@ -82,7 +82,7 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .settings-version { text-align:center; color:var(--muted); padding:10px 0 20px; font-size:13px; }
 .anniversary-cover { display:flex; align-items:center; gap:12px; margin-top:14px; padding-top:12px; border-top:1px solid #b6657726; }
 .anniversary-cover h3 { margin:0 0 6px; font-size:15px; color:var(--berry); }
-.anniversary-cover img { object-fit:cover; border-radius:12px; }
+.anniversary-cover img { width:auto; height:auto; max-width:68px; max-height:72px; object-fit:contain; border-radius:10px; }
 .anniversary-cover button { font-size:13px; padding-inline:9px; }
 .settings-page .tab-head { flex: 0 0 auto; }
 .settings-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; }

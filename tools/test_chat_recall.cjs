@@ -136,6 +136,30 @@ const dir = process.argv[3] || 'output/playwright/recall';
     const replacement = await otherCover();
     assert.ok(replacement && replacement !== shared);
     assert.ok((await photo.getAttribute('src')) === 'data:image/jpeg;base64,' + replacement);
+    for (const [width, height] of [[360, 640], [640, 360]]) {
+      // Reshape only the disposable local sample. Check the actual layout
+      // after a new upload and ensure the server did not crop either edge.
+      const bytes = await photo.evaluate(async (img, [w, h]) => {
+        await img.decode();
+        const sample = document.createElement('canvas');
+        sample.width = w;
+        sample.height = h;
+        sample.getContext('2d').drawImage(img, 0, 0, w, h);
+        return sample.toDataURL('image/jpeg').split(',')[1];
+      }, [width, height]);
+      await p.locator('#cover-file').setInputFiles({
+        name: 'fit.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(bytes, 'base64')
+      });
+      await p.waitForFunction(([w, h]) => {
+        const img = document.querySelector('#cover-view');
+        return img.complete && img.naturalWidth === w && img.naturalHeight === h;
+      }, [width, height]);
+      const bounds = await photo.boundingBox();
+      assert.ok(bounds.width <= 68 && bounds.height <= 72);
+      assert.ok(Math.abs(bounds.width / bounds.height - width / height) < 0.01);
+      assert.equal(await photo.getAttribute('src'), 'data:image/jpeg;base64,' + await otherCover());
+    }
+    console.log('PASS native aspect ratios for portrait and landscape thumbnails');
     await post('widget/cover', { jpeg: shared }, second);
     const scroller = p.locator('.settings-scroll');
     const bottom = await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });

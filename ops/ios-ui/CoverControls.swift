@@ -21,22 +21,22 @@ final class CoverControls: XCTestCase {
         let choose = app.buttons["cover.choose"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10))
         choose.tap()
-        sleep(3)
+        // PhotosUI may still be launching after the sheet is presented.
+        // Wait for a real thumbnail instead of tapping the loading spinner.
+        let grid = app.images.matching(identifier: "PXGGridLayout-Info")
+        let tile = grid.element(boundBy: index)
+        guard tile.waitForExistence(timeout: 80) else {
+            capture("picker-timeout-\(index)")
+            return XCTFail("PhotosUI did not present the test image")
+        }
         capture("picker-\(index)")
-        // PhotosUI can be out of process. The first-use privacy banner ends
-        // just above the first row on iPhone 16 Pro, the second visit can omit it.
-        let candidates = app.collectionViews.cells.allElementsBoundByIndex.filter {
-            $0.isHittable && $0.frame.width > 65 && $0.frame.height > 65 && $0.frame.width < 220
-        }
-        if candidates.count > index {
-            candidates[index].tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.16 + 0.33 * Double(index), dy: 0.47)).tap()
-        }
-        sleep(3)
-        capture("chosen-\(index)")
+        guard tile.isHittable else { return XCTFail("Test thumbnail not tappable") }
+        tile.tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: tile)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 15), .completed)
         let saved = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "合照已保存")).firstMatch
-        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        XCTAssertTrue(saved.waitForExistence(timeout: 15))
+        capture("chosen-\(index)")
         XCTAssertTrue(app.buttons["cover.remove"].waitForExistence(timeout: 5))
     }
 
