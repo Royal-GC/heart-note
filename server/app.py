@@ -329,29 +329,45 @@ def photo_fields(body):
 
 
 def valid_widget_cover(data):
-    """Bound the dimensions before phones decompress a member-supplied JPEG."""
+    """Check the JPEG frame bounds without relying on an encoder's metadata layout."""
     if not matches_photo_type("image/jpeg", data):
         return False
-    cursor, sized = 2, False
-    while cursor + 4 <= len(data) and data[cursor] == 0xff:
-        marker = data[cursor + 1]
-        cursor += 2
-        length = int.from_bytes(data[cursor:cursor + 2], "big")
-        if length < 2 or cursor + length > len(data):
+    cursor, components = 2, 0
+    while cursor < len(data):
+        if data[cursor] != 0xff:
             return False
-        if marker in (0xc0, 0xc2):
-            if sized or length < 11:
+        # JPEG permits padding bytes before a marker. Read each segment by
+        # length, so marker-shaped bytes in EXIF or a thumbnail are ignored.
+        while cursor < len(data) and data[cursor] == 0xff:
+            cursor += 1
+        if cursor + 3 > len(data):
+            return False
+        marker = data[cursor]
+        cursor += 1
+        length = int.from_bytes(data[cursor:cursor + 2], "big")
+        end = cursor + length
+        if length < 2 or end > len(data):
+            return False
+        if marker in (0xc0, 0xc1, 0xc2):
+            if components or length < 11 or data[cursor + 2] != 8:
                 return False
             height = int.from_bytes(data[cursor + 3:cursor + 5], "big")
             width = int.from_bytes(data[cursor + 5:cursor + 7], "big")
+            components = data[cursor + 7]
             if not (1 <= width <= 1024 and 1 <= height <= 1024):
                 return False
-            sized = True
+            if components not in (1, 3, 4) or length != 8 + 3 * components:
+                return False
         elif marker == 0xda:
-            return sized and cursor + length + 2 < len(data)
-        elif marker not in (0xc4, 0xdb, 0xdd, 0xe0, 0xe1, 0xe2, 0xee, 0xfe):
+            if not components or length < 8 or end + 2 >= len(data):
+                return False
+            count = data[cursor + 2]
+            return 1 <= count <= components and length == 6 + 2 * count
+        # Photos and ImageIO can add APP13 as well as JFIF, EXIF and ICC.
+        # All APP0..APP15 segments are length-prefixed and carry no frame size.
+        elif not (0xe0 <= marker <= 0xef or marker in (0xc4, 0xdb, 0xdd, 0xfe)):
             return False
-        cursor += length
+        cursor = end
     return False
 
 
@@ -1301,6 +1317,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json(405 if code == 501 else code, {"error": error})
 
     def serve_api(self):
+        self.body_started = False
         try:
             result = self.dispatch()
             if isinstance(result, AttachmentPayload):
@@ -1308,6 +1325,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json(200, result)
         except ApiError as exc:
+            self.discard_rejected_post()
             self.send_json(exc.status, {"error": exc.code})
         except HomeError as exc:
             code = str(exc) or "invalid_home_action"
@@ -1560,6 +1578,24 @@ class Handler(BaseHTTPRequestHandler):
     def member(self):
         return self.server.store.authenticate(self.bearer())
 
+    def discard_rejected_post(self):
+        # Auth and method checks may finish before the body arrives. Closing
+        # with unread bytes can lose the 401/405 response on Windows. Only
+        # drain small, bounded requests and never parse rejected payloads.
+        if self.command != "POST" or self.body_started:
+            return
+        value = self.headers.get("Content-Length", "")
+        if not re.fullmatch(r"[0-9]{1,10}", value) or not 0 < int(value) <= 401 * 1024:
+            return
+        original = self.connection.gettimeout()
+        try:
+            self.connection.settimeout(0.25)
+            self.rfile.read(int(value))
+        except OSError:
+            pass
+        finally:
+            self.connection.settimeout(original)
+
     def read_json(self, limit=BODY_LIMIT, oversized_error="body_too_large"):
         content_length = self.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,10}", content_length):
@@ -1567,6 +1603,7 @@ class Handler(BaseHTTPRequestHandler):
         size = int(content_length)
         if size > limit:
             raise ApiError(413, oversized_error)
+        self.body_started = True
         try:
             data = json.loads(self.rfile.read(size).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError, RecursionError, TimeoutError) as exc:

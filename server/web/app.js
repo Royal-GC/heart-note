@@ -17,6 +17,8 @@ const errorLabels = {
   invalid_state: '请检查选中的日期。',
   invalid_anniversary: '纪念日不能晚于今天。',
   invalid_photo: '这张图片打不开，请换一张照片。',
+  invalid_cover: '合照格式无法识别，请换一张照片。',
+  not_paired: '请先完成两个人的配对，再设置合照。',
   invalid_voice: '语音无法发送或播放，请重试。',
   voice_too_large: '语音太长，请录短一点。',
   voice_quota_exceeded: '信箱的语音空间已用完。',
@@ -179,6 +181,7 @@ async function api(path, { data, signal, session = token, timeout = 12000 } = {}
       signal: controller.signal
     });
     const result = await response.json().catch(() => null);
+    if (path === '/widget/cover' && response.status === 413) throw new Error('photo_too_large');
     if (!response.ok || !result) throw new Error(result?.error || (response.status === 429 ? 'rate_limited' : 'internal_error'));
     return result;
   } finally {
@@ -633,8 +636,12 @@ async function writeCover(file) {
     if (version !== coverGeneration) return;
     showCover(jpeg);
     flash(file ? '合照已保存，桌面刷新后就能看见。' : '已移除两个人的合照。');
-  } catch {
-    if (version === coverGeneration) flash('合照没有更新，请检查网络或换一张照片。', true);
+  } catch (error) {
+    if (version === coverGeneration) {
+      const message = error.name === 'AbortError' ? '更新合照超时，请稍后重试。'
+        : error.message === 'unauthorized' ? '登录已失效，请先确认信箱的登录状态。' : errorText(error);
+      flash(message, true);
+    }
   } finally {
     if (version === coverGeneration) coverBusy = $('cover-remove').disabled = $('cover-choose').disabled = false;
   }

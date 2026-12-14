@@ -62,6 +62,7 @@ final class WidgetControls: XCTestCase {
         settings.tap()
         sleep(1)
         capture("01-restored", app)
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "备用方案")).firstMatch.exists)
         XCTAssertEqual(version.frame.minY, before, accuracy: 5)
         let button = app.buttons["check-widgets"]
         if button.waitForExistence(timeout: 5), button.isHittable { button.tap() }

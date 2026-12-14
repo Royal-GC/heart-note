@@ -1,6 +1,6 @@
 # 2.13 桌面卡片与小家试穿
 
-Android 构建 31，iPhone 构建 33。沿用原应用标识、签名身份与配对。请覆盖安装，保留原应用数据。iPhone 要保留并签署小组件扩展。双端均可使用四类卡片。
+2.13.1 对应 Android 构建 32、iPhone 构建 34。沿用原应用标识、签名身份与配对。请覆盖安装，保留原应用数据。iPhone 要保留并签署小组件扩展。双端均可使用四类卡片。
 
 | 小组件 | 信息及大小 | 点开后 |
 | --- | --- | --- |
@@ -39,9 +39,14 @@ node tools/test_chat_recall.cjs 8318
 node tools/test_home_lookbook.cjs 8318
 node tools/test_home_relay.cjs 8318
 node tools/test_home_first_seat.cjs 8318
-node tools/check_offline_widget.cjs
 ```
 
 - 浏览器检查双方撤回、引用、缩放、部分遮挡、屏幕外和减少动态效果，断言粒子容器与可见气泡每条边的误差在 1 CSS 像素内，同时检查设置滚动和合照跨成员同步。衣橱脚本覆盖 8 套搭配、手势、旋转、对比、撤销、延迟加载和成员隔离。
 - iOS 模拟器使用 `ops/ios-ui/widget-simulator.yml` 与本地测试配对，分别验收两种共享权限、图库添加、地图、合照、卡片跳转、衣橱和撤回。测试用合照 `ops/ios-ui/widget-pair.jpg` 取自小家角色预览。正式真机工作流不包含模拟器测试逻辑。
 - Android 14 模拟器分别验证签名 APK 的覆盖升级和隔离配对的桌面行为。系统桌面固定大卡后检查长宽比例变化，另以 AppWidgetHost 检查窄卡、横卡、共享关闭与图片移除。模拟器不能代替个人手机的签名、启动器和系统后台调度验证。
+
+## 2.13.1 合照回归
+
+旧版 iPhone 从系统相册选图后，ImageIO 写出的 JPEG 含 APP13 元数据。2.13.0 的标记列表没有覆盖这段数据，导致有效图片被判为 `invalid_cover`。服务端现在按长度跳过所有 APP 段及标记填充字节，继续检查帧尺寸、扫描头和上传上限。2.13.0 发出的原始请求也可重试。iPhone 直接读取带方向校正的缩略图，减少一次 JPEG 转码。设置移除了备用离线入口，设备包不再包含该脚本。
+
+模拟器验收在 `ops/ios-ui/widget-simulator.yml` 勾选 `cover_check` 和 `without_group`。同时提供 `ops/ios-ui/CoverControls.swift`、`ops/ios-ui/cover-fixture.py`、两张测试图（App 图标和角色合照），以及 `server/{app.py,heart_home.py,home_geometry.py,home_geometry.json}`。测试在全新模拟器中点选系统相册的两张图，验证上传、替换与移除。临时服务直接使用本次提交的 API 和独立 SQLite 配对，分别用另一个成员的设置接口和桌面摘要核对图片。普通图库验收仍单独运行，不能仅凭预置合照的显示判断上传是否成功。

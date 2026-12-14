@@ -37,7 +37,7 @@ for file in ios/HeartNote.entitlements ios/Widgets/HeartNoteWidgets.entitlements
   plutil -lint "$file"
   test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.application-groups:0' "$file")" = group.fun.royalgc.heartnote
 done
-cmp ios/OfflineWidget.js "$app/OfflineWidget.js"
+test ! -e "$app/OfflineWidget.js"
 for f in ios/AppIcon*.png shared/icons/hn_*.png; do
   test -s "$app/$(basename "$f")"
 done

@@ -626,14 +626,33 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         coverRemove.setEnabled(!changingCover);
     }
 
+    private String coverFailure(Exception problem, boolean uploading) {
+        if (problem instanceof HeartApi.ApiException) {
+            HeartApi.ApiException reply = (HeartApi.ApiException) problem;
+            if ("invalid_cover".equals(reply.code)) return "照片格式无法识别，请换一张试试";
+            switch (reply.status) {
+                case 401: return "登录已失效，请先确认信箱的登录状态";
+                case 403: return "请先完成两个人的配对，再设置合照";
+                case 413: return "照片太大，请选择一张较小的照片";
+                case 429: return "操作有点快，请稍等一下再试";
+                default: return "服务暂时无法更新合照，请稍后再试（" + reply.status + "）";
+            }
+        }
+        if (!uploading) return "无法读取这张照片，请确认原图已下载，或换一张试试";
+        if (problem instanceof java.net.SocketTimeoutException) return "请求超时，请稍后再试";
+        return "无法连接到信箱，请检查网络后重试";
+    }
+
     private void saveCover(Uri uri) {
         if (changingCover || !paired || token.isEmpty()) return;
         String credential = token;
         changingCover = true;
         showCover();
         photos.execute(() -> {
+            boolean uploading = false;
             try {
                 JSONObject body = new JSONObject().put("jpeg", uri == null ? JSONObject.NULL : WidgetPictures.encodeCover(this, uri));
+                uploading = true;
                 HeartApi.request("/widget/cover", credential, body);
                 main.post(() -> {
                     if (!activeSession(credential)) return;
@@ -643,11 +662,12 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     Toast.makeText(this, uri == null ? "已移除合照" : "合照已保存，桌面刷新后显示", Toast.LENGTH_SHORT).show();
                 });
             } catch (Exception problem) {
+                String message = coverFailure(problem, uploading);
                 main.post(() -> {
                     if (!activeSession(credential)) return;
                     changingCover = false;
                     showCover();
-                    Toast.makeText(this, "照片没有更新，请检查网络或换张照片重试", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, message, Toast.LENGTH_LONG).show();
                 });
             }
         });

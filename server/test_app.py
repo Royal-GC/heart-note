@@ -160,6 +160,48 @@ class ApiTests(unittest.TestCase):
         self.request("POST", "/messages/retract", token=peer, body={"seq": first["seq"]})
         self.assertIsNone(when())
 
+    def test_widget_cover_accepts_imageio_segments_and_rejects_broken_frames(self):
+        from app import valid_widget_cover
+        photo = (Path(__file__).resolve().parents[1] / "ops/ios-ui/widget-pair.jpg").read_bytes()
+        self.assertTrue(valid_widget_cover(photo))
+        metadata = b"Photoshop 3.0\x008BIM" + b"\xff\xc0\x00\x02"
+        app13 = b"\xff\xed" + (2 + len(metadata)).to_bytes(2, "big") + metadata
+        padded = photo[:2] + b"\xff" + app13 + photo[2:]
+        self.assertTrue(valid_widget_cover(padded))
+        for m in range(0xe0, 0xf0):
+            self.assertTrue(valid_widget_cover(photo[:2] + bytes((255, m, 0, 2)) + photo[2:]))
+        frame = padded.index(b"\xff\xc0", 3 + len(app13))
+        scan = padded.index(b"\xff\xda", frame)
+        for invalid in (
+            padded[:frame+5] + b"\x04\x01" + padded[frame+7:],
+            padded[:frame+7] + b"\x00\x00" + padded[frame+9:],
+            padded[:frame] + padded[scan:],
+            padded[:scan] + padded[frame:],
+            padded[:scan+4] + b"\x00" + padded[scan+5:],
+            padded[:5] + b"\xff\xff" + padded[7:],
+            padded[:5] + b"\x00\x01" + padded[7:],
+            padded[:3] + b"\xff"*32 + b"\xff\xd9",
+        ):
+            self.assertFalse(valid_widget_cover(invalid))
+        mine, peer, _ = self.create_pair()
+        data = base64.b64encode(padded).decode()
+        self.assertEqual(self.request("POST", "/widget/cover", token=mine, body={"jpeg": data}),
+                         (200, {"hasCover": True}))
+        self.assertTrue(self.request("GET", "/widget/cards", token=peer)[1]["coverJPEG"] == data)
+
+    def test_rejected_cover_upload_keeps_http_error_when_body_arrives_late(self):
+        # Simulate URLSession sending the request headers and photo separately.
+        payload = b"x" * 60000
+        with closing(http.client.HTTPConnection(*self.server.server_address, timeout=3)) as conn:
+            conn.putrequest("POST", API_ROOT + "/widget/cover")
+            conn.putheader("Content-Length", str(len(payload)))
+            conn.endheaders()
+            time.sleep(0.03)
+            conn.send(payload)
+            response = conn.getresponse()
+            self.assertEqual(response.status, 401)
+            self.assertEqual(json.load(response), {"error": "unauthorized"})
+
     def test_widget_cover_allows_mobile_json_escaping_at_the_limit(self):
         from app import WIDGET_COVER_LIMIT
         mine, peer, _ = self.create_pair()

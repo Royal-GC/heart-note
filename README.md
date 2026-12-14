@@ -36,6 +36,7 @@
 | 2.11.0 | 安卓 `versionCode=29`，iPhone `CFBundleVersion=31`。小家用同一幅两层剖面场景连接五处空间，3D 骨骼人物走过房门和楼梯。iPhone 设置页可检查小组件安装和共享情况。 |
 | 2.12.0 | 安卓 `versionCode=30`，iPhone `CFBundleVersion=32`。三种 iPhone 小组件可独立联网，核对桌面编号后只需连接一次。小家衣橱加入八组双人搭配、单件混搭、撤销和个人收藏。 |
 | 2.13.0 | 安卓 `versionCode=31`，iPhone `CFBundleVersion=33`。纪念日中大卡可放双方共用的合照，新增想你了与对方位置，保留小家门牌。设置记住位置、衣橱支持对比与双指缩放，撤回特效对齐可见气泡。 |
+| 2.13.1 | 安卓 `versionCode=32`，iPhone `CFBundleVersion=34`。修复了从 iPhone 相册设置纪念日合照时，部分有效 JPEG 被拒收的问题。移除 iPhone 小组件设置中的备用离线方案。 |
 
 ## 主站项目更新日志
 

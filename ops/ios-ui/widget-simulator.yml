@@ -2,6 +2,11 @@ name: Verify widgets in SpringBoard
 on:
   workflow_dispatch:
     inputs:
+      cover_check:
+        description: Exercise PhotosUI, the production API and both members of a temporary pair
+        type: boolean
+        required: false
+        default: false
       recall_check:
         description: Exercise both chat retraction paths with a slowed simulator-only animation
         type: boolean
@@ -25,6 +30,7 @@ jobs:
       - name: Test the gallery and install the widget on an iPhone
         shell: bash
         env:
+          COVER_CHECK: ${{ inputs.cover_check }}
           RECALL_CHECK: ${{ inputs.recall_check }}
           WITHOUT_GROUP: ${{ inputs.without_group }}
         run: |
@@ -41,7 +47,9 @@ jobs:
           test -n "$device"
           echo "Running with iOS $sdk and $DEVELOPER_DIR" | tee "$dest/version.txt"
           xcrun simctl boot "$device"
-          if [[ "$RECALL_CHECK" = true ]]; then
+          if [[ "$COVER_CHECK" = true ]]; then
+            cp ops/ios-ui/CoverControls.swift "$RUNNER_TEMP/tests/"
+          elif [[ "$RECALL_CHECK" = true ]]; then
             cp ops/ios-ui/RecallControls.swift "$RUNNER_TEMP/tests/"
           else
             cp ops/ios-ui/WidgetControls.swift "$RUNNER_TEMP/tests/"
@@ -57,7 +65,9 @@ jobs:
               /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "$entitlements"
             done
             sed -i '' 's/FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: suite) != nil/false/' "$RUNNER_TEMP/sim-source/HeartWidgetSnapshot.swift"
-            sed -i '' 's/let missingGroup = false/let missingGroup = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
+            if [[ "$COVER_CHECK" != true ]]; then
+              sed -i '' 's/let missingGroup = false/let missingGroup = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
+            fi
           fi
           sed -i '' 's@https://royalgc.fun/heart-note/@http://127.0.0.1:18317/heart-note/@g' "$RUNNER_TEMP"/sim-source/*.swift "$RUNNER_TEMP"/sim-source/Widgets/*.swift
           plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true,"NSAllowsArbitraryLoads":true}' "$RUNNER_TEMP/sim-source/Info.plist"
@@ -71,10 +81,24 @@ jobs:
           anchor = 'UNUserNotificationCenter.current().delegate = self'
           f.write_text(f.read_text().replace(anchor, token + '\n        ' + anchor))
           PY
-          python3 ops/ios-ui/widget-fixture.py > "$dest/fixture.log" 2>&1 &
+          if [[ "$COVER_CHECK" = true ]]; then
+            api_python=""
+            for exe in python3.12 python3.13 python3.11 python3.10 python3; do
+              if "$exe" -c 'import sys; assert sys.version_info[:2] >= (3,10)' 2>/dev/null; then api_python="$exe"; break; fi
+            done
+            test -n "$api_python"
+            "$api_python" -u ops/ios-ui/cover-fixture.py > "$dest/fixture.log" 2>&1 &
+          else
+            python3 ops/ios-ui/widget-fixture.py > "$dest/fixture.log" 2>&1 &
+          fi
           fixture=$!
           trap 'kill "$fixture" 2>/dev/null || true' EXIT
           xcrun simctl bootstatus "$device" -b
+          if [[ "$COVER_CHECK" = true ]]; then
+            xcrun simctl addmedia "$device" ios/AppIcon60x60@3x.png ops/ios-ui/widget-pair.jpg
+            sleep 1
+            curl -fsS http://127.0.0.1:18317/heart-note/api/healthz
+          fi
           echo 'Building Controls and the embedded widget extension'
           derived="$RUNNER_TEMP/derived"
           base=(-project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -derivedDataPath "$derived" -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO)
@@ -95,7 +119,7 @@ jobs:
           xcrun simctl install "$device" "$bundle"
           xcrun simctl launch --console "$device" fun.royalgc.heartnote > "$dest/launch.log" 2>&1 &
           # A fresh simulator may not have indexed the new extension yet.
-          if [[ "$RECALL_CHECK" = true ]]; then sleep 7; else
+          if [[ "$RECALL_CHECK" = true || "$COVER_CHECK" = true ]]; then sleep 7; else
             for n in {1..24}; do
               if xcrun simctl spawn "$device" log show --last 4m --style compact --predicate 'process == "chronod" AND eventMessage CONTAINS "heart-note-anniversary"' 2>/dev/null | grep 'Found: <CHSWidgetDescriptor' >/dev/null; then break; fi
               sleep 4

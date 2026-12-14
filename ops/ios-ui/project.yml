@@ -10,9 +10,7 @@ targets:
     platform: iOS
     sources:
       - path: sim-source
-        excludes: ["Info.plist", "*.entitlements", "OfflineWidget.js", "Widgets"]
-      - path: sim-source/OfflineWidget.js
-        buildPhase: resources
+        excludes: ["Info.plist", "*.entitlements", "Widgets"]
       - path: SceneIcons
         buildPhase: resources
       - path: HomeScene

@@ -5,7 +5,6 @@ import WidgetKit
 /// Bundle presence, shared storage and widgets on the Home Screen are separate facts.
 /// WidgetCenter doesn't report whether an unconfigured kind is listed in the gallery.
 struct WidgetHealth: View {
-    let anniversary: String?
     let api: NativeAPI
     @Binding var pending: WidgetDevice?
     let refresh: () -> Void
@@ -22,7 +21,6 @@ struct WidgetHealth: View {
     @State private var updating = false
     @State private var status: String?
     @State private var grantRequest = UUID()
-    @State private var copied = false
     @Environment(\.scenePhase) private var phase
     @State private var installed: [String]?
     @State private var failed = false
@@ -94,29 +92,6 @@ struct WidgetHealth: View {
                 if installed?.isEmpty != false {
                     Text("搜不到？本页只能检查包内容和已添加的组件。请让签名方确认扩展也有匹配的签名和描述文件，保留原应用和配对。")
                 }
-            }
-            if let source = Self.offlineSource {
-                Divider()
-                DisclosureGroup("备用方案 · 离线纪念日") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("如果重签后仍然搜不到心上铃，可以添加 Scriptable 小组件。它能算纪念日天数，提供小家和位置页入口。")
-                        if let date = anniversary, ShanghaiDay.parse(date) != nil {
-                            Text("复制时会带上纪念日 \(date)。脚本只在本机计算，不含登录或配对信息。")
-                        } else {
-                            Text("先在上方设置纪念日，或在小组件参数里填写日期，格式为 YYYY-MM-DD。")
-                        }
-                        Link("在 App Store 查看 Scriptable", destination: URL(string: "https://apps.apple.com/cn/app/scriptable/id1405459188")!)
-                        Button(copied ? "已复制，去 Scriptable 粘贴" : "复制离线小组件脚本") {
-                            let date = ShanghaiDay.parse(anniversary).map { ShanghaiDay.encode($0) } ?? ""
-                            let script = source.replacingOccurrences(of: "const savedDate = \"\";", with: "const savedDate = \"\(date)\";")
-                            UIPasteboard.general.setItems([["public.utf8-plain-text": script]], options: [.localOnly: true])
-                            copied = true
-                        }.buttonStyle(.bordered)
-                        Text("打开 Scriptable，点 ＋，粘贴脚本并保存为「心上铃」。回主屏幕添加 Scriptable 小组件，长按它，点「编辑小组件」，选择刚保存的脚本。")
-                        Text("更改纪念日后可重新复制。也可以直接改小组件参数。")
-                    }.padding(.top, 9)
-                }
-                .onChange(of: anniversary) { _ in copied = false }
             }
         }
         .font(.footnote)
@@ -219,11 +194,6 @@ struct WidgetHealth: View {
             }
         }
     }
-
-    private static let offlineSource: String? = {
-        guard let url = Bundle.main.url(forResource: "OfflineWidget", withExtension: "js") else { return nil }
-        return try? String(contentsOf: url, encoding: .utf8)
-    }()
 
     private func check(reload: Bool = false) {
         if reload { status = nil }

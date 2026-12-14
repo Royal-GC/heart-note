@@ -1,5 +1,6 @@
 import AVFoundation
 import CryptoKit
+import ImageIO
 import Photos
 import PhotosUI
 import SwiftUI
@@ -345,6 +346,19 @@ private struct ChatRowFrames: PreferenceKey {
         }
     }
 
+    func coverSaved(_ jpeg: Data?) {
+        // Invalidate any older read and show the accepted photo immediately.
+        // A failed follow-up fetch must not undo a successful write.
+        widgetRefresh?.cancel()
+        widgetGeneration += 1
+        widgetRefresh = nil
+        var value = cards ?? HeartWidgetSnapshot(anniversary: roomState?.anniversary, unreadNotes: 0, peerCooking: false)
+        value.coverJPEG = jpeg
+        value.coverKey = jpeg.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
+        cards = value
+        refreshWidgets(force: true)
+    }
+
     private func clearWidgetSnapshot() {
         widgetRefresh?.cancel()
         widgetRefresh = nil
@@ -626,6 +640,10 @@ struct HeartNativeRoot: View {
         let id = UUID()
         let destination: Destination
         let camera: Bool
+        var isCover: Bool {
+            if case .cover = destination { return true }
+            return false
+        }
     }
 
     var body: some View {
@@ -679,7 +697,13 @@ struct HeartNativeRoot: View {
         }
         .sheet(item: $selected) { pick in
             if pick.camera { NativeCamera { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
-            else { NativeAlbumPicker { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
+            else {
+                NativeAlbumPicker(cover: pick.isCover, failed: {
+                    selected = nil
+                    if pick.isCover { coverNotice = "没能读取这张照片。请确认原图已下载，或换一张试试。" }
+                    else { model.status = "没能读取这张照片，请换一张试试。" }
+                }) { finishPick($0, destination: pick.destination) }.ignoresSafeArea()
+            }
         }
         .sheet(item: $preview) { item in
             VStack(spacing: 16) {
@@ -1240,7 +1264,7 @@ struct HeartNativeRoot: View {
                     anniversaryCard
                     HeartLocationSettings(model: location)
                     chatAppearance
-                    WidgetHealth(anniversary: model.roomState?.anniversary, api: model.api, pending: $lifecycle.pendingDevice) { model.refreshWidgets(force: true) }
+                    WidgetHealth(api: model.api, pending: $lifecycle.pendingDevice) { model.refreshWidgets(force: true) }
                     Text("心上铃  ·  v\(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")  (\(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""))")
                         .font(.footnote.monospacedDigit()).foregroundColor(muted)
                         .frame(maxWidth: .infinity).padding(.vertical, 9)
@@ -1367,22 +1391,34 @@ struct HeartNativeRoot: View {
         savingCover = true
         coverNotice = ""
         defer { savingCover = false }
+        // The picker prepares the widget-size JPEG once. Only an explicit
+        // confirmation of removal is allowed to send null to the server.
         var payload: [String: Any] = ["jpeg": NSNull()]
-        if let bytes = bytes {
-            guard let image = UIImage(data: bytes), let jpeg = coverJPEG(image) else {
-                coverNotice = "这张照片没能处理，请换一张。"
-                return
-            }
-            payload["jpeg"] = jpeg.base64EncodedString()
-        }
+        if let bytes = bytes { payload["jpeg"] = bytes.base64EncodedString() }
         do {
             struct Response: Decodable { let hasCover: Bool }
             let result: Response = try await connection.json("/widget/cover", payload)
             guard connection.token == model.token else { return }
             coverNotice = result.hasCover ? "合照已保存，桌面刷新后就能看见。" : "已移除两个人的合照。"
-            model.refreshWidgets(force: true)
+            model.coverSaved(bytes)
         } catch {
-            if connection.token == model.token { coverNotice = "合照没有更新，请检查网络后重试。" }
+            guard connection.token == model.token else { return }
+            if let problem = error as? NativeError {
+                switch problem.status {
+                case 401: coverNotice = "登录已失效，请先确认信箱的登录状态。"
+                case 403: coverNotice = "请先完成两个人的配对，再设置合照。"
+                case 413: coverNotice = "照片太大，请选择一张较小的照片。"
+                case 429: coverNotice = "操作有点快，请稍等一下再试。"
+                case 400 where problem.code == "invalid_cover":
+                    coverNotice = "照片格式无法识别，请换一张试试。"
+                default: coverNotice = "服务暂时无法更新合照，请稍后再试（\(problem.status)）。"
+                }
+            } else if let issue = error as? URLError {
+                coverNotice = issue.code == .timedOut ? "上传超时，请稍后再试。" : "网络连接中断，请联网后重试。"
+            } else {
+                coverNotice = "没能确认更新结果，请重新打开设置查看合照。"
+                model.refreshWidgets(force: true)
+            }
         }
     }
 
@@ -1474,6 +1510,7 @@ private func coverJPEG(_ image: UIImage) -> Data? {
     guard maximum > 0 else { return nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1; format.opaque = true
+    format.preferredRange = .standard
     for edge in [CGFloat(896), 720, 576, 440, 320] {
         let scale = min(1, edge / maximum)
         let size = CGSize(width: max(1, round(image.size.width * scale)), height: max(1, round(image.size.height * scale)))
@@ -1506,8 +1543,10 @@ private func normalizedJPEG(_ image: UIImage) -> Data? {
 }
 
 private struct NativeAlbumPicker: UIViewControllerRepresentable {
+    let cover: Bool
+    let failed: () -> Void
     let result: (Data?) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(result) }
+    func makeCoordinator() -> Coordinator { Coordinator(cover, failed, result) }
     func makeUIViewController(context: Context) -> PHPickerViewController {
         var config = PHPickerConfiguration()
         config.selectionLimit = 1
@@ -1518,13 +1557,41 @@ private struct NativeAlbumPicker: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ uiViewController: PHPickerViewController, context: Context) {}
     final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let cover: Bool
+        let failed: () -> Void
         let result: (Data?) -> Void
-        init(_ result: @escaping (Data?) -> Void) { self.result = result }
+        init(_ cover: Bool, _ failed: @escaping () -> Void, _ result: @escaping (Data?) -> Void) {
+            self.cover = cover; self.failed = failed; self.result = result
+        }
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-            guard let provider = results.first?.itemProvider, provider.canLoadObject(ofClass: UIImage.self) else { result(nil); return }
-            provider.loadObject(ofClass: UIImage.self) { [result] object, _ in
-                DispatchQueue.main.async { result((object as? UIImage).flatMap(normalizedJPEG)) }
+            guard let provider = results.first?.itemProvider else { result(nil); return }
+            guard cover else { loadImage(provider); return }
+            // Decode a bounded thumbnail while the temporary Photos URL is
+            // valid. No full-resolution camera image or intermediate chat JPEG.
+            provider.loadFileRepresentation(forTypeIdentifier: "public.image") { [self] url, _ in
+                let options: [CFString: Any] = [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 896
+                ]
+                guard let url = url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                      let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                    DispatchQueue.main.async { self.loadImage(provider) }
+                    return
+                }
+                DispatchQueue.main.async { self.finish(UIImage(cgImage: thumb)) }
             }
+        }
+        private func loadImage(_ provider: NSItemProvider) {
+            guard provider.canLoadObject(ofClass: UIImage.self) else { failed(); return }
+            provider.loadObject(ofClass: UIImage.self) { [self] object, _ in
+                DispatchQueue.main.async { self.finish(object as? UIImage) }
+            }
+        }
+        private func finish(_ image: UIImage?) {
+            guard let image = image,
+                  let data = (cover ? coverJPEG(image) : normalizedJPEG(image)) else { failed(); return }
+            result(data)
         }
     }
 }

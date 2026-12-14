@@ -117,12 +117,34 @@ const dir = process.argv[3] || 'output/playwright/recall';
     assert.ok(shared && shared.length <= 150 * 1024 * 4 / 3);
     assert.ok((await photo.getAttribute('src')) === 'data:image/jpeg;base64,' + shared);
     await save('cover');
+    // Simulate a rejected replacement. The original thumbnail and the other
+    // member's cover must survive every failure with a useful reason.
+    for (const [status, error, expected] of [
+      [400, 'invalid_cover', '合照格式无法识别'],
+      [413, 'body_too_large', '这张照片太大'],
+      [401, 'unauthorized', '登录已失效'],
+      [429, 'rate_limited', '操作有点快']
+    ]) {
+      await p.route('**/api/widget/cover', route => route.fulfill({ status, json: { error } }), { times: 1 });
+      await p.locator('#cover-file').setInputFiles(path.join(__dirname, '../ios/AppIcon60x60@3x.png'));
+      await p.locator('#feedback').filter({ hasText: expected }).waitFor();
+      assert.ok((await photo.getAttribute('src')) === 'data:image/jpeg;base64,' + shared);
+      assert.ok(await otherCover() === shared);
+    }
+    await p.locator('#cover-file').setInputFiles(path.join(__dirname, '../ios/AppIcon60x60@3x.png'));
+    await p.locator('#feedback').filter({ hasText: '合照已保存' }).waitFor();
+    const replacement = await otherCover();
+    assert.ok(replacement && replacement !== shared);
+    assert.ok((await photo.getAttribute('src')) === 'data:image/jpeg;base64,' + replacement);
+    await post('widget/cover', { jpeg: shared }, second);
     const scroller = p.locator('.settings-scroll');
     const bottom = await scroller.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop; });
     assert.ok(bottom > 0);
     await p.locator('[data-tab=chat]').tap();
     await settings.tap();
     assert.equal(await scroller.evaluate(el => el.scrollTop), bottom);
+    await p.waitForFunction(value => document.querySelector('#cover-view').src === 'data:image/jpeg;base64,' + value, shared);
+    console.log('PASS upload errors, no data loss, replacement by both members');
     await save('restored');
     p.once('dialog', dialog => dialog.accept());
     await p.locator('#cover-remove').tap();
