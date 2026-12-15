@@ -4,6 +4,7 @@ import {clone as cloneRig} from 'three/addons/utils/SkeletonUtils.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 import {prepareWardrobe, addLayer, dress} from './knit-fit.js';
 import {storySheets} from './story-features.js';
+import {copyTexturePixels,uploadedTexture} from './texture-upload.js';
 import {applyFace} from './face-ink.js';
 import {applyHair} from './hair-ink.js';
 import {bindRig,attachGarment,move} from './movement.js';
@@ -34,18 +35,25 @@ async function read(name){
 }
 async function textureSize(object){
   // Keep GPU textures bounded even when the two residents share no garments.
-  const maps=new Set();
-  object.traverse(mesh=>{if(mesh.isMesh&&mesh.material.map)maps.add(mesh.material.map);});
-  for(const map of maps){
+  const maps=new Map();
+  object.traverse(mesh=>{
+    if(!mesh.isMesh||!mesh.material.map)return;
+    const map=mesh.material.map;
+    if(!maps.has(map))maps.set(map,new Set());
+    maps.get(map).add(mesh.material);
+  });
+  for(const [map,materials] of maps){
     const image=map.image;
-    const f=1024/Math.max(image.width,image.height);
-    if(f>=1)continue;
+    const f=Math.min(1,1024/Math.max(image.width,image.height));
+    if(f===1&&!copyTexturePixels)continue;
     const canvas=document.createElement('canvas');
     canvas.width=Math.round(image.width*f);canvas.height=Math.round(image.height*f);
-    const brush=canvas.getContext('2d');
+    const brush=canvas.getContext('2d',copyTexturePixels?{willReadFrequently:true}:undefined);
     brush.imageSmoothingQuality='high';
     brush.drawImage(image,0,0,canvas.width,canvas.height);
-    image.close?.();map.image=canvas;map.needsUpdate=true;
+    const texture=uploadedTexture(canvas,map);
+    for(const material of materials)material.map=texture;
+    image.close?.();
   }
 }
 function get(name){

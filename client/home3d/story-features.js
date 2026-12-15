@@ -1,4 +1,5 @@
 import { CanvasTexture, SRGBColorSpace } from 'three';
+import { copyTexturePixels, uploadedTexture } from './texture-upload.js';
 
 // Independent transparent decals, drawn at 2x in 256-unit cells.
 // The two eyes share a light direction, including after the right lid is reflected.
@@ -90,7 +91,7 @@ function decal(part, curl, style='story') {
   const pair = part !== 'mouth';
   canvas.width = pair ? 1024 : 512;
   canvas.height = 512;
-  const c = canvas.getContext('2d');
+  const c = canvas.getContext('2d', copyTexturePixels ? { willReadFrequently: true } : undefined);
   c.scale(2,2);
   if (pair) {
     const draw = style === 'round' ? (ctx, _,dir) => roundEye(ctx,dir)
@@ -107,7 +108,7 @@ function decal(part, curl, style='story') {
   map.colorSpace = SRGBColorSpace;
   map.anisotropy = 4;
   map.name = [part,style,curl?'xuan':'chao'].join('-');
-  return map;
+  return copyTexturePixels ? uploadedTexture(canvas, map) : map;
 }
 export function storySheets() {
   const sheets = {};

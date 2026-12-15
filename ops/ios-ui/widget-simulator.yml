@@ -2,6 +2,11 @@ name: Verify widgets in SpringBoard
 on:
   workflow_dispatch:
     inputs:
+      wardrobe_check:
+        description: Verify outfit thumbnails and paired fitting textures in WebKit
+        type: boolean
+        required: false
+        default: false
       photo_layout:
         description: Measure the installed medium and large cards with four different photo shapes
         type: boolean
@@ -35,12 +40,14 @@ jobs:
       - name: Test the gallery and install the widget on an iPhone
         shell: bash
         env:
+          WARDROBE_CHECK: ${{ inputs.wardrobe_check }}
           PHOTO_LAYOUT: ${{ inputs.photo_layout }}
           COVER_CHECK: ${{ inputs.cover_check }}
           RECALL_CHECK: ${{ inputs.recall_check }}
           WITHOUT_GROUP: ${{ inputs.without_group }}
         run: |
           set -euo pipefail
+          WARDROBE_CHECK=${WARDROBE_CHECK:-false}
           dest="$RUNNER_TEMP/verification"
           mkdir -p "$dest" "$RUNNER_TEMP/tests" "$RUNNER_TEMP/HomeScene"
           device=""
@@ -59,6 +66,10 @@ jobs:
             cp ops/ios-ui/RecallControls.swift "$RUNNER_TEMP/tests/"
           else
             cp ops/ios-ui/WidgetControls.swift "$RUNNER_TEMP/tests/"
+          fi
+          if [[ "$WARDROBE_CHECK" = true ]]; then
+            sed -i '' 's/let wardrobeCheck = false/let wardrobeCheck = true/' "$RUNNER_TEMP/tests/WidgetControls.swift"
+            grep -q 'let wardrobeCheck = true' "$RUNNER_TEMP/tests/WidgetControls.swift"
           fi
           if [[ "$PHOTO_LAYOUT" = true ]]; then
             test -f "$RUNNER_TEMP/tests/WidgetControls.swift"
@@ -140,7 +151,7 @@ jobs:
           xcrun simctl install "$device" "$bundle"
           xcrun simctl launch --console "$device" fun.royalgc.heartnote > "$dest/launch.log" 2>&1 &
           # A fresh simulator may not have indexed the new extension yet.
-          if [[ "$RECALL_CHECK" = true || "$COVER_CHECK" = true ]]; then sleep 7; else
+          if [[ "$RECALL_CHECK" = true || "$COVER_CHECK" = true || "$WARDROBE_CHECK" = true ]]; then sleep 7; else
             for n in {1..24}; do
               if xcrun simctl spawn "$device" log show --last 4m --style compact --predicate 'process == "chronod" AND eventMessage CONTAINS "heart-note-anniversary"' 2>/dev/null | grep 'Found: <CHSWidgetDescriptor' >/dev/null; then break; fi
               sleep 4
@@ -165,6 +176,10 @@ jobs:
           tail -n 20 "$dest/test.log" | cut -c1-320
           xcrun simctl io "$device" screenshot "$dest/final.png"
           xcrun xcresulttool export attachments --path "$RUNNER_TEMP/widgets.xcresult" --output-path "$dest/report"
+          if [[ "$WARDROBE_CHECK" = true ]]; then
+            # Preserve the original resolution for checking the edges of individual tiles.
+            exit "$result"
+          fi
           xcrun simctl spawn "$device" log show --last 8m --style compact --predicate 'eventMessage CONTAINS[c] "fun.royalgc.heartnote" OR process == "HeartNote" OR process == "HeartNoteWidgets"' > "$dest/extension.log"
           grep -i -e "query returned" -e "Found: <CHSWidgetDescriptor" "$dest/extension.log" | tail -n 8
           for crash in "$HOME"/Library/Logs/DiagnosticReports/HeartNote*.ips; do

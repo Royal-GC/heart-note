@@ -39,6 +39,7 @@
 | 2.13.1 | 安卓 `versionCode=32`，iPhone `CFBundleVersion=34`。修复了从 iPhone 相册设置纪念日合照时，部分有效 JPEG 被拒收的问题。移除 iPhone 小组件设置中的备用离线方案。 |
 | 2.13.2 | 安卓 `versionCode=33`，iPhone `CFBundleVersion=35`。纪念日合照按原图比例排版，去掉模糊补边。照片与天数在卡片上自动换位，原有合照无需重新上传。 |
 | 2.13.3 | 安卓 `versionCode=34`，iPhone `CFBundleVersion=36`。修复衣橱缩略图串图和拉伸，改进双人试穿取景、小屏横向布局和单件细看。 |
+| 2.13.4 | 安卓 `versionCode=35`，iPhone `CFBundleVersion=37`。修复 iPhone 衣橱试穿时部分衣物全黑、眼睛与嘴巴缺失的显示问题，保留 2.13.3 的缩略图和取景调整。 |
 
 ## 主站项目更新日志
 

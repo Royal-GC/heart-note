@@ -1,9 +1,11 @@
 import XCTest
+import UIKit
 
 @MainActor
 final class WidgetControls: XCTestCase {
     private let missingGroup = false
     private let photoLayout = false
+    private let wardrobeCheck = false
     private lazy var spring = XCUIApplication(bundleIdentifier: "com.apple.springboard")
     private lazy var app = XCUIApplication(bundleIdentifier: "fun.royalgc.heartnote")
 
@@ -227,9 +229,38 @@ final class WidgetControls: XCTestCase {
         }
     }
 
-    /// Check the embedded scene before the widget gallery depends on SpringBoard indexing.
+    // A missing WebGL map still produces a valid, opaque silhouette. Inspect
+    // the screenshot in addition to the visibility of the native controls.
+    private func captureFitting(_ name: String) {
+        let screen = XCUIScreen.main.screenshot()
+        let shot = XCTAttachment(screenshot: screen)
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+        guard let image = screen.image.cgImage else { return XCTFail("Missing screenshot") }
+        let w = 200, h = 400
+        let space = CGColorSpaceCreateDeviceRGB()
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        rgba.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) -> Void in
+            guard let context = CGContext(data: bytes.baseAddress, width: w, height: h,
+                bitsPerComponent: 8, bytesPerRow: w * 4, space: space,
+                bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return XCTFail("Could not sample the wardrobe")
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+        }
+        var black = 0
+        for p in stride(from: 0, to: rgba.count, by: 4) {
+            if max(rgba[p], rgba[p + 1], rgba[p + 2]) < 12 { black += 1 }
+        }
+        print("Captured \(name) with \(black) near-black pixels out of \(w * h)")
+        XCTAssertLessThan(black, w * h / 100, "Missing model textures in \(name)")
+    }
+
     /// The local pair owns a wide-brim hat in the picnic set. Leave the draft unchanged.
     private func checkWardrobeCatalog() {
+        let dismiss = spring.alerts.buttons.firstMatch
+        if dismiss.waitForExistence(timeout: 4) { dismiss.tap() }
         let home = app.buttons["tab.home"]
         guard home.waitForExistence(timeout: 8) else { return XCTFail("Missing home tab") }
         home.tap()
@@ -251,7 +282,7 @@ final class WidgetControls: XCTestCase {
         XCTAssertTrue(picnic.isHittable)
         XCTAssertTrue(control("夜航星星").isHittable)
         sleep(2)
-        capture("catalog-sets", app)
+        captureFitting("catalog-sets")
         picnic.tap()
         control("双人试穿").tap()
         control("身上").tap()
@@ -267,19 +298,23 @@ final class WidgetControls: XCTestCase {
         XCTAssertTrue(control("全身").exists)
         XCTAssertTrue(control("单人试穿").exists)
         sleep(3)
-        capture("catalog-brim", app)
+        captureFitting("catalog-brim")
+        control("原搭").tap()
+        XCTAssertTrue(control("返回试穿").waitForExistence(timeout: 6))
+        sleep(2)
+        captureFitting("catalog-original")
+        control("返回试穿").tap()
+        XCTAssertTrue(control("原搭").waitForExistence(timeout: 6))
         control("撤销").tap()
         sleep(1)
         XCTAssertTrue(control("穿这套").waitForExistence(timeout: 5))
         XCTAssertFalse(control("穿这套").isEnabled)
-        app.buttons["tab.settings"].tap()
-        XCTAssertTrue(app.staticTexts["settings.version"].waitForExistence(timeout: 8))
     }
 
     func testWidgetGallery() throws {
+        if wardrobeCheck { return checkWardrobeCatalog() }
         openApp()
         if photoLayout { return try checkPhotoLayout() }
-        if !missingGroup { checkWardrobeCatalog() }
         try addWidget(7)
         if missingGroup {
             let confirm = app.buttons["确认连接"]
