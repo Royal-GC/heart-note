@@ -1030,6 +1030,7 @@
   function closePanel() {
     if(panel==='wardrobe'){
       ++previewTicket;clearTimeout(previewTick);cancelAnimationFrame(previewFrame);previewFrame=0;
+      previewObserver?.disconnect();
       comparing=false;previewReady=false;window.HomeResidents?.drop('closet');window.HomeResidents?.drop('together');window.HomeResidents?.drop('saved-mini');
     }
     if(panel==='portrait'){portraitSession?.dispose();portraitSession=null;}
@@ -1561,6 +1562,9 @@
     if(previewFrame)return;
     previewFrame=requestAnimationFrame(()=>{previewFrame=0;drawWardrobePreview();});
   }
+  // Safe-area and text-size changes can resize the fitting canvas without
+  // resizing the WebView. Observe just the canvas that survives tab changes.
+  const previewObserver=window.ResizeObserver?new ResizeObserver(queuePreview):null;
   function focusLine(){
     if(focusY!==null)return focusY;
     if(previewPose==='sleep')return .07;
@@ -1595,17 +1599,26 @@
     const w=preview.width,h=preview.height;
     const full=Math.min(h*(lying?.94:.87),w/(duo?lying?2.29:1.37:lying?1.19:.81));
     const detail=closeUp&&!lying;
-    const size=detail?Math.max(full,Math.min(h*2.08,w*detailWidth())):full;
     const seated=previewPose==='sit';
-    let y=h/2+size*(detail?focusLine():lying?.13:seated?.23:.5);
-    if(detail && focusY===null){
-      // Use the space between the real controls, including the phone's safe
-      // area. Avoid empty space beyond the hat or shoes on automatic close-ups.
+    let size=full,y=h/2+size*(lying?.13:seated?.23:.5);
+    if(detail){
       const heading=drawer.querySelector('.wardrobe-preview .house-panel-head');
       const playback=drawer.querySelector('.wardrobe-playback');
-      const head=(heading.offsetTop+heading.offsetHeight+6)*ratio+size*(seated?.72:1.035);
-      const feet=(playback.offsetTop-6)*ratio-size*(seated?.27:.035);
-      y=clamp(y,Math.min(head,feet),Math.max(head,feet));
+      const top=(heading.offsetTop+heading.offsetHeight-preview.offsetTop)*ratio;
+      const bottom=(playback.offsetTop-preview.offsetTop)*ratio;
+      const above=seated?.72:1.035,below=seated?.27:.035;
+      size=Math.max(full,Math.min(h*2.08,w*detailWidth()));
+      // Keep both people between the actual controls, even on a phone where
+      // the status area and native tabs take up much of the preview.
+      if(duo)size=Math.min(size,Math.max(1,bottom-top)/(above+below));
+      y=h/2+size*focusLine();
+      if(focusY===null && duo){
+        // Keep the pair on the same floor when switching hats and shoes.
+        y=(top+bottom+size*(above-below))/2;
+      }else if(focusY===null){
+        const head=top+6*ratio+size*above,feet=bottom-6*ratio-size*below;
+        y=clamp(y,Math.min(head,feet),Math.max(head,feet));
+      }
     }
     preview.dataset.focus=String((y-h/2)/size);
     preview.dataset.scale=String(size/ratio);
@@ -1799,7 +1812,10 @@
     const portrait=prior||el('canvas');
     portrait.setAttribute('role','img');
     portrait.setAttribute('aria-label',(comparing?'原搭':duo?'双人试穿':'当前搭配')+' · '+wardrobe.poses[previewPose]);
-    if(!prior)spinPreview(portrait);
+    if(!prior){
+      spinPreview(portrait);
+      previewObserver?.observe(portrait);
+    }
     const progress=el('button','正在试穿…','wardrobe-progress');progress.type='button';
     preview.append(portrait,progress);
     const playback=el('div',undefined,'wardrobe-playback');

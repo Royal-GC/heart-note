@@ -10,6 +10,7 @@ async function check(){
     const room=await (await context.request.post(url+'api/rooms',{data:{}})).json();
     const peer=await (await context.request.post(url+'api/join',{data:{invite:room.invite}})).json();
     const p=await context.newPage();
+    const cdp=await context.newCDPSession(p);
     const errors=[];
     p.on('pageerror',e=>errors.push(e.message));
     const ready=async()=>p.locator('.wardrobe-progress').waitFor({state:'hidden'});
@@ -63,7 +64,11 @@ async function check(){
       await tap('[data-command=wardrobe-duo]');
       await tab('wearing');
       await tap('[data-wardrobe-jump=hat]');
-      for(const [width,height] of [[393,852],[320,568],[320,920],[568,320],[667,375],[844,390],[1024,768]]){
+      const camera=()=>p.locator('.wardrobe-preview canvas').evaluate(c=>[c.dataset.scale,c.dataset.focus]);
+      // The native tab strip and the status area leave less room than a
+      // full-screen browser. Check the painted silhouettes against both bars.
+      for(const [width,height,inset=0] of [[393,763],[393,763,59],[402,781,62],[393,852],[320,568],[320,920],[568,320],[667,375],[844,390],[1024,768]]){
+        await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:inset}});
         await p.setViewportSize({width,height});
         await p.waitForFunction(()=>{
           const c=document.querySelector('.wardrobe-preview canvas');
@@ -73,21 +78,27 @@ async function check(){
           const rect=s=>document.querySelector(s).getBoundingClientRect();
           const c=document.querySelector('.wardrobe-preview canvas');
           const data=c.getContext('2d').getImageData(0,0,c.width,c.height).data;
-          let left=c.width,right=-1,top=c.height;
+          let left=c.width,right=-1,top=c.height,bottom=-1;
           for(let k=3;k<data.length;k+=4){
             if(data[k]<128)continue;
-            const x=(k>>>2)%c.width;
-            left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,Math.floor((k>>>2)/c.width));
+            const x=(k>>>2)%c.width,y=Math.floor((k>>>2)/c.width);
+            left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);
           }
           const actions=rect('.wardrobe-actions'),head=rect('.wardrobe-preview .house-panel-head');
           const square=Array.from(document.querySelectorAll('.closet-tile'),icon=>icon.getBoundingClientRect())
             .every(r=>r.width>0&&Math.abs(r.width-r.height)<.1);
           return {bottom:actions.bottom,right:actions.right,margin:Math.min(left,c.width-1-right),
-            above:top*c.clientHeight/c.height+c.getBoundingClientRect().top-head.bottom,painted:right>left,square};
+            above:top*c.clientHeight/c.height+c.getBoundingClientRect().top-head.bottom,
+            below:rect('.wardrobe-playback').top-c.getBoundingClientRect().top-(bottom+1)*c.clientHeight/c.height,
+            painted:right>left,square};
         });
-        assert(layout.painted&&layout.margin>0&&layout.above>0,JSON.stringify({width,layout}));
+        assert(layout.painted&&layout.margin>0&&layout.above>0&&layout.below>0,JSON.stringify({width,height,inset,layout}));
         assert(layout.square,'non-square thumbnail after resize to '+width+'x'+height);
         assert(layout.bottom<=height+1&&layout.right<=width+1,JSON.stringify({width,layout}));
+        const hatView=await camera();
+        await tab('shoes');
+        assert.deepEqual(await camera(),hatView,'paired outfits moved when switching from hats to shoes');
+        await tab('hat');
       }
       await tab('sets');
       assert.equal(await p.locator('.wardrobe-preview.is-detail').count(),0);

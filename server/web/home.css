@@ -453,6 +453,8 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   animation: none;
 }
 .wardrobe-preview {
+  --fitting-top: max(9px, env(safe-area-inset-top));
+  --fitting-bottom: 17px;
   position: relative;
   display: flex;
   min-height: min(205px, 48vh);
@@ -465,7 +467,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .wardrobe-preview .house-panel-head {
   position: absolute;
   z-index: 2;
-  inset: max(9px, env(safe-area-inset-top)) var(--house-right) auto var(--house-left);
+  inset: var(--fitting-top) var(--house-right) auto var(--house-left);
   margin: 0;
   padding: 0;
   border: 0;
@@ -523,13 +525,16 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 .wardrobe-preview canvas {
   position: absolute;
-  inset: calc(44px + max(9px, env(safe-area-inset-top))) 0 auto;
-  height: calc(100% - 105px - max(9px, env(safe-area-inset-top)));
+  inset: calc(44px + var(--fitting-top)) 0 auto;
+  height: calc(100% - 88px - var(--fitting-top) - var(--fitting-bottom));
   width: 100%;
   touch-action: none;
   cursor: grab;
 }
-.wardrobe-preview.is-detail canvas {inset:0;height:100%;}
+.wardrobe-preview.is-detail canvas {
+  inset: var(--fitting-top) 0 auto;
+  height: calc(100% - var(--fitting-top) - var(--fitting-bottom));
+}
 .wardrobe-preview canvas:active { cursor: grabbing; }
 .wardrobe-closet {
   position: relative;
@@ -836,8 +841,9 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .wardrobe-playback {
   position: absolute;
   z-index: 2;
-  bottom: 16px;
+  bottom: var(--fitting-bottom);
   left: var(--house-left);
+  right: var(--house-right);
   display: flex;
   gap: 6px;
 }
@@ -849,7 +855,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   background: #fff3dc;
   font: inherit;
 }
-.wardrobe-playback {right:var(--house-right);bottom:17px;}
 .wardrobe-playback [data-command="wardrobe-duo"] {margin-left:auto;}
 [data-heart-home] .wardrobe-playback button {padding-inline:11px;white-space:nowrap;}
 @media (max-width:365px), (max-height:520px) {
@@ -892,8 +897,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   }
   .wardrobe-choices {grid-template-columns:repeat(4,minmax(0,1fr));max-height:calc(var(--tile-row)*2 + 13px);}
   .wardrobe-preview .house-panel-head,.wardrobe-playback {right:10px;}
-  .wardrobe-playback {bottom:max(12px,env(safe-area-inset-bottom));}
-  .wardrobe-preview canvas {height:calc(100% - 88px - max(9px, env(safe-area-inset-top)) - max(12px,env(safe-area-inset-bottom)));}
+  .wardrobe-preview {--fitting-bottom:max(12px,env(safe-area-inset-bottom));}
 }
 @media (min-width:560px) and (max-width:760px) and (orientation:landscape) {
   .wardrobe-tabs {grid-auto-columns:calc((100% - 9px) / 4);}
