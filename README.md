@@ -51,7 +51,7 @@
 iPhone 设备包和模拟器验收均使用维护者指定的私有构建仓。正式仓保留源码、原生构建脚本和版本记录，已停用这里的打包任务。旧版本表和历史报告中的构建链接仅用于追溯。
 
 1. 从 `Royal-GC/heart-note` 的 `main` 确认正式提交号，在指定构建仓的 `main` 手动运行 `heart-note.yml`，将完整提交号填入 `source`。工作流只读检出指定版本的 iOS 工程、构建脚本、图标与小家资源，直接执行 `ops/ios-ui/stage.sh` 和 `ops/ios-ui/device.sh`。编译机可选 Intel 或 Apple Silicon，设备目标均为 iPhoneOS arm64。服务端数据库、签名材料和生产环境配置不用同步。
-2. 按运行编号查看进度，同一提交只需启动一次。下载 `HeartNote-unsigned-IPA` 工件，先核对 `source.txt` 中的提交号与 `SHA256SUMS`，再检查 ZIP、版本和平台信息。工作流的 `headSha` 标识构建仓自身的工作流版本，应用源码以 `source.txt` 为准。使用对应工作树执行 `python3 tools/check_home_native_assets.py <IPA 路径>`，逐字节比对资源。
+2. 按运行编号查看进度，避免为同一提交并发启动重复任务。下载 `HeartNote-unsigned-IPA` 工件，先核对 `source.txt` 中的提交号与 `SHA256SUMS`，再检查 ZIP、版本和平台信息。工作流的 `headSha` 标识构建仓自身的工作流版本，应用源码以 `source.txt` 为准。使用对应工作树执行 `python3 tools/check_home_native_assets.py <IPA 路径>`，逐字节比对资源。
 3. 设备包 `HeartNote-unsigned.ipa` 的主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上，核对两者 arm64 架构、版本号和 bundle ID。
 4. 模拟器检查按需单独运行 `heart-simulator.yml`，复用本仓库 `ops/ios-ui/widget-simulator.yml` 的模拟器步骤。模拟器专用地址和测试权限不得进入设备包。
 
@@ -59,7 +59,15 @@ iPhone 设备包和模拟器验收均使用维护者指定的私有构建仓。�
 
 iPhone 前台提醒、声音和图标角标使用系统通知权限，可从 iPhone 的「设置 → 通知 → 心上铃」管理。安卓在底栏长按「聊天」管理聊天通知。安卓桌面是否显示数字角标取决于桌面启动器的支持。
 
-工作流出错时先看该任务的注释或日志。账户付款或预算拦截需要由构建仓所有者处理，再决定是否重跑。功能验证用已有安装包、本机模拟器或获准使用的真机，保持与发布构建分开。
+### 排队约 15 分钟仍未分到 Mac
+
+2.13.4 和 2.14.0 两次发布都遇到过 GitHub 托管 Mac 分配失败。先看运行的 Annotations 和 Jobs。出现 `The job was not acquired by Runner of type hosted even after multiple attempts`，同时运行机为空、没有步骤执行，说明编译或模拟器测试尚未开始。等待 15 分钟本身不能作为取消任务的依据。
+
+- 仍在排队或运行时继续跟进原编号。本机断线后按编号续收，已有工件先下载并校验。
+- 确认失败任务已经结束、未分配到机器且没有所需工件后，在同一指定私有构建仓保留完整的 `source` 提交号和测试场景，仅替换失败任务的 `runner`。2.13.4 换用 `macos-15-intel` 成功，2.14.0 换用 `macos-26-intel` 后成功出包，模拟器也分到了机器。不要切回源码仓或旧构建仓。
+- 若已开始执行，查看失败步骤的日志。遇到账单、预算或额度拦截时停止重试，由构建仓所有者处理。
+
+功能验证用已有安装包、本机模拟器或获准使用的真机，保持与发布构建分开。
 
 ## 安卓 APK
 
