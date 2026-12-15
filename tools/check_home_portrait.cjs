@@ -111,8 +111,9 @@ async function run(a,b) {
   await shot(b,'01-small-room');
   const tints = new Set();
   for (const light of ['night','sunset','day']) {
-    await tap(a,'more');
+    await tap(a,light==='night'?'more':'lighting');
     await a.locator('[data-house-light="'+light+'"]').tap();
+    await a.waitForTimeout(930);
     tints.add(await a.locator('.house-stage canvas').evaluate(c => c.toDataURL().length));
     await shot(a,'01-'+light);
   }
@@ -211,6 +212,7 @@ async function run(a,b) {
   await shot(a,'08-saved');
   console.log('PASS lost acknowledgement, idempotent retry and peer JPEG decoding');
   await tap(a,'portrait-frame');
+  await a.getByText('合影已挂在客厅。',{exact:true}).waitFor();
   await b.waitForFunction(async id => {
     const headers = {Authorization:'Bearer '+localStorage.getItem('heart-note-session')};
     const r = await fetch('/heart-note/api/home?scene=2',{headers,cache:'no-store'});

@@ -3,45 +3,51 @@
 // One continuous cutaway. World units are pixels at the artist's calibration
 // size. Furniture, touch projection, residents and routes use the same planes.
 window.HeartScenes=(()=>{
-  const width=1402,height=1122;
+  const width=1672,height=941;
+  // The side walls of the kitchen meet the front posts at x=518 and x=1055.
+  // Its tiles widen towards us. All other rooms remain affine floor planes.
   const rooms={
-    balcony:{floor:[109,685,45,-.1,-8,30],focus:[206,700],bounds:[30,472,332,842],size:111,mark:[194,592]},
-    kitchen:{floor:[352,714,78,-.2,-2,46],focus:[508,731],bounds:[332,470,693,945],size:129,mark:[518,560]},
-    living:{floor:[717,724,95,-.45,-2,46],focus:[919,741],bounds:[693,470,1129,955],size:138,mark:[903,560]},
-    bedroom:{floor:[461,367,181,0,-2,18.5],focus:[804,342],bounds:[395,166,1344,460],size:125,mark:[815,246]},
-    terrace:{floor:[76,369,68,0,0,16],focus:[248,332],bounds:[15,220,395,460],size:113,mark:[254,285]},
+    balcony:{floor:[99,567,87,0,-3,47],focus:[260,618],bounds:[0,397,481,788],size:110,mark:[300,491],view:412,photo:[278,588,2.75]},
+    kitchen:{floor:[667,620,60,0,-29,40],spread:14.5,focus:[787,609],bounds:[481,396,1083,790],size:111,mark:[790,493],view:475,photo:[788,599,2.42]},
+    living:{floor:[1116,607,75,-.2,0,39],focus:[1264,624],bounds:[1083,397,1443,790],size:115,mark:[1255,453],view:387,photo:[1261,607,2.85]},
+    bedroom:{floor:[932,298,134,0,-1,18],focus:[1184,281],bounds:[876,129,1616,382],size:106,mark:[1163,214],view:396,photo:[1166,246,2.68]},
+    terrace:{floor:[116,268,166,0,-3,25],focus:[441,264],bounds:[6,128,876,393],size:105,mark:[430,191],view:431,photo:[463,232,2.57]},
   };
-  const frames={living:[899,512,62,46],bedroom:[1104,293,75,56],balcony:[263,660,52,40]};
+  const frames={living:[1259,436,57,42],bedroom:[1488,244,66,48],balcony:[307,534,57,42]};
   function project(place,x,y,z=0){
-    const [ox,oy,xx,xy,yx,yy]=rooms[place].floor;
-    return [ox+x*xx+y*yx,oy+x*xy+y*yy-z];
+    const {floor:[ox,oy,xx,xy,yx,yy],spread=0}=rooms[place];
+    return [ox+x*(xx+spread*y)+y*yx,oy+x*xy+y*yy-z];
   }
   function unproject(place,sx,sy){
-    const [ox,oy,xx,xy,yx,yy]=rooms[place].floor,det=xx*yy-xy*yx;
+    const {floor:[ox,oy,xx,xy,yx,yy],spread}=rooms[place];
+    if(spread){
+      const y=(sy-oy)/yy;
+      return [(sx-ox-y*yx)/(xx+spread*y),y];
+    }
+    const det=xx*yy-xy*yx;
     return [((sx-ox)*yy-(sy-oy)*yx)/det,(xx*(sy-oy)-xy*(sx-ox))/det];
   }
   const link=(a,b)=>[a,b].sort().join('-');
   // From the first rounded nosing to the flush edge of the upper floor.
   // These are the centers of actual treads, traversed in reverse when descending.
-  const stairs=[[1244,842],[1246,816],[1250,794],[1255,772],[1258,752],[1261,730],
-    [1263,709],[1262,688],[1260,668],[1258,646],[1253,624],[1248,602],[1240,583],
-    [1234,564],[1225,545],[1216,526],[1207,509],[1196,491],[1186,475],[1178,459]];
+  const stairs=[[1557,690],[1558,666],[1559,645],[1561,624],[1563,603],[1564,584],
+    [1565,565],[1565,547],[1563,530],[1560,513],[1556,497],[1551,481],[1544,465],
+    [1537,450],[1529,435],[1519,421],[1509,407],[1497,393],[1487,380]];
+  const spans=[89,89,82,75,71,68,64,62,60,58,56,54,54,56,56,57,58,58,59];
   function onStairs(x,y){
-    if(y<448||y>860)return false;
+    if(y<374||y>710)return false;
     let i=0;
     while(i<stairs.length-1 && y<(stairs[i][1]+stairs[i+1][1])/2)i++;
-    // The lower treads fan outwards. Leave the adjacent window and wall alone.
-    const halfWidth=66+(stairs.length-1-i)*1.97;
-    return Math.abs(x-stairs[i][0])<=halfWidth;
+    return Math.abs(x-stairs[i][0])<=spans[i]+5;
   }
   const links={
-    'balcony-kitchen':{start:'balcony',path:[[269,759],[305,769],[339,778]],at:[323,767],width:64},
-    'kitchen-living':{start:'kitchen',path:[[664,868],[691,867],[714,878]],at:[693,867],width:64},
-    'bedroom-terrace':{start:'bedroom',path:[[450,386],[418,388],[392,389],[368,389]],at:[397,390],width:70},
-    'bedroom-living':{start:'living',path:[[1097,874],[1168,873],[1232,866],...stairs,[1175,439]],at:[1225,693],width:140}
+    'balcony-kitchen':{start:'balcony',path:[[450,674],[479,675],[532,678],[580,680],[591,701],[586,747]],at:[588,682],hit:[559,460,57,245]},
+    'kitchen-living':{start:'kitchen',path:[[986,748],[974,715],[982,688],[1031,689],[1085,690],[1110,691],[1117,713],[1125,746]],at:[982,694],hit:[951,458,60,261]},
+    'bedroom-terrace':{start:'bedroom',path:[[924,345],[890,345],[866,342],[829,336],[797,327]],at:[875,347],hit:[828,186,91,187]},
+    'bedroom-living':{start:'living',path:[[1422,744],[1491,734],[1550,715],...stairs,[1485,368]],at:[1564,546],hit:[1420,374,244,338]}
   };
   // Every passage has a single hinge or stairwell in both directions.
-  function course(from,to,stand,land){
+  function course(from,to,stand,land,paused=null){
     const key=link(from,to),gate=links[key],backward=from!==gate.start;
     const steps=backward?[...gate.path].reverse():gate.path;
     const nodes=[project(from,...stand),...steps,project(to,...land)];
@@ -50,9 +56,23 @@ window.HeartScenes=(()=>{
       const dx=nodes[i][0]-nodes[i-1][0],dy=nodes[i][1]-nodes[i-1][1];
       cumulative.push(cumulative[i-1]+Math.max(.01,Math.hypot(dx,dy*1.32)));
     }
-    const length=cumulative[cumulative.length-1];
+    const total=cumulative[cumulative.length-1],first=cumulative[1],last=cumulative[cumulative.length-2];
+    // Only the shared section has a persistent offset. The two approaches can
+    // move when furniture changes, so they must not shift a saved stair tread.
+    const resume=paused?.gate===key;
+    const offset=resume?paused.offset/1000:0;
+    const start=resume?first+(backward?1-offset:offset)*(last-first):0;
+    const length=total-start;
+    const hinged=key==='balcony-kitchen'||key==='kitchen-living';
+    function marker(at){
+      const fraction=Math.min(1,Math.max(0,(at-first)/(last-first)));
+      return {gate:key,offset:Math.round(1000*(backward?1-fraction:fraction))};
+    }
     function sample(t){
-      const at=Math.max(0,Math.min(length,t*length));
+      // Don't start closing while the trailing shoulder is still in the doorway.
+      const lead=hinged && !resume ? .24 : 0,tail=hinged ? .19 : 0;
+      const progress=Math.min(1,Math.max(0,(t-lead)/(1-lead-tail)));
+      const at=start+length*progress;
       let i=1;
       while(i<nodes.length-1 && cumulative[i]<at)i++;
       const a=nodes[i-1],b=nodes[i],ratio=(at-cumulative[i-1])/(cumulative[i]-cumulative[i-1]);
@@ -60,12 +80,32 @@ window.HeartScenes=(()=>{
       const climbing=stairs.includes(a)&&stairs.includes(b);
       const rise=climbing?Math.max(0,Math.min(1,(ratio-.08)/.78)):ratio;
       const gait=rise*rise*(3-2*rise);
-      return {x:a[0]+dx*ratio,y:a[1]+dy*(climbing?gait:ratio),
-        pose:climbing?(backward?'down':'up'):'walk',climbing,
+      const x=a[0]+dx*ratio,y=a[1]+dy*(climbing?gait:ratio);
+      const stop=marker(climbing?cumulative[ratio<.5?i-1:i]:at);
+      if(hinged){
+        // The front cut of the wall is opaque. If stopped behind it, settle
+        // on the closest visible side, never inside the thickness of the wall.
+        const left=key==='balcony-kitchen';
+        if(left?x>466&&x<577:x>991&&x<1099){
+          const target=left?(x<517?450:580):(x>1046?1110:982);
+          const index=nodes.findIndex(p=>p[0]===target);
+          if(index>0)stop.offset=marker(cumulative[index]).offset;
+        }
+      }
+      return {x,y,stop,
+        pose:progress===1||t<lead?'idle':climbing?(backward?'down':'up'):'walk',climbing,
         yaw:Math.atan2(dx,dy*1.8),phase:climbing?(i-1+ratio)*Math.PI:at/17,
-        gate:key,open:Math.min(1,t*4,(1-t)*4)};
+        gate:key,open:Math.max(0,Math.min(1,resume?1:(t-.105)/.225,(1-t)/.22))};
     }
-    return {sample,length,nodes,stairs:key==='bedroom-living'};
+    return {sample,length,nodes,hinged,stairs:key==='bedroom-living',remaining:length/total};
+  }
+  function standing(pause){
+    const gate=links[pause?.gate];
+    if(!gate)return null;
+    const from=gate.start,to=pause.gate.split('-').find(place=>place!==from);
+    const floor=(a,b)=>window.HeartGeometry.doors[a][b].map(n=>n/100);
+    const pose=course(from,to,floor(from,to),floor(to,from),pause).sample(0);
+    return {...pose,from,to,progress:pause.offset/1000,pose:'idle',still:true,yaw:.18,phase:0};
   }
   function glow(c,x,y,r,inside,edge='#ffba4100',flat=1){
     c.save();c.translate(x,y);c.scale(1,flat);
@@ -73,108 +113,194 @@ window.HeartScenes=(()=>{
     halo.addColorStop(0,inside);halo.addColorStop(1,edge);
     c.fillStyle=halo;c.fillRect(-r,-r,2*r,2*r);c.restore();
   }
-  const lamps={bedroom:[1051,261],living:[994,532],kitchen:[513,588]};
-  function light(c,mode,now,lights={}){
-    if(mode!=='day'){
-      const night=mode==='night',shade=c.createLinearGradient(0,0,0,height);
-      shade.addColorStop(0,night?'#111742a6':'#a5486052');
-      shade.addColorStop(.57,night?'#271e493f':'#dc6c2828');
-      shade.addColorStop(1,night?'#1114409c':'#92485a55');
-      c.fillStyle=shade;c.fillRect(0,0,width,height);
-      c.save();c.globalCompositeOperation='screen';
-      for(const [x,y] of [[466,260],[1050,260],[817,529],[995,529],[411,914],[943,914]]){
-        glow(c,x,y,night?74:43,night?'#ffab37ce':'#ffbe4973');
-        glow(c,x,y,18,'#ffffbddb');
-      }
-      c.restore();
+  const lamps={bedroom:[1391,216],living:[1333,450],kitchen:[789,551]};
+  const artNames={day:'manor',sunset:'manor-sunset',night:'manor-night'};
+  function light(c,mode,now,lights={},sunset=Number(mode==='sunset'),night=Number(mode==='night')){
+    const evening=sunset+night;
+    // The sky, glazing, floors and lamp pools are already painted for the time of day.
+    // Use only local bounced light. Never recolor a bounding box around the stairs.
+    c.save();
+    c.globalCompositeOperation='screen';
+    if(evening)for(const [x,y] of [[935,216],[1391,216],[1185,450],[1333,450]]){
+      c.globalAlpha=night+sunset*.55;glow(c,x,y,33+night*15,'#ffc06461');
     }
+    c.globalAlpha=1;
     for(const [room,[x,y]] of Object.entries(lamps)){
-      if(lights[room]){
-        glow(c,x,y,138,'#ffea7ba3');
-        glow(c,x,y+144,142,'#ffc44566',undefined,.28);
-      }
+      if(!lights[room])continue;
+      glow(c,x,y,113,'#fff2a58e');
+      glow(c,x,y+113,128,'#ffc85471',undefined,.31);
     }
-    c.save();c.globalCompositeOperation='screen';
-    glow(c,907,664,75+Math.sin(now/130)*8,'#ff98218a');
-    glow(c,916,727,94,'#ff9e265a',undefined,.26);
+    const flame=now?Math.sin(now/133)*3+Math.cos(now/83)*2:0;
+    c.globalAlpha=.45+evening*.55;
+    glow(c,1258,555,24+evening*31+flame,'#ff8f2a7c');
+    c.globalAlpha=evening;
+    if(evening)glow(c,1257,616,85+flame,'#ffac3940',undefined,.37);
     c.restore();
   }
   function path(c,points){
     c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();
   }
-  function layer(c,image,outline,dx=0,dy=0){
-    c.save();path(c,outline);c.clip();c.drawImage(image,dx,dy,width,height);c.restore();
+  function layer(c,image,outline){
+    c.save();path(c,outline);c.clip();c.drawImage(image,0,0,width,height);c.restore();
   }
-  const rail=[[1106,825],[1114,806],[1115,713],[1124,697],[1120,677],[1136,653],[1153,670],
-    [1170,638],[1164,564],[1141,516],[1100,472],[1071,453],[1084,452],[1123,478],[1155,516],
-    [1181,551],[1194,593],[1195,637],[1190,676],[1183,716],[1172,758],[1152,797],[1149,825]];
-  const french=[[397,250],[406,236],[439,220],[441,445],[399,421]];
-  const stone=[[298,612],[342,610],[343,748],[320,755],[297,751]];
-  const pillar=[[676,596],[706,591],[706,739],[676,739]];
-  function threshold(c,key,finish,passage){
-    const gate=links[key],open=passage?.gate===key?passage.open:0;
-    if(gate.width>80)return;
-    // Polished inlay, running in the depth direction, flush with both rooms.
-    const [x,y]=gate.at;
-    c.save();c.translate(x,y);
-    c.transform(1,0,key==='balcony-kitchen'?-.45:-.08,.44,0,0);
-    const w=key==='bedroom-terrace'?57:75;
-    const paint={oak:['#85482c','#eaba7d'],cream:['#c99861','#fff4c7'],sage:['#426154','#a2b383']}[finish];
-    const wood=c.createLinearGradient(-7,0,7,0);
-    wood.addColorStop(0,paint[0]);wood.addColorStop(.2,paint[1]);wood.addColorStop(.72,paint[1]);wood.addColorStop(1,paint[0]);
-    c.fillStyle=wood;c.globalAlpha=finish==='oak'?.68:.92;c.fillRect(-6,-w,12,w*2);
-    c.fillStyle='#754222';for(const v of [-.8,0,.8]){c.beginPath();c.arc(0,w*v,2.2,0,Math.PI*2);c.fill();}
-    if(open>0)glow(c,0,0,53,'rgba(255,239,162,'+open*.72+')');
+  const rail=[[1434,674],[1439,667],[1439,608],[1435,605],[1435,595],[1446,591],[1440,579],
+    [1445,546],[1454,542],[1462,546],[1468,559],[1474,563],[1484,527],[1482,483],[1465,439],
+    [1437,402],[1401,379],[1419,377],[1445,395],[1473,425],[1491,460],[1500,495],[1501,528],
+    [1495,570],[1482,606],[1465,642],[1464,673],[1469,677],[1466,681]];
+  const french=[[886,192],[892,195],[916,208],[918,375],[912,375],[886,354]];
+  const stairStops=[
+    // Inner edges of each painted riser. Upper treads are straight, lower ones fan out.
+    [1467,678,1627,700,6],[1470,661,1628,675,5],[1480,641,1629,653,4],
+    [1489,620,1630,629,3],[1496,600,1627,605,2],[1502,582,1631,585,2],
+    [1506,564,1627,566,1],[1506,547,1622,548,1],[1504,529,1616,530,1],
+    [1502,512,1610,513,0],[1498,496,1603,496,0],[1494,480,1596,480,0],
+    [1488,464,1589,464,0],[1481,450,1580,450,0],[1473,435,1572,435,0],
+    [1464,420,1564,420,0],[1451,407,1556,407,0],[1439,394,1546,394,0],[1426,381,1538,381,0]
+  ];
+  function stairDetails(c,model){
+    const finish=model.fixtures?.['bedroom-living']||'oak',open=model.stairType==='open';
+    if(!open&&finish==='oak')return;
+    c.save();
+    const trim=finish==='sage'?'#607859':finish==='cream'?'#ffecc2':'#ffd08c';
+    for(let i=1;i<stairStops.length;i++){
+      const [l,y,r,z,bend]=stairStops[i];
+      const line=d=>{c.beginPath();c.moveTo(l,y+d);c.quadraticCurveTo((l+r)/2,(y+z)/2+bend+d,r,z+d);};
+      if(open){
+        // A short recessed lip following each riser, always behind the resident's shoes.
+        const gap=Math.min(6,(stairStops[i-1][1]-y)*.35);
+        c.lineWidth=gap;c.strokeStyle='#371d15ac';line(gap*.5+1.8);c.stroke();
+      }
+      c.lineWidth=finish==='oak'?.75:1.9;c.strokeStyle=trim;line(.35);c.stroke();
+    }
+    if(finish!=='oak'){
+      c.lineCap='round';
+      c.beginPath();c.moveTo(1414,379);c.bezierCurveTo(1476,415,1513,497,1477,578);
+      c.lineWidth=4.2;c.strokeStyle=trim;c.stroke();
+      c.lineWidth=.9;c.strokeStyle='#fff6d1';c.stroke();
+    }
     c.restore();
   }
-  function fixtures(c,model,passage){
-    for(const key in links){
-      const finish=model.fixtures?.[key]||'oak';
-      threshold(c,key,finish,passage);
-      const paths={
-        'bedroom-living':[rail,[[1348,830],[1355,706],[1374,684],[1397,702],[1396,842]]],
-        'bedroom-terrace':[french,[[356,245],[392,263],[393,402],[355,385]]],
-        'balcony-kitchen':[stone], 'kitchen-living':[pillar]
-      }[key];
-      if(finish!=='oak'){
-        c.save();c.globalCompositeOperation='color';
-        c.fillStyle=finish==='sage'?'#6d8f76':'#f8e2c0';
-        for(const p of paths){path(c,p);c.fill();}
-        c.restore();
-      }
+  const doors={
+    'balcony-kitchen':{hinge:610.1,base:658.2,tip:562,foot:704,arch:'M562 704 L560 515 C560 488 574 466 586 465 C601 466 610 490 610 509 L610 658 Z',
+      reveal:[556,469,57,235,559.5,464,52.5,241],rim:'#335040',side:-1,
+      near:[[478,395],[556,395],[559.9,540],[559.9,642],[565,645],[565,706],[518,773],[518,787],[474,787],[474,752],[480,745],[480,402]]},
+    'kitchen-living':{hinge:959.1,base:665,tip:1004.7,foot:718,arch:'M959 665 L959 507 C959 485 970 468 981 467 C994 469 1004 493 1004 514 L1005 718 Z',
+      reveal:[956,469,58,246,957,466,49,252],rim:'#843f18',side:1,
+      near:[[1005,398],[1085,398],[1085,750],[1090,755],[1090,786],[1050,786],[1050,771],[1005,721]]}
+  };
+  const finishes={sage:['#39523f','#91b483'],cream:['#a77645','#fff2cd'],oak:['#6f381d','#cf8840']};
+  function panelPath(info){
+    return info.path||(info.path=new Path2D(info.arch));
+  }
+  function doorSkin(c,image,info,finish,shade=0){
+    const shape=panelPath(info);
+    const left=Math.min(info.hinge,info.tip)-6,scale=image.naturalWidth/width;
+    c.save();c.clip(shape);
+    c.drawImage(image,left*scale,452,63*scale,276,left,452,63,276);
+    if(shade){c.fillStyle='rgba(37,20,13,'+shade+')';c.fill(shape);}
+    if(finish!=='oak'){
+      const [edge,face]=finishes[finish];
+      c.strokeStyle=face;c.lineWidth=6.4;c.stroke(shape);
+      c.strokeStyle=edge;c.lineWidth=1.5;c.stroke(shape);
+      c.globalAlpha=.25;c.fillStyle=face;
+      if(info.side===1)c.fill(shape);
+      else{c.fillRect(582,460,4,255);c.fillRect(559,663,60,48);}
     }
-    if(model.stairType==='open'){
-      c.save();
-      for(let i=1;i<stairs.length;i++){
-        const [x,y]=stairs[i],span=55+(19-i)*1.82;
-        c.fillStyle='#46281cb0';c.fillRect(x-span,y+4,span*2,6);
-        c.fillStyle='#ffdb9c';c.fillRect(x-span,y+2,span*2,2);
+    c.restore();
+  }
+  function door(c,image,opening,info,finish,amount,mode){
+    const {hinge,base,tip,foot,side}=info;
+    if(amount<.001){
+      if(finish!=='oak')doorSkin(c,image,info,finish);
+      return;
+    }
+    const open=amount*amount*(3-2*amount);
+    // Project the swinging edge of a rigid panel into the room. Its vertical
+    // hinge is fixed. The slab turns edge-on and exposes its other face.
+    const angle=open*1.62,co=Math.cos(angle),si=Math.sin(angle);
+    const dx=tip-hinge,dy=foot-base,depth=.56;
+    const edgeX=dx*co-side*(dy/depth)*si,edgeY=dy*co+Math.abs(dx)*depth*si;
+    const sx=edgeX/dx,skew=(edgeY-dy)/dx;
+    const shape=panelPath(info);
+    c.save();c.clip(shape);
+    // At dusk the view through the opening is lit by the actual adjacent
+    // room. Include the garden railing, stone path and hearth reflections.
+    if(mode==='day')c.drawImage(opening,...info.reveal);
+    else if(side<0)c.drawImage(image,275,451,56,246,559,464,53,241);
+    else c.drawImage(image,1093,459,54,251,957,466,49,252);
+    c.strokeStyle='#381b1566';c.lineWidth=4.5;c.stroke(shape);
+    c.restore();
+    const dark=finish==='oak'?info.rim:finishes[finish][0];
+    const lit=finish==='oak'?(side<0?'#97a576':'#e8a566'):finishes[finish][1];
+    // Project the bottom of the leaf onto the local floor instead of darkening the wall.
+    c.save();
+    path(c,[[516,790],[656,615],[917,615],[1055,790]]);c.clip();
+    path(c,[[hinge,base],[hinge+edgeX,base+edgeY],[hinge+edgeX-side*18*si,base+edgeY+9*si],
+      [hinge-side*4,base+7]]);
+    c.fillStyle='rgba(60,29,15,'+.27*si+')';c.fill();c.restore();
+    if(mode!=='day' && side<0){
+      c.save();c.globalAlpha=si;c.globalCompositeOperation='screen';
+      glow(c,442,679,84,'#ffad4b54',undefined,.39);
+      glow(c,609,682,67,mode==='night'?'#6ca9ff43':'#ff9a605c',undefined,.39);
+      c.restore();
+    }
+    const thick=side*3.5*si;
+    c.save();
+    c.translate(hinge,base);
+    c.beginPath();
+    c.moveTo(edgeX,edgeY);c.lineTo(edgeX+thick,edgeY-1.7);c.lineTo(edgeX+thick,edgeY-194);
+    c.lineTo(edgeX,edgeY-192);c.closePath();c.fillStyle=dark;c.fill();
+    c.strokeStyle=lit;c.lineWidth=.75;c.stroke();
+    if(Math.abs(sx)>.004){
+      c.transform(sx,skew,0,1,0,0);c.translate(-hinge,-base);
+      doorSkin(c,image,info,finish,.15*si);
+    }
+    c.restore();
+    c.save();
+    const latchX=hinge+edgeX*.86,latchY=base+edgeY*.86-100;
+    c.translate(latchX,latchY);
+    const knob=c.createRadialGradient(-1,-1.4,.25,0,0,3.15);
+    knob.addColorStop(0,'#fff0b6');knob.addColorStop(.45,'#e9aa3d');knob.addColorStop(1,'#774118');
+    c.globalAlpha=si;c.fillStyle=knob;c.beginPath();c.arc(0,0,3,0,Math.PI*2);c.fill();
+    c.restore();
+  }
+  function fixtures(c,model,crossings,image,opening,mode){
+    for(const [key,info] of Object.entries(doors)){
+      const finish=model.fixtures?.[key]||'oak';
+      const amount=crossings.reduce((s,p)=>p.gate===key?Math.max(s,p.still?1:p.open):s,0);
+      door(c,image,opening,info,finish,amount,mode);
+    }
+    stairDetails(c,model);
+    const frenchStyle=model.fixtures?.['bedroom-terrace']||'oak';
+    if(frenchStyle!=='oak'){
+      c.save();c.strokeStyle=finishes[frenchStyle][1];c.lineWidth=3.4;
+      for(const [x,y,length] of [[835,206,130],[864,208,121],[888,189,163],[915,207,165]]){
+        c.beginPath();c.moveTo(x,y);c.lineTo(x,y+length);c.stroke();
       }
       c.restore();
     }
   }
-  function foreground(c,image,passage,camera){
-    // Occluders are traced against the same artwork. The doorway and stair
-    // exist once even when the player pans all the way across the building.
-    if(passage?.gate==='bedroom-living'&&passage.y>470)layer(c,image,rail);
-    if(passage?.gate==='bedroom-terrace')layer(c,image,french);
-    if(passage?.gate==='balcony-kitchen'&&passage.y<753)layer(c,image,stone);
-    if(passage?.gate==='kitchen-living'&&passage.y<740)layer(c,image,pillar);
-    layer(c,image,[[9,358],[31,372],[91,386],[143,389],[198,382],[241,397],[278,421],[278,453],[10,454]]);
-    const drift=Math.max(-8,Math.min(8,(camera.w/2-camera.x)/camera.scale*.018-12));
-    const front=[[0,837],[36,849],[74,887],[112,857],[180,859],[256,913],[377,944],[397,894],[414,872],[439,917],
-      [481,944],[575,1009],[779,1009],[897,933],[940,875],[968,920],[1040,922],[1157,937],
-      [1257,900],[1315,912],[1402,839],[1402,1122],[0,1122]];
-    layer(c,image,front,drift,0);
+  function foreground(c,image,crossings,model){
+    // The wall in front of the opening always hides the passing resident.
+    // Keep the back jamb behind them, so their silhouette appears inside the arch.
+    const active=new Set(crossings.map(p=>p.gate));
+    for(const key of active){
+      if(doors[key])layer(c,image,doors[key].near);
+      else if(key==='bedroom-terrace')layer(c,image,french);
+      else if(key==='bedroom-living'){
+        layer(c,image,rail);
+        c.save();path(c,rail);c.clip();stairDetails(c,model);c.restore();
+      }
+    }
   }
-  function motes(c,now){
+  function motes(c,now,mode='day'){
     if(!now)return;
     c.save();c.globalCompositeOperation='screen';
-    for(let i=1;i<=27;i++){
+    for(let i=1;i<=24;i++){
       const a=i*731.72+now/2300;
-      const x=98+(i*187)%1200+Math.cos(a)*15,y=196+(i*197)%666+Math.sin(a*.9)*23;
-      c.globalAlpha=.26+.23*Math.sin(a*1.3);c.fillStyle='#fff8c7';
-      c.beginPath();c.arc(x,y,1.5+i%3*.6,0,Math.PI*2);c.fill();
+      const x=62+(i*197)%1535+Math.cos(a)*14,y=198+(i*151)%548+Math.sin(a*.9)*17;
+      c.globalAlpha=.18+.15*Math.sin(a*1.3);c.fillStyle=mode==='night'?'#ffe393':'#fff8c7';
+      c.beginPath();c.arc(x,y,.85+i%3*.52,0,Math.PI*2);c.fill();
     }
     c.restore();
   }
@@ -250,13 +376,32 @@ window.HeartScenes=(()=>{
     }
     rugArt.set(style,textile);return textile;
   }
-  function paintRug(c,style,center,u,v){
+  const shadedRugs=new Map();
+  function paintRug(c,style,center,u,v,sky){
     if(!['daisy','sage','indigo'].includes(style))return;
     c.save();c.transform(u[0],u[1],v[0],v[1],center[0],center[1]);
     c.globalAlpha=.92;
-    c.drawImage(rug(style),-1.36,-1.15,2.72,2.3);
+    let textile=rug(style);
+    if(sky&&(sky.night||sky.sunset)){
+      const lighting=Math.round(sky.night*24)*32+Math.round(sky.sunset*24);
+      let tile=shadedRugs.get(style);
+      if(!tile){
+        tile=document.createElement('canvas');tile.width=512;tile.height=320;
+        shadedRugs.set(style,tile);
+      }
+      if(tile.light!==lighting){
+        const g=tile.getContext('2d');
+        g.clearRect(0,0,512,320);g.drawImage(textile,0,0,512,320);
+        g.save();g.globalCompositeOperation='source-atop';
+        g.fillStyle='rgba(13,38,108,'+sky.night*.62+')';g.fillRect(0,0,512,320);
+        g.fillStyle='rgba(202,68,54,'+sky.sunset*.24+')';g.fillRect(0,0,512,320);
+        g.restore();tile.light=lighting;
+      }
+      textile=tile;
+    }
+    c.drawImage(textile,-1.36,-1.15,2.72,2.3);
     c.restore();
   }
 
-  return {width,height,rooms,frames,project,unproject,stairs,onStairs,links,course,light,lamps,fixtures,foreground,motes,rug,paintRug};
+  return {width,height,rooms,frames,artNames,project,unproject,stairs,onStairs,links,course,standing,light,lamps,fixtures,foreground,motes,rug,paintRug};
 })();

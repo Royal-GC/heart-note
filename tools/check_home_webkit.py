@@ -119,7 +119,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       };
       // A separate canvas must remain exportable after every permitted file-based resource.
       const booth=document.createElement('canvas');booth.width=720;booth.height=960;
-      for(const name of ['manor']){
+      for(const name of ['manor','manor-sunset','manor-night']){
         const image=new Image();
         image.src=await window.heartHomePhotoAsset(name);
         if(!image.src.startsWith('data:image/webp;base64,'))throw Error('Missing data URL for '+name);

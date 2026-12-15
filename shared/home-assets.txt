@@ -8,6 +8,9 @@ home-scenes.js
 home-portrait.js
 home-residents.js
 home-manor.webp
+home-manor-sunset.webp
+home-manor-night.webp
+home-passages.webp
 home-dressing-room.webp
 home-catalog.webp
 home-cook.webp

@@ -3,6 +3,7 @@ import base64
 import json
 import hashlib
 import os
+import threading
 
 import time
 from datetime import datetime, timezone, timedelta
@@ -11,6 +12,9 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 devices = {}
+home_file = Path(__file__).with_name("scene.json")
+home = json.loads(home_file.read_text(encoding="utf-8")) if home_file.exists() else None
+home_lock = threading.Lock()
 jpeg = Path(__file__).with_name("widget-pair.jpg").read_bytes()
 point = {"lat": 30.247, "lon": 120.143, "at": "2026-12-13T07:25:18.063Z"}
 offline = False
@@ -30,10 +34,20 @@ class Fixture(BaseHTTPRequestHandler):
         global offline, jpeg
         path = urlsplit(self.path).path.split('/')[-1]
         today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
-        if '?' in self.path and path in ('home', 'messages'):
+        if self.command == 'GET' and '?' in self.path and path in ('home', 'messages'):
             time.sleep(2)
-        if path == 'home' and Path(__file__).with_name('scene.json').exists():
-            data = json.loads(Path(__file__).with_name('scene.json').read_text())
+        if path == 'home' and home is not None:
+            # Use only the in-memory pair. A delayed live read must not replace
+            # the most recent walk or stop with the initial living-room scene.
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"]))) if self.command == "POST" else {}
+            with home_lock:
+                if body.get("action") == "walk":
+                    role = home["role"]
+                    home["positions"][role] = body["place"]
+                    home["actors"][role] = {key: body[key] for key in ("x", "y", "pose", "passage") if key in body}
+                    home["revision"] += 1
+                    print("Walk", home["revision"], body["place"], body["pose"], flush=True)
+                data = {**home, "positions": dict(home["positions"]), "actors": dict(home["actors"])}
         else:
             data = {
                 'room': {'paired': True},

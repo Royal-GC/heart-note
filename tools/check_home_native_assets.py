@@ -41,7 +41,10 @@ native = (root / 'ios/NativeGame.swift').read_text()
 allowed = native.split('let modelAssets: Set<String> = [', 1)[1].split(']', 1)[0]
 assert {'home-'+x+'.glb' for x in re.findall('"([a-z0-9-]+)"', allowed)} == {
     name for name in inventory if name.endswith('.glb')}
-assert 'name == "manor"' in native
+photos = native.split('let photoAssets: Set<String> = [', 1)[1].split(']', 1)[0]
+assert 'NativeGame.photoAssets.contains(name)' in native
+assert {'home-'+x+'.webp' for x in re.findall('"([a-z0-9-]+)"', photos)} == {
+    'home-manor.webp', 'home-manor-sunset.webp', 'home-manor-night.webp'} <= ios_files
 
 for page in ['index.html', 'home.html']:
     parsed = Entry()

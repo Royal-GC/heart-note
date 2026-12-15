@@ -26,6 +26,7 @@ async function check(browser){
     return route.continue();
   });
   await page.addInitScript(()=>{
+    localStorage.setItem('heart-home-light','day');
     const draw=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(img,...args){
       if(img.src?.includes('/home-manor.webp')&&this.canvas.matches('.house-stage canvas')&&args.length===4&&args[0]===0&&args[1]===0){
@@ -78,10 +79,10 @@ async function check(browser){
   assert.equal(state.stairType,'open');
   assert.equal(state.fixtures['bedroom-living'],'sage');
   await command(page,'close');
-  await enter('kitchen',[693,843]);await enter('balcony',[320,752]);
-  await enter('kitchen',[320,752]);await enter('living',[693,843]);
-  await enter('bedroom',[1248,602]);await enter('terrace',[397,362]);
-  await enter('bedroom',[397,362]);await enter('living',[1248,602]);
+  await enter('kitchen',[981,546]);await enter('balcony',[582,554]);
+  await enter('kitchen',[582,554]);await enter('living',[981,546]);
+  await enter('bedroom',[1561,530]);await enter('terrace',[883,313]);
+  await enter('bedroom',[883,313]);await enter('living',[1561,530]);
   assert.deepEqual(errors,[]);
   await ctx.close();
 }

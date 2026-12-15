@@ -71,11 +71,11 @@ async function watch(page) {
     window.checks={frames:0,gaps:[],poses:[],last:{},matrix:[],waypoints:[]};
     CanvasRenderingContext2D.prototype.drawImage=function(im,...args){
       if(im.src?.endsWith('home-manor.webp') && this.canvas.matches('.house-stage canvas') &&
-         args.length===4 && args[0]===0 && args[1]===0 && args[2]===1402) {
+         args.length===4 && args[0]===0 && args[1]===0 && args[2]===HeartScenes.width) {
         const m=this.getTransform(),c=this.canvas,r=c.getBoundingClientRect();
         checks.matrix=[m.a*r.width/c.width,m.e*r.width/c.width,m.f*r.height/c.height];
         checks.frames++;
-        if(m.e>0||m.f>0||m.e+m.a*1402<c.width||m.f+m.d*1122<c.height){
+        if(m.e>0||m.f>0||m.e+m.a*HeartScenes.width<c.width||m.f+m.d*HeartScenes.height<c.height){
           checks.gaps.push([m.e,m.f,m.a,m.d,c.width,c.height]);
         }
       }

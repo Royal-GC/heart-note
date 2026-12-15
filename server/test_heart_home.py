@@ -66,6 +66,38 @@ class LittleHomeTests(unittest.TestCase):
         self.assertEqual(view['avatars']['1'], 4)
         self.assertNotEqual(view['draftScope'], home.get(self.first)['draftScope'])
 
+    def test_stop_between_rooms_survives_reopen_and_clears_when_walking(self):
+        home = self.store.home
+        step = {"gate": "bedroom-living", "offset": 410}
+        pause = dict(action="walk", place="living", x=15, y=13, pose="idle", passage=step)
+        saved = home.change(self.first, pause, expanded=True)
+        self.assertEqual(saved["actors"]["1"]["passage"], step)
+        self.assertEqual(Store(self.path).home.get(self.second, expanded=True)["actors"], saved["actors"])
+        self.assertEqual(home.get(self.second)["actors"]["1"], {"x": 15, "y": 13, "pose": "idle"})
+        home.change(self.first, dict(action="walk", place="bedroom", x=15, y=13, pose="idle"), expanded=True)
+        self.assertNotIn("passage", home.get(self.second, expanded=True)["actors"]["1"])
+        door = {"gate": "bedroom-terrace", "offset": 601}
+        home.change(self.first, dict(pause, place="terrace", passage=door), expanded=True)
+        self.assertEqual(home.get(self.second, expanded=True)["actors"]["1"]["passage"], door)
+        self.assertNotIn("1", home.get(self.second)["actors"])
+
+    def test_passage_stop_only_accepts_the_current_connection_and_idle_pose(self):
+        home = self.store.home
+        step = {"gate": "bedroom-living", "offset": 410}
+        pause = dict(action="walk", place="living", x=15, y=13, pose="idle", passage=step)
+        for bad in (None, [], {}, dict(step, extra=1), dict(step, gate=[]),
+                    dict(step, gate="balcony-kitchen"), dict(step, gate="bedroom-balcony"),
+                    *(dict(step, offset=v) for v in (-1, 1001, False, .5, "9"))):
+            with self.subTest(bad=bad), self.assertRaises(HomeError):
+                home.change(self.first, dict(pause, passage=bad), expanded=True)
+        for bad in (dict(pause, pose="sit"), dict(pause, seat="seat"), dict(pause, place="kitchen"),
+                    dict(pause, place="kitchen", passage=dict(step, gate="balcony-kitchen"))):
+            with self.subTest(bad=bad), self.assertRaises(HomeError):
+                home.change(self.first, bad, expanded=True)
+        with self.assertRaises(HomeError):
+            home.change(self.first, pause)
+        self.assertEqual(home.get(self.first, expanded=True)["revision"], 0)
+
     def test_legacy_walk_at_projected_terrace_preserves_pose(self):
         home = self.store.home
         home.change(self.second, dict(action='walk', place='terrace', x=7, y=10, pose='idle'), expanded=True)

@@ -69,7 +69,8 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
     try{
       const engine=await window.HomeWardrobe.load();
       if(closed||ticket!==serial)return;
-      const [background]=await Promise.all([sheet('manor'),...looks.map((look,i)=>engine.ensure('photo'+i,look))]);
+      const scene=window.HeartScenes;
+      const [background]=await Promise.all([sheet(scene.artNames[light]),...looks.map((look,i)=>engine.ensure('photo'+i,look))]);
       if(closed||ticket!==serial)return;
       const c=photo.getContext('2d');
       c.save();
@@ -78,13 +79,10 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
         c.fillStyle='#fff8e8';c.fillRect(0,0,1200,900);
         c.save();
         c.beginPath();c.rect(24,24,1152,764);c.clip();
-        const [cx,cy,scale]={
-          living:[910,685,2.62],kitchen:[513,659,2.49],bedroom:[798,296,2.57],
-          balcony:[183,639,3.24],terrace:[193,328,3.21]
-        }[place];
+        const [cx,cy,scale]=scene.rooms[place].photo;
         c.translate(600,406);c.scale(scale,scale);c.translate(-cx,-cy);
-        c.drawImage(background,0,0,1402,1122);
-        window.HeartScenes.light(c,light,0);
+        c.drawImage(background,0,0,scene.width,scene.height);
+        scene.light(c,light,0);
         c.restore();
         const shade=c.createLinearGradient(0,24,0,788);
         shade.addColorStop(0,'#713e2818');shade.addColorStop(.45,'#fffde21c');shade.addColorStop(1,'#67321122');
@@ -100,7 +98,9 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
           c.fillStyle=shadow;c.fillRect(-160,-160,320,320);c.restore();
           const index=swapped?looks.length-1-i:i;
           const yaw=pose==='walk'?.70:i?-.25:.25;
-          if(!engine.paint(c,'photo'+index,x,y,size,{pose,yaw,phase:i?4.28:1.18,detail:true}))throw Error('models');
+          const moon=light==='night'&&['balcony','terrace'].includes(place);
+          if(!engine.paint(c,'photo'+index,x,y,size,{pose,yaw,phase:i?4.28:1.18,detail:true,
+            moon:moon?.62:0,warmth:light==='sunset'?.74:light==='night'&&!moon?.46:0}))throw Error('models');
         });
         c.fillStyle='#995a4d';
         c.beginPath();c.moveTo(66,862);c.bezierCurveTo(12,829,56,802,66,828);

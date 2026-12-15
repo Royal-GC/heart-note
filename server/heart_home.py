@@ -287,7 +287,8 @@ class LittleHomes:
         terrace_residents = {role for role, place in view["positions"].items() if place == "terrace"}
         view["positions"] = {role: "bedroom" if role in terrace_residents else place
                              for role, place in view["positions"].items()}
-        view["actors"] = {role: actor for role, actor in view["actors"].items() if role not in terrace_residents}
+        view["actors"] = {role: {k: v for k, v in actor.items() if k != "passage"}
+                          for role, actor in view["actors"].items() if role not in terrace_residents}
         for field in ("lights", "furniture", "decor", "flips", "layoutVersions"):
             view[field] = {place: value for place, value in view[field].items() if place != "terrace"}
         if (view["invite"] or {}).get("place") == "terrace":
@@ -492,6 +493,16 @@ class LittleHomes:
         if kind == "walk" and (body.get("pose") not in POSES or
                 any(type(body.get(axis)) is not int or not 0 <= body[axis] < 16 for axis in ("x", "y"))):
             raise HomeError()
+        if kind == "walk" and "passage" in body:
+            # A paused resident keeps a valid room and landing for older builds.
+            # Offset is measured along a shared path, independent of screen pixels.
+            passage = body["passage"]
+            if (not expanded or body["pose"] != "idle" or "seat" in body
+                    or not isinstance(passage, dict) or set(passage) != {"gate", "offset"}
+                    or not isinstance(passage["gate"], str) or passage["gate"] not in FIXTURES
+                    or place not in passage["gate"].split("-")
+                    or type(passage["offset"]) is not int or not 0 <= passage["offset"] <= 1000):
+                raise HomeError()
         if kind == "note" and (not valid_id(body.get("id")) or not isinstance(body.get("text"), str)
                                or not 1 <= len(body["text"].strip()) <= 240):
             raise HomeError()
@@ -549,12 +560,16 @@ class LittleHomes:
                     return {**self._scene_view(snapshot, False), "online": self._live(room)}
                 if expanded and previous != place and "-".join(sorted((previous, place))) not in FIXTURES:
                     raise HomeError("house_passage_required")
+                if kind == "walk" and "passage" in body and previous not in body["passage"]["gate"].split("-"):
+                    raise HomeError("house_passage_required")
                 if previous != place or role not in model.get("locationAt", {}):
                     model.setdefault("locationAt", {})[role] = utc_stamp()
                 model["positions"][role] = place
                 actors = model.setdefault("actors", {})
                 if kind == "walk":
                     actors[role] = {key: body[key] for key in ("x", "y", "pose")}
+                    if "passage" in body:
+                        actors[role]["passage"] = body["passage"]
                     if "seat" in body:
                         key = body["seat"]
                         seat = self._seats(snapshot, place).get(key) if isinstance(key, str) else None

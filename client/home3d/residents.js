@@ -122,7 +122,9 @@ function resolve(look){
 function tint(node,rgb){
   if(rgb)node?.traverse(m=>{if(m.isMesh)m.material.color.setRGB(...rgb);});
 }
-let sheets,engine,scene,camera,surface,unavailable=false;
+let sheets,engine,scene,camera,surface,sun,rim,sky,unavailable=false;
+const moonlight=[0xaccbff,0x91ceff,0xa5caff].map(value=>new THREE.Color(value));
+const lamplight=[0xffba87,0xffb973,0xffddb3].map(value=>new THREE.Color(value));
 function init(){
   if(engine)return;
   surface=document.createElement('canvas');
@@ -130,11 +132,12 @@ function init(){
   engine=new THREE.WebGLRenderer({canvas:surface,alpha:true,antialias:true,powerPreference:'low-power'});
   engine.setClearColor(0,0);
   scene=new THREE.Scene();
-  const sun=new THREE.DirectionalLight(0xfff4e4,1.11);
+  sun=new THREE.DirectionalLight(0xfff4e4,1.11);
   sun.position.set(-1.65,3.5,4);
-  const rim=new THREE.DirectionalLight(0xf0f3ff,.3);
+  rim=new THREE.DirectionalLight(0xf0f3ff,.3);
   rim.position.set(2,1,-2);
-  scene.add(new THREE.HemisphereLight(0xfffcf5,0xe2d1bf,1.62),sun,rim);
+  sky=new THREE.HemisphereLight(0xfffcf5,0xe2d1bf,1.62);
+  scene.add(sky,sun,rim);
   camera=new THREE.OrthographicCamera(-.58,.58,.58,-.58,.01,12);
   sheets=storySheets();
   surface.addEventListener('webglcontextlost',e=>{
@@ -278,8 +281,11 @@ function paint(ctx,slot,x,y,height,opts={}){
   // outfit change re-renders the real model with the same WebGL depth buffer.
   const step=opts.detail?1/80:1/20;
   const bucket=opts.detail?1024:height*ctx.getTransform().a>255?432:288;
+  // The wardrobe keeps neutral daylight. Only the room and portrait pass
+  // their lighting into this shared renderer. Quantize changes for the cache.
+  const moon=Math.round((opts.moon||0)*24)/24,warmth=Math.round((opts.warmth||0)*24)/24;
   const key=[pose,Math.round(yaw/step),Math.round(phase*9),lean,Math.round(now/920),
-      now>0&&now%4700<124,bucket].join('/');
+      now>0&&now%4700<124,bucket,moon,warmth].join('/');
   const output=record.canvas;
   const nominal=role.id==='chao'?.834:.786;
   const center=pose==='sit'?.179:pose==='sleep'?.002:.404;
@@ -288,6 +294,12 @@ function paint(ctx,slot,x,y,height,opts={}){
     move(role,pose,phase,yaw,lean,now);
     camera.position.set(0,center+(pose==='sleep'?2.42:pose==='sit'?1.38:.62),5);
     camera.lookAt(0,center,0);
+    sun.color.setHex(0xfff4e4).lerp(moonlight[0],moon).lerp(lamplight[0],warmth);
+    rim.color.setHex(0xf0f3ff).lerp(moonlight[1],moon).lerp(lamplight[1],warmth);
+    sky.color.setHex(0xfffcf5).lerp(moonlight[2],moon).lerp(lamplight[2],warmth);
+    sun.intensity=1.11-.48*moon;
+    sky.intensity=1.62-.61*moon;
+    rim.intensity=.30+moon*.77+warmth*.45;
     scene.add(role.root);
     engine.render(scene,camera);
     scene.remove(role.root);
@@ -295,6 +307,17 @@ function paint(ctx,slot,x,y,height,opts={}){
     const c=output.getContext('2d');
     c.clearRect(0,0,bucket,bucket);
     c.drawImage(surface,0,0);
+    // The original baked garments use unlit materials. Bring them into
+    // the same light without tinting the rectangular area around the model.
+    if(moon||warmth){
+      c.save();c.globalCompositeOperation='source-atop';
+      const light=c.createLinearGradient(0,bucket*.13,0,bucket*.88);
+      light.addColorStop(0,'rgba(72,119,198,'+moon*.15+')');
+      light.addColorStop(1,'rgba(11,31,92,'+moon*.38+')');
+      c.fillStyle=light;c.fillRect(0,0,bucket,bucket);
+      c.fillStyle='rgba(242,129,55,'+warmth*.105+')';c.fillRect(0,0,bucket,bucket);
+      c.restore();
+    }
     record.frame=key;
     record.triangles=engine.info.render.triangles;
     record.pose=pose;
