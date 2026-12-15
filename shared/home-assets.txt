@@ -10,7 +10,9 @@ home-residents.js
 home-manor.webp
 home-manor-sunset.webp
 home-manor-night.webp
-home-passages.webp
+home-garden-view.webp
+home-living-view.webp
+home-leaves.webp
 home-dressing-room.webp
 home-catalog.webp
 home-cook.webp

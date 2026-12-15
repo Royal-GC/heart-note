@@ -58,12 +58,23 @@ async function check(browser){
     // Local motion must stop before the previous, intentionally delayed
     // acknowledgement comes back. The shared write follows it in order.
     assert.equal(await a.evaluate(()=>pos.pose),'idle');
-    await wait(320);
-    let one=await read();
-    for(let retry=0;one.actors['1']?.pose!=='idle'&&retry<15;retry++){
-      await wait(90);one=await read();
-    }
+    // A room transfer publishes its own idle landing before the stop write.
+    // Check the exact locally displayed marker, not just the word "idle".
+    const held=()=>a.evaluate(()=>window.passage?.still?
+      {gate:passage.gate,offset:Math.round(passage.progress*1000)}:null);
+    const expected=await held();
+    const deadline=Date.now()+8000;
+    let one;
+    do{
+      assert.deepEqual(await held(),expected);
+      one=await read();
+      const actor=one.actors['1'];
+      if(actor?.pose==='idle'&&(actor.passage?.gate??null)===(expected?.gate??null)&&
+         (actor.passage?.offset??null)===(expected?.offset??null))break;
+      await wait(90);
+    }while(Date.now()<deadline);
     assert.equal(one.actors['1']?.pose,'idle');
+    assert.deepEqual(one.actors['1'].passage??null,expected);
     assert.equal(await a.evaluate(()=>pos.pose),'idle');
     await shot(name);
     await wait(850);
@@ -71,6 +82,7 @@ async function check(browser){
     assert.deepEqual(two.actors['1'],one.actors['1']);
     assert.equal(two.positions['1'],one.positions['1']);
     assert.equal(await a.evaluate(()=>pos.pose),'idle');
+    assert.deepEqual(await held(),expected);
     console.log('PASS',name,one.positions['1'],one.actors['1']);
     return one;
   }

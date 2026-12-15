@@ -40,7 +40,8 @@
     const img=new Image();img.src='home-'+key+'.webp';return img;
   }
   const houseArt=Object.fromEntries(Object.entries(scenes.artNames).map(([key,name])=>[key,painting(name)]));
-  const doorViews=painting('passages');
+  const doorViews={garden:painting('garden-view'),living:painting('living-view')};
+  const doorLeaves=painting('leaves');
   const frameSpots={
     living:{wood:'#753e21',gold:'#d5aa60',point:[2.3,.68]},
     bedroom:{wood:'#784933',gold:'#d5aa60',point:[3.58,.58]},
@@ -68,7 +69,7 @@
     <div class="little-house">
       <section class="house-opening" role="status" aria-live="polite">
         <div class="opening-card"><div class="opening-window" aria-hidden="true"><i></i></div>
-        <h2>正在打开小家</h2><p>准备房间和家具…</p><progress max="6" value="0" aria-label="小家加载进度"></progress>
+        <h2>正在打开小家</h2><p>准备房间和家具…</p><progress max="8" value="0" aria-label="小家加载进度"></progress>
         <button type="button" data-command="retry" hidden>重新加载</button></div></section>
       <header class="house-head">
         <div class="house-room-name">
@@ -782,7 +783,8 @@
       canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
     }
     const mode=houseLight(),image=houseArt[mode];
-    if(!image.naturalWidth || !doorViews.naturalWidth || !model)return;
+    if(!image.naturalWidth || !doorViews.garden.naturalWidth || !doorViews.living.naturalWidth ||
+       !doorLeaves.naturalWidth || !model)return;
     if(camera && (camera.w>camera.h)!==(w>h) && !pointers.size){
       panX=panY=0;
       if(!travel)focusResidents(currentRoom);
@@ -821,7 +823,7 @@
     ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
     ctx.beginPath();ctx.rect(0,0,scenes.width,scenes.height);ctx.clip();
     ctx.imageSmoothingQuality='high';drawSky(mode,now);
-    scenes.fixtures(ctx,model,crosses,image,doorViews,mode);
+    scenes.fixtures(ctx,model,crosses,image,doorViews,mode,doorLeaves,sky);
     let moving=false;
     for(const place of roomOrder){
       const [l,t,r,b]=rooms[place].bounds;
@@ -2997,7 +2999,7 @@
   if(standalone)window.heartHomeNative=(token,platform)=>switchActivity(token,['ios','android'].includes(platform)?platform:'');
   else window.addEventListener('heart-home-visibility',e=>{let token='';try{if(e.detail?.visible)token=localStorage.getItem('heart-note-session');}catch{}switchActivity(token);});
   document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden){if(poll)poll.abort();}else if(active){draw();drawWardrobePreview();void read();}});
-  const assets=[furniture,...Object.values(houseArt),doorViews], opening=house.querySelector('.house-opening');
+  const assets=[furniture,...Object.values(houseArt),...Object.values(doorViews),doorLeaves], opening=house.querySelector('.house-opening');
   const ready=new Set(),failed=new Set();
   function openingState(){
     const sceneReady=readyModels;

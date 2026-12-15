@@ -27,7 +27,7 @@ struct NativeGame: UIViewRepresentable {
     let didLoad: (Bool) -> Void
     private static let handler = "heartHomeAPI"
     private static let widgetActions: Set<String> = ["note", "read", "cook", "enjoy"]
-    private static let photoAssets: Set<String> = ["manor", "manor-sunset", "manor-night"]
+    private static let photoAssets: Set<String> = ["manor", "manor-sunset", "manor-night", "garden-view", "living-view", "leaves"]
     private static let modelAssets: Set<String> = [
         "bob", "chao-base", "chao-beanie", "chao-beret",
         "chao-bucket", "chao-rig-body", "flower", "honey", "knit-chao",
