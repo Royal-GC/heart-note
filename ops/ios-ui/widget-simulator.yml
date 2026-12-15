@@ -117,17 +117,22 @@ jobs:
           fi
           echo 'Building Controls and the embedded widget extension'
           derived="$RUNNER_TEMP/derived"
-          base=(-project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -derivedDataPath "$derived" -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO)
+          base=(-project "$RUNNER_TEMP/HeartControls.xcodeproj" -scheme Controls -derivedDataPath "$derived" -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO COMPILER_INDEX_STORE_ENABLE=NO)
           # WebKit bug 293831 affects iOS 18.5 simulators only. Preserve the iOS 15 target on device.
           if [[ "$sdk" = 18.5 ]]; then base+=(IPHONEOS_DEPLOYMENT_TARGET=18.4); fi
           xcodebuild "${base[@]}" build-for-testing > "$dest/build.log" 2>&1 &
           build=$!
-          for tick in {1..24}; do
+          # Cold simulator SDKs can spend several minutes compiling Swift modules.
+          # Keep the UI test allowance separate from this build deadline.
+          for tick in {1..54}; do
             kill -0 "$build" 2>/dev/null || break
             sleep 10
             tail -n 2 "$dest/build.log" | cut -c1-240
           done
-          if kill -0 "$build" 2>/dev/null; then kill "$build"; fi
+          if kill -0 "$build" 2>/dev/null; then
+            echo 'Simulator build exceeded 9 minutes' >&2
+            kill "$build"
+          fi
           if ! wait "$build"; then tail -n 35 "$dest/build.log" | cut -c1-350; exit 1; fi
           bundle="$derived/Build/Products/Debug-iphonesimulator/HeartNote.app"
           plutil -p "$bundle/PlugIns/HeartNoteWidgets.appex/Info.plist"

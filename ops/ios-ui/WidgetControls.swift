@@ -227,9 +227,59 @@ final class WidgetControls: XCTestCase {
         }
     }
 
+    /// Check the embedded scene before the widget gallery depends on SpringBoard indexing.
+    /// The local pair owns a wide-brim hat in the picnic set. Leave the draft unchanged.
+    private func checkWardrobeCatalog() {
+        let home = app.buttons["tab.home"]
+        guard home.waitForExistence(timeout: 8) else { return XCTFail("Missing home tab") }
+        home.tap()
+        let closet = app.buttons["衣橱"].firstMatch
+        guard closet.waitForExistence(timeout: 35) else {
+            capture("catalog-entrance", app)
+            return XCTFail("Missing wardrobe")
+        }
+        closet.tap()
+        let elements = app.webViews.firstMatch.descendants(matching: .any)
+        func control(_ label: String) -> XCUIElement {
+            elements.matching(NSPredicate(format: "label == %@", label)).firstMatch
+        }
+        let picnic = control("晴空野餐")
+        guard picnic.waitForExistence(timeout: 10) else {
+            capture("catalog-list", app)
+            return XCTFail("Missing second row of sets")
+        }
+        XCTAssertTrue(picnic.isHittable)
+        XCTAssertTrue(control("夜航星星").isHittable)
+        sleep(2)
+        capture("catalog-sets", app)
+        picnic.tap()
+        control("双人试穿").tap()
+        control("身上").tap()
+        let hat = elements.matching(NSPredicate(format: "label CONTAINS %@", "前往帽饰")).firstMatch
+        guard hat.waitForExistence(timeout: 8) else {
+            capture("catalog-wearing", app)
+            return XCTFail("Missing shortcut to worn hat")
+        }
+        hat.tap()
+        let brim = elements.matching(NSPredicate(format: "label CONTAINS %@", "奶油渔夫帽")).firstMatch
+        XCTAssertTrue(brim.waitForExistence(timeout: 8))
+        XCTAssertTrue(brim.isHittable)
+        XCTAssertTrue(control("全身").exists)
+        XCTAssertTrue(control("单人试穿").exists)
+        sleep(3)
+        capture("catalog-brim", app)
+        control("撤销").tap()
+        sleep(1)
+        XCTAssertTrue(control("穿这套").waitForExistence(timeout: 5))
+        XCTAssertFalse(control("穿这套").isEnabled)
+        app.buttons["tab.settings"].tap()
+        XCTAssertTrue(app.staticTexts["settings.version"].waitForExistence(timeout: 8))
+    }
+
     func testWidgetGallery() throws {
         openApp()
         if photoLayout { return try checkPhotoLayout() }
+        if !missingGroup { checkWardrobeCatalog() }
         try addWidget(7)
         if missingGroup {
             let confirm = app.buttons["确认连接"]
