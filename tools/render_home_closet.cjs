@@ -19,10 +19,10 @@ const mode=process.argv.find(arg=>arg.startsWith('--mode='))?.split('=')[1]||'se
     async function render(kind){
       const encoded=await page.evaluate(async kind=>{
         const w=HomeWardrobe,engine=HomeResidents;
-        const tile=kind==='tiles',columns=tile?10:kind==='sets'?8:6;
+        const tile=kind==='tiles',columns=tile?w.atlas.columns:kind==='sets'?8:6;
         const gallery=document.createElement('canvas'),context=gallery.getContext('2d');
-        const rows=tile?Math.ceil(w.tiles.length/columns):kind==='sets'?2:4;
-        const width=tile?152:kind==='sets'?198:236,height=tile?152:384;
+        const rows=tile?w.atlas.rows:kind==='sets'?2:4;
+        const width=tile?w.atlas.cell:kind==='sets'?198:236,height=tile?w.atlas.cell:384;
         gallery.width=width*columns;gallery.height=height*rows;
         if(!tile){context.fillStyle='#f7ebd6';context.fillRect(0,0,gallery.width,gallery.height);}
         const neutral=(a=0)=>({avatar:a,features:w.features(),garments:{...w.defaults(),hat:null,accessory:null}});

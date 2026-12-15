@@ -123,5 +123,9 @@ window.HomeWardrobe=(()=>{
     ...['base','hair','face'].flatMap(slot=>Array.from({length:6},(_,i)=>slot+'-'+i)),
     ...Object.values(catalog).flat().map(([id])=>id),
   ];
-  return {catalog,sideFor,sideOf,racks,matchTheme,labels,poses,resolve,project,defaults,features,load,sets,forSet,normalize,equal,description,tiles,wornPieces};
+  // The generator and every thumbnail must use the same grid, including the
+  // last partial row. The order of the legacy catalog above stays unchanged.
+  const columns=10;
+  const atlas={columns,rows:Math.ceil(tiles.length/columns),cell:152};
+  return {catalog,sideFor,sideOf,racks,matchTheme,labels,poses,resolve,project,defaults,features,load,sets,forSet,normalize,equal,description,tiles,atlas,wornPieces};
 })();

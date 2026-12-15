@@ -1546,7 +1546,9 @@
   function thumb(button,kind,index,cols,rows) {
     const icon=el('span',undefined,'house-thumb '+kind);
     icon.setAttribute('aria-hidden','true');
-    icon.style.backgroundPosition=(index%cols)*100/(cols-1)+'% '+Math.floor(index/cols)*100/(rows-1)+'%';
+    // CSS percentages position the sheet within the space left after sizing.
+    const offset=(i,count)=>i*100/Math.max(1,count-1)+'%';
+    icon.style.backgroundPosition=offset(index%cols,cols)+' '+offset(Math.floor(index/cols),rows);
     icon.style.backgroundSize=cols*100+'% '+rows*100+'%';
     button.prepend(icon);
   }
@@ -1561,10 +1563,21 @@
   }
   function focusLine(){
     if(focusY!==null)return focusY;
-    if(previewPose==='sit')return ['bottom','shoes'].includes(wardrobeTab)?.12:.27;
     if(previewPose==='sleep')return .07;
-    return ({hat:.88,hair:.81,face:.74,top:.472,bottom:.254,dress:.39,shoes:.118,
-      accessory:['plush-bag','mocha-bag'].includes(wardrobeDraft?.garments.accessory)?.345:.616})[wardrobeTab]??.482;
+    const {accessory,hat}=wardrobe.wornPieces(wardrobeDraft);
+    const flower=!hat&&['wheat-scarf','cherry-pin','lavender'].includes(accessory);
+    const line=({hat:.88,hair:.81,face:.74,top:.472,bottom:.254,dress:.39,shoes:.118,
+      accessory:['plush-bag','mocha-bag'].includes(accessory)?.345:flower?.85:.51})[wardrobeTab]??.482;
+    return previewPose==='sit'?line-.275:line;
+  }
+  function detailWidth(){
+    if(previewPose!=='idle')return 1.49/(duo?2:1);
+    // Reserve the same room for both looks when comparing. A bucket hat
+    // projects further out than a beret, especially on a three-quarter turn.
+    const looks=[wardrobeDraft,savedOutfit()];
+    if(duo)looks.push(pairPreview(),wardrobe.resolve(model,peer()));
+    const brim=looks.some(look=>wardrobe.wornPieces(look).hat==='straw');
+    return (brim?1.49:1.70)/(duo?2:1);
   }
   function drawWardrobePreview(){
     clearTimeout(previewTick);
@@ -1580,13 +1593,24 @@
       preview.width=Math.round(width*ratio);preview.height=Math.round(height*ratio);
     }
     const w=preview.width,h=preview.height;
-    const full=Math.min(h*(lying?.75:.84),w/(duo?lying?2.29:1.33:lying?1.19:.81));
+    const full=Math.min(h*(lying?.94:.87),w/(duo?lying?2.29:1.37:lying?1.19:.81));
     const detail=closeUp&&!lying;
-    const size=detail?Math.max(full,Math.min(h*2.08,w*(duo?.975:1.88))):full;
-    const y=h/2+size*(detail?focusLine():lying?.05:previewPose==='sit'?.28:.525);
+    const size=detail?Math.max(full,Math.min(h*2.08,w*detailWidth())):full;
+    const seated=previewPose==='sit';
+    let y=h/2+size*(detail?focusLine():lying?.13:seated?.23:.5);
+    if(detail && focusY===null){
+      // Use the space between the real controls, including the phone's safe
+      // area. Avoid empty space beyond the hat or shoes on automatic close-ups.
+      const heading=drawer.querySelector('.wardrobe-preview .house-panel-head');
+      const playback=drawer.querySelector('.wardrobe-playback');
+      const head=(heading.offsetTop+heading.offsetHeight+6)*ratio+size*(seated?.72:1.035);
+      const feet=(playback.offsetTop-6)*ratio-size*(seated?.27:.035);
+      y=clamp(y,Math.min(head,feet),Math.max(head,feet));
+    }
+    preview.dataset.focus=String((y-h/2)/size);
     preview.dataset.scale=String(size/ratio);
     c.clearRect(0,0,w,h);
-    const separation=lying?size*.56:Math.min(w*.262,size*.328);
+    const separation=lying?size*.56:Math.min(w*.25,size*.328);
     function show(key,x,yaw,phase){
       const shade=c.createRadialGradient(0,0,.02,0,0,1);
       shade.addColorStop(0,'#4a231e5e');shade.addColorStop(.55,'#613c3033');shade.addColorStop(1,'#613c3000');
@@ -1641,6 +1665,7 @@
   function spinPreview(canvas){
     let touch=null,tap=null,pinch=null;
     const points=new Map();
+    const limitFocus=line=>previewPose==='sit'?clamp(line,-.2,.64):clamp(line,.08,.932);
     function distance(){
       const [a,b]=points.values();
       return Math.hypot(a.x-b.x,a.y-b.y);
@@ -1649,8 +1674,8 @@
       if(previewPose==='sleep'||detail===closeUp)return;
       const rect=canvas.getBoundingClientRect();
       const size=Number(canvas.dataset.scale)||380;
-      const line=(previewPose==='sit'?.28:.525)+(rect.top+rect.height/2-y)/size;
-      focusY=detail?clamp(line,.08,.932):null;
+      const line=Number(canvas.dataset.focus)+(rect.top+rect.height/2-y)/size;
+      focusY=detail?limitFocus(line):null;
       closeUp=detail;
       renderWardrobe();
     }
@@ -1663,7 +1688,7 @@
       }
       if(points.size>2)return;
       canvas.setPointerCapture(e.pointerId);
-      touch={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:previewYaw,focus:focusLine()};
+      touch={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:previewYaw,focus:Number(canvas.dataset.focus)};
     });
     canvas.addEventListener('pointermove',e=>{
       if(!points.has(e.pointerId))return;
@@ -1676,7 +1701,7 @@
       if(e.pointerId!==touch?.id)return;
       const dx=e.clientX-touch.x,dy=e.clientY-touch.y;
       if(!touch.axis&&Math.max(Math.abs(dx),Math.abs(dy))>4)touch.axis=closeUp&&Math.abs(dy)>Math.abs(dx)?'pan':'spin';
-      if(touch.axis==='pan')focusY=Math.max(.08,Math.min(.932,touch.focus+dy/(Number(canvas.dataset.scale)||380)));
+      if(touch.axis==='pan')focusY=limitFocus(touch.focus+dy/(Number(canvas.dataset.scale)||380));
       if(touch.axis==='spin')previewYaw=touch.yaw+dx*Math.PI*2/Math.min(440,canvas.clientWidth);
       if(touch.axis)queuePreview();
     });
@@ -1698,10 +1723,10 @@
   function iconTile(button,key){
     const index=wardrobe.tiles.indexOf(key);
     if(index<0)return;
-    const tile=el('span',undefined,'closet-tile');
-    tile.setAttribute('aria-hidden','true');
-    tile.style.backgroundPosition=(index%10*100/9)+'% '+(Math.floor(index/10)*100/(Math.ceil(wardrobe.tiles.length/10)-1))+'%';
-    button.prepend(tile);
+    const {columns,rows}=wardrobe.atlas;
+    const frame=el('span',undefined,'closet-picture');
+    thumb(frame,'closet-tile',index,columns,rows);
+    button.prepend(frame);
   }
   const miniatures=new Map();
   async function showSavedThumbnails(ticket){
@@ -1874,6 +1899,7 @@
       choices.append(clear);
       clearItem('随造型','wardrobeItem','default','↺',equipped==='default');
     }
+    choices.classList.toggle('has-extra-row',choices.children.length>8);
     closet.append(choices);
     const actions=el('div',undefined,'wardrobe-actions');
     command(actions,'撤销','wardrobe-undo').disabled=!fittingHistory.length;
@@ -1921,6 +1947,7 @@
       return;
     }
     if(data.wardrobeTab && Object.prototype.hasOwnProperty.call(closetTabs,data.wardrobeTab)){
+      if(wardrobeTab!==data.wardrobeTab && ['sets','wearing','base','saved'].includes(data.wardrobeTab))closeUp=false;
       wardrobeTab=data.wardrobeTab;focusY=null;
     }else if(data.wardrobeBase!==undefined){
       if(!styles[Number(data.wardrobeBase)]||Number(data.wardrobeBase)%2!==side)return;

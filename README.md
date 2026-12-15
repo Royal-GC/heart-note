@@ -38,6 +38,7 @@
 | 2.13.0 | 安卓 `versionCode=31`，iPhone `CFBundleVersion=33`。纪念日中大卡可放双方共用的合照，新增想你了与对方位置，保留小家门牌。设置记住位置、衣橱支持对比与双指缩放，撤回特效对齐可见气泡。 |
 | 2.13.1 | 安卓 `versionCode=32`，iPhone `CFBundleVersion=34`。修复了从 iPhone 相册设置纪念日合照时，部分有效 JPEG 被拒收的问题。移除 iPhone 小组件设置中的备用离线方案。 |
 | 2.13.2 | 安卓 `versionCode=33`，iPhone `CFBundleVersion=35`。纪念日合照按原图比例排版，去掉模糊补边。照片与天数在卡片上自动换位，原有合照无需重新上传。 |
+| 2.13.3 | 安卓 `versionCode=34`，iPhone `CFBundleVersion=36`。修复衣橱缩略图串图和拉伸，改进双人试穿取景、小屏横向布局和单件细看。 |
 
 ## 主站项目更新日志
 
