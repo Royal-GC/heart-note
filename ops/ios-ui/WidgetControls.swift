@@ -265,23 +265,44 @@ final class WidgetControls: XCTestCase {
         guard home.waitForExistence(timeout: 8) else { return XCTFail("Missing home tab") }
         home.tap()
         let closet = app.buttons["衣橱"].firstMatch
-        guard closet.waitForExistence(timeout: 35) else {
+        guard closet.waitForExistence(timeout: 75) else {
             capture("catalog-entrance", app)
             return XCTFail("Missing wardrobe")
         }
-        closet.tap()
         let elements = app.webViews.firstMatch.descendants(matching: .any)
         func control(_ label: String) -> XCUIElement {
             elements.matching(NSPredicate(format: "label == %@", label)).firstMatch
         }
+        // WKWebView exposes the tool rail under the loading overlay. On a cold
+        // simulator the two models can still be compiling after the rail appears.
+        let loading = control("正在打开小家")
+        let progress = control("正在试穿…")
+        let deadline = Date().addingTimeInterval(125)
+        while loading.exists && Date() < deadline { sleep(1) }
+        guard !loading.exists else {
+            capture("catalog-loading", app)
+            return XCTFail("Residents did not finish loading")
+        }
+        sleep(1)
         let picnic = control("晴空野餐")
-        guard picnic.waitForExistence(timeout: 10) else {
+        for _ in 0..<3 {
+            if closet.exists && closet.isHittable { closet.tap() }
+            if picnic.waitForExistence(timeout: 15) { break }
+        }
+        guard picnic.exists else {
             capture("catalog-list", app)
             return XCTFail("Missing second row of sets")
         }
+        func waitForPreview() {
+            let end = Date().addingTimeInterval(75)
+            while progress.exists && Date() < end { sleep(1) }
+            XCTAssertFalse(progress.exists)
+            XCTAssertFalse(control("重试素材").exists)
+            sleep(2)
+        }
         XCTAssertTrue(picnic.isHittable)
         XCTAssertTrue(control("夜航星星").isHittable)
-        sleep(2)
+        waitForPreview()
         captureFitting("catalog-sets")
         picnic.tap()
         control("双人试穿").tap()
@@ -297,11 +318,11 @@ final class WidgetControls: XCTestCase {
         XCTAssertTrue(brim.isHittable)
         XCTAssertTrue(control("全身").exists)
         XCTAssertTrue(control("单人试穿").exists)
-        sleep(3)
+        waitForPreview()
         captureFitting("catalog-brim")
         control("原搭").tap()
         XCTAssertTrue(control("返回试穿").waitForExistence(timeout: 6))
-        sleep(2)
+        waitForPreview()
         captureFitting("catalog-original")
         control("返回试穿").tap()
         XCTAssertTrue(control("原搭").waitForExistence(timeout: 6))
