@@ -70,7 +70,12 @@ class Fixture(BaseHTTPRequestHandler):
                 read_through = max(read_through, body.get("read", 0))
             state = {"version": 1 + len(removed), "anniversary": "2024-05-20", "ownRead": read_through,
                      "retractionVersion": len(removed), "peerRead": len(records)}
-            if path == 'messages':
+            if path == 'messages' and self.command == 'POST':
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                assert body["kind"] == "miss" or (body["quick"] and body["text"] in ("在干嘛", "工作中", "晚安啦"))
+                records.append(dict(body, seq=len(records) + 1, mine=True, at="2026-12-02T07:25:00Z"))
+                data = {"message": records[-1]}
+            elif path == 'messages':
                 data = {"messages": records if "?" not in self.path else [], "state": state}
             elif path == 'state':
                 data = state

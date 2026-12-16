@@ -78,7 +78,18 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
     assert(await p.locator('#latest').isHidden());
     await editor.tap();await resize(425);
     await hold(closeAnchor,'short history survives temporary clamping');
-    assert(await p.locator('#latest').isVisible());
+    const latest=p.locator('#latest');
+    assert(await latest.isHidden());
+    for(const count of [4,5,4,5]){
+      await list.evaluate((el,n)=>{
+        const rows=el.querySelectorAll('.message');
+        el.scrollTop+=rows[rows.length-n].getBoundingClientRect().top-el.getBoundingClientRect().bottom-2;
+      },count);
+      await settle();
+      assert.equal(await latest.isVisible(),count===5,'threshold '+count);
+    }
+    assert((await latest.boundingBox()).x<50);
+    console.log('PASS four hidden rows, five hidden rows, left return');
     await list.evaluate(el=>el.scrollTop=690);
     const anchor=await metrics();
     assert(anchor.gap>850);
@@ -109,6 +120,39 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
     await pinned('own send');
     assert.equal(await editor.inputValue(),'');
     assert(await editor.evaluate(el=>document.activeElement===el),'sending should keep the keyboard open');
+    await editor.fill('草稿保留');
+    const actions=p.locator('.quick button');
+    assert.equal(await actions.count(),4);
+    for(let i=0;i<4;i++){
+      const action=actions.nth(i);
+      await action.tap();
+      await action.locator('span').filter({hasText:'已送出'}).waitFor();
+      assert(await editor.evaluate(el=>document.activeElement===el));
+      assert.equal(await editor.inputValue(),'草稿保留');
+    }
+    assert(await p.locator('.bottom-tabs').isVisible());
+    await p.waitForTimeout(250);
+    await resize(770);
+    await p.waitForTimeout(300);
+    await p.evaluate(()=>{
+      window.framePositions=[];
+      const start=performance.now();
+      function sample(time){
+        const y=sel=>document.querySelector(sel).getBoundingClientRect().bottom;
+        framePositions.push([y('.message-list'),y('#note'),y('.bottom-tabs')]);
+        if(time-start<335)requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    });
+    await resize(430);
+    await p.waitForTimeout(400);
+    const trace=await p.evaluate(()=>framePositions);
+    assert(new Set(trace.map(r=>r[1])).size>3,JSON.stringify(trace));
+    for(const [row,input,nav] of trace){
+      assert(Math.abs((input-row)-(trace[0][1]-trace[0][0]))<2);
+      assert(Math.abs((nav-input)-(trace[0][2]-trace[0][1]))<2);
+    }
+    console.log('PASS four shortcuts and synchronized movement',trace.length);
     const native=(height,keyboard)=>p.evaluate(detail=>window.dispatchEvent(new CustomEvent('heart-note-native-layout',{detail})),{height,keyboard});
     await resize(844);
     for(const h of [699,510,433,381,541,844]){

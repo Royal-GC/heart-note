@@ -178,11 +178,18 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .date-edit { min-height: 44px; padding: 6px 10px; background: #fff9f3; color: var(--berry); border: 1px solid #ebcbd4; border-radius: 12px; font-size: 13px; font-weight: 650; white-space: nowrap; }
 .date-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; margin-top: 12px; }
 .date-form input, .date-form button { min-height: 43px; }
-.quick { display: grid; grid-template-columns: minmax(108px, 1fr); margin: 8px 0; flex: 0 0 auto; }
-.quick button { min-height: 38px; padding: 4px 13px; border: 1px solid #eed8dc; background: #fff1f0; border-radius: 12px; color: var(--berry); font-size: 13px; white-space: nowrap; }
-.quick .quick-miss { color: #fff8f2; background: linear-gradient(145deg, #b85a76, #8b3553); border-color: #a24563; font-weight: 750; box-shadow: 0 2px 8px #95406126; }
-.quick .quick-miss:active:not(:disabled) { background: #7a2e48; }
-.quick span { font-size: 16px; vertical-align: -.07em; }
+.quick { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 4px 0 8px; flex: none; }
+.quick button { display: grid; place-items: center; align-content: center; gap: 3px; min-height: 48px; padding: 3px; border: none; background: #f8e6eb; border-radius: 12px; color: var(--berry); font-size: 13px; font-weight: 600; white-space: nowrap; transition: transform 140ms ease-out; }
+.quick svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.quick button:active:not(:disabled) { transform: scale(.94); }
+.quick button:disabled { opacity: 1; }
+.quick button[data-delivered] svg { display: none; }
+.quick button[data-delivered]::before { content: '✓'; line-height: 16px; }
+.quick button[data-delivered] { animation: shortcut-sent .16s ease-out; }
+@keyframes shortcut-sent { from { opacity: .65; transform: scale(.94); } to { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .quick button:active:not(:disabled), .quick button[data-delivered] { transform: none; animation: none; }
+}
 [data-chat-background] .thread { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 76px; overflow: hidden; border-radius: 20px; border: 1px solid #efdeda; background: #fffdf8; }
 .thread::before { position: absolute; inset: 0; opacity: var(--wallpaper-opacity, 1); background: radial-gradient(circle at center, #aa5c701a 1px, transparent 1.3px) 0 0 / 18px 18px, radial-gradient(ellipse at 1% 100%, #f5e0dd78, transparent 71%), radial-gradient(ellipse at 96% 1%, #f5e3e078, transparent 73%), #fffaf5; content: ''; pointer-events: none; }
 [data-chat-background="moon"] .thread { border-color: #dbd1e9; }
@@ -231,14 +238,17 @@ input::placeholder, textarea::placeholder { color: #96727c; }
 .confirm-card > div { display: flex; gap: 7px; justify-content: flex-end; margin-top: 12px; }
 .confirm-card button:last-child { background: var(--berry); color: #fff8f2; }
 .latest, .older { min-height: 38px; padding: 6px 10px; border: 1px solid #ead0d5; background: #fff2f2; border-radius: 100px; color: var(--berry); font-size: 12px; }
-.latest { position: absolute; z-index: 2; bottom: 9px; right: 9px; box-shadow: 0 2px 8px #6c38463c; }
+.latest { position: absolute; z-index: 2; bottom: 9px; left: 9px; box-shadow: 0 2px 8px #6c38463c; }
 .older { flex: 0 0 auto; align-self: center; margin: 0 0 9px; }
 .composer { flex: 0 0 auto; margin-top: 7px; }
-.keyboard-room .bottom-tabs { display: none; }
-.keyboard-room .quick { margin: 4px 0; }
-.keyboard-room .quick button { min-height: 34px; }
+.keyboard-room .bottom-tabs { padding-bottom: 0; }
 .keyboard-room .thread { min-height: 0; }
-.keyboard-room .shell { padding-bottom: 5px; }
+.room-active.keyboard-room .shell { padding-bottom: 5px; }
+@media (max-height: 320px) {
+  .keyboard-room .bottom-tabs button { min-height: 32px; padding: 0; display: flex; align-items: center; }
+  .keyboard-room .quick button { display: flex; align-items: center; justify-content: center; min-height: 32px; }
+  .keyboard-room .note-form textarea { max-height: 58px; }
+}
 .typing { display: flex; align-items: center; gap: 5px; color: #8c5a6d; font-size: 11px; margin: 0 3px 5px; min-height: 14px; }
 .typing span { display: inline-flex; gap: 2px; }
 .typing i { display: block; width: 4px; height: 4px; border-radius: 50%; background: #b27488; animation: typing-pulse 1s ease-in-out infinite alternate; }

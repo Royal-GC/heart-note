@@ -24,6 +24,13 @@ final class HeartChatScroll: NSObject, ObservableObject {
     private(set) var followsLatest = true
     @Published private(set) var showReturn = false
 
+    private var enoughHidden = false
+
+    func updateReturnButton(enoughHidden: Bool) {
+        self.enoughHidden = enoughHidden
+        queueAlignment()
+    }
+
     private weak var anchor: UIView?
     private var dismissTap: UITapGestureRecognizer?
 
@@ -107,6 +114,15 @@ final class HeartChatScroll: NSObject, ObservableObject {
 
     func viewportChanged() {
         layoutPending = true
+        // Keep the tail on the same display frame as the resizing composer.
+        // Only published button state and late measurements need a later pass.
+        if let view = scroll, view.bounds.height > 1, followsLatest,
+           !moving, !view.isTracking, !view.isDragging, !view.isDecelerating {
+            let end = bottom(in: view)
+            if abs(view.contentOffset.y - end) > 0.5 {
+                view.contentOffset = CGPoint(x: view.contentOffset.x, y: end)
+            }
+        }
         queueAlignment()
     }
 
@@ -145,7 +161,7 @@ final class HeartChatScroll: NSObject, ObservableObject {
                     view.setContentOffset(CGPoint(x: view.contentOffset.x, y: y), animated: false)
                 }
             }
-            let away = !self.followsLatest && end - view.contentOffset.y > 24
+            let away = !self.followsLatest && self.enoughHidden && end > view.contentOffset.y + 1
             if self.showReturn != away { self.showReturn = away }
         }
     }

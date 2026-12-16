@@ -102,9 +102,12 @@ final class ChatView extends LinearLayout {
     private final TextView feedback;
     private final EditText editor;
     private final TextView sendButton;
-    private final TextView missButton;
-    private final TextView[] quickButtons;
-    private final Runnable finishMissFeedback = () -> showMissState("想你了", R.drawable.hn_heart);
+    private static final String[] SHORTCUTS = {"想你了", "在干嘛", "工作中", "晚安啦"};
+    private static final int[] SHORTCUT_ICONS = {R.drawable.hn_heart, R.drawable.hn_chat,
+            R.drawable.quick_work, R.drawable.quick_moon};
+    private final TextView[] quickButtons = new TextView[SHORTCUTS.length];
+    private final boolean[] delivered = new boolean[SHORTCUTS.length];
+    private int pendingShortcut = -1;
     private final LinearLayout compose;
     private final LinearLayout voiceCompose;
     private final TextView holdToTalk;
@@ -139,18 +142,12 @@ final class ChatView extends LinearLayout {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setPadding(dp(14), dp(4), dp(14), dp(4));
         header.setBackgroundColor(CARD);
-        missButton = quickButton("想你了", R.drawable.hn_heart, () -> {
-            dismissKeyboard();
-            actions.send("miss");
-        });
-        missButton.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
-        quickButtons = new TextView[] {
-            missButton,
-            quickButton("在干嘛", R.drawable.hn_chat, () -> actions.sendQuickNote("在干嘛")),
-            quickButton("工作中", R.drawable.quick_work, () -> actions.sendQuickNote("工作中")),
-            quickButton("晚安啦", R.drawable.quick_moon, () -> actions.sendQuickNote("晚安啦"))
-        };
         for (int index = 0; index < quickButtons.length; index++) {
+            int slot = index;
+            quickButtons[index] = quickButton(SHORTCUTS[index], SHORTCUT_ICONS[index], () -> {
+                if (slot == 0) actions.send("miss");
+                else actions.sendQuickNote(SHORTCUTS[slot]);
+            });
             LayoutParams actionLayout = new LayoutParams(0, -2, 1);
             actionLayout.leftMargin = index == 0 ? 0 : dp(6);
             header.addView(quickButtons[index], actionLayout);
@@ -211,7 +208,8 @@ final class ChatView extends LinearLayout {
         conversation.addView(empty, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         jump = style.button("↓  回到最新", false, this::goLatest);
         jump.setVisibility(GONE);
-        FrameLayout.LayoutParams jumpLayout = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM);
+        FrameLayout.LayoutParams jumpLayout = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM);
+        jumpLayout.setMarginStart(dp(12));
         jumpLayout.bottomMargin = dp(8);
         conversation.addView(jump, jumpLayout);
         connection = style.label("", 12, MUTED);
@@ -349,7 +347,7 @@ final class ChatView extends LinearLayout {
             }
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
                 if (list.scrolling && !list.isInLayout()) list.rememberReadingPosition();
-                if (list.following) jump.setVisibility(GONE);
+                updateJump();
                 queueRead();
             }
         });
@@ -370,6 +368,14 @@ final class ChatView extends LinearLayout {
     private TextView quickButton(String text, int icon, Runnable action) {
         TextView button = style.button(text, false, action);
         button.setBackground(style.selection(BLUSH, 12, 0));
+        button.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        button.setOnTouchListener((view, event) -> {
+            if (view.isEnabled() && ValueAnimator.areAnimatorsEnabled() && event.getActionMasked() != MotionEvent.ACTION_MOVE) {
+                float size = event.getActionMasked() == MotionEvent.ACTION_DOWN ? 0.94f : 1f;
+                view.animate().scaleX(size).scaleY(size).setDuration(140).start();
+            }
+            return false;
+        });
         button.setMinHeight(dp(44));
         button.setSingleLine(true);
         button.setTextSize(13);
@@ -408,31 +414,44 @@ final class ChatView extends LinearLayout {
 
     void setSending(boolean sending) {
         this.sending = sending;
-        for (TextView action : quickButtons) {
-            action.setEnabled(!sending);
-            action.setAlpha(sending ? 0.6f : 1);
+        for (int i = 0; i < quickButtons.length; i++) {
+            quickButtons[i].setEnabled(!sending && !delivered[i]);
         }
         holdToTalk.setEnabled(!sending);
         sendVoiceButton.setEnabled(!sending);
         refreshSendButton();
     }
 
-    private void showMissState(String text, int icon) {
-        missButton.setText(text);
-        missButton.setCompoundDrawables(null, style.icon(icon, 15, WINE), null, null);
+    void startShortcut(String text) {
+        for (int i = 0; i < SHORTCUTS.length; i++) {
+            if (!SHORTCUTS[i].equals(text)) continue;
+            pendingShortcut = i;
+            quickButtons[i].setText("发送中");
+            break;
+        }
     }
 
-    void sendingMiss() {
-        removeCallbacks(finishMissFeedback);
-        showMissState("发送中", R.drawable.hn_heart);
-    }
-
-    void finishMiss(boolean delivered) {
-        removeCallbacks(finishMissFeedback);
-        if (delivered) {
-            showMissState("已送出", R.drawable.hn_check);
-            postDelayed(finishMissFeedback, 1600);
-        } else finishMissFeedback.run();
+    void finishShortcut(boolean success) {
+        int i = pendingShortcut;
+        pendingShortcut = -1;
+        if (i < 0) return;
+        TextView button = quickButtons[i];
+        Runnable restore = () -> {
+            delivered[i] = false;
+            button.setEnabled(!sending);
+            button.setText(SHORTCUTS[i]);
+            button.setCompoundDrawables(null, style.icon(SHORTCUT_ICONS[i], 15, WINE), null, null);
+        };
+        if (!success) { restore.run(); return; }
+        delivered[i] = true;
+        button.setEnabled(false);
+        button.setText("已送出");
+        button.setCompoundDrawables(null, style.icon(R.drawable.hn_check, 15, WINE), null, null);
+        if (ValueAnimator.areAnimatorsEnabled()) {
+            button.setAlpha(.65f);
+            button.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).start();
+        }
+        button.postDelayed(restore, 1600);
     }
 
     void dismissKeyboard() {
@@ -564,6 +583,18 @@ final class ChatView extends LinearLayout {
         return children == 0 || list.getChildAt(children - 1).getBottom() <= list.getHeight() - list.getPaddingBottom() + dp(32);
     }
 
+    private void updateJump() {
+        if (jump == null) return;
+        int last = list.getLastVisiblePosition();
+        int count = list.getChildCount();
+        while (count > 0 && list.getChildAt(count - 1).getTop() >= list.getHeight()) {
+            count--;
+            last--;
+        }
+        boolean show = !list.following && count > 0 && adapter.getCount() - 1 - last >= 5;
+        jump.setVisibility(show ? VISIBLE : GONE);
+    }
+
     private void goLatest() {
         list.following = true;
         list.historyId = 0;
@@ -596,7 +627,7 @@ final class ChatView extends LinearLayout {
         if (scrollLatest) goLatest();
         else {
             list.alignAfterUpdate();
-            if (addedLatest && !list.following) jump.setVisibility(VISIBLE);
+            updateJump();
         }
         queueRead();
     }
@@ -724,7 +755,7 @@ final class ChatView extends LinearLayout {
                 jump.setVisibility(GONE);
                 if (canScrollVertically(1)) alignAfterUpdate();
             } else {
-                jump.setVisibility(VISIBLE);
+                updateJump();
             }
         }
 
@@ -761,7 +792,7 @@ final class ChatView extends LinearLayout {
             super.onLayout(changed, left, top, right, bottom);
             if (scrolling || getChildCount() == 0 || getHeight() <= 0) return;
             if (!following) {
-                jump.setVisibility(nearLatest() ? GONE : VISIBLE);
+                updateJump();
                 return;
             }
             // Photos, multiline drafts and quotes can finish measuring after onSizeChanged.

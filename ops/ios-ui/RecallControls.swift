@@ -97,11 +97,13 @@ final class RecallControls: XCTestCase {
         XCTAssertGreaterThan(editor.frame.height, oneLine + 10)
         let list = app.scrollViews.firstMatch
         list.swipeDown()
+        if !latest.waitForExistence(timeout: 2) { list.swipeDown() }
         guard latest.waitForExistence(timeout: 10) else {
             capture("keyboard-history-missing")
             return XCTFail("History was not scrollable with keyboard visible")
         }
         XCTAssertTrue(keyboard.exists)
+        XCTAssertLessThan(latest.frame.midX, app.frame.midX)
         capture("keyboard-history")
         list.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.42)).tap()
         let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
@@ -118,6 +120,16 @@ final class RecallControls: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: typed, object: editor)], timeout: 10), .completed)
         checkTail("keyboard-after-voice")
+        for (id, label) in [("chat.miss", "想你了"), ("chat.quick.ask", "在干嘛"),
+                            ("chat.quick.work", "工作中"), ("chat.quick.goodnight", "晚安啦")] {
+            let action = app.buttons[id]
+            action.tap()
+            let sent = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "已送出" + label), object: action)
+            XCTAssertEqual(XCTWaiter.wait(for: [sent], timeout: 5), .completed)
+            XCTAssertTrue(keyboard.exists)
+            XCTAssertTrue(typed.evaluate(with: editor))
+        }
+        capture("keyboard-shortcuts")
     }
 
     private func exerciseAlbum() {

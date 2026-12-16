@@ -234,7 +234,7 @@ function setConnection(label) {
 function updateActions() {
   const blocked = !paired || sending;
   const recordingBusy = recording.phase !== 'idle';
-  for (const button of sendButtons) button.disabled = blocked || recordingBusy;
+  for (const button of sendButtons) button.disabled = blocked || recordingBusy || button.hasAttribute('data-delivered');
   note.disabled = !paired;
   $('send-note').disabled = blocked || recordingBusy || !note.value.trim();
   $('voice-toggle').disabled = blocked || ['requesting', 'preparing'].includes(recording.phase);
@@ -1705,7 +1705,16 @@ function updateLatestButton() {
   const button = $('latest');
   const label = newCount ? `${newCount} 条新消息` : '回到最新';
   button.lastChild.textContent = ` ${label}`;
-  button.hidden = keepFollowing || !allMessages.size || (!newCount && nearEnd());
+  let below = 0;
+  if (!keepFollowing) {
+    const bottom = viewport.getBoundingClientRect().bottom;
+    for (let row = messageList.lastElementChild; row && below < 5; row = row.previousElementSibling) {
+      if (!row.matches('.message')) continue;
+      if (row.getBoundingClientRect().top < bottom) break;
+      below++;
+    }
+  }
+  button.hidden = below < 5;
 }
 
 function normalizeMessage(message) {
@@ -2162,6 +2171,7 @@ function updateComposer() {
   alignConversation();
 }
 
+let viewportTween = 0, previousResize = 0, viewportTarget, keyboardClosedAt = -Infinity;
 function resizeViewport() {
   if (document.body.dataset.native === 'ios') return;
   const vv = window.visualViewport;
@@ -2169,13 +2179,33 @@ function resizeViewport() {
   if (height < 80) return;
   const top = Math.max(0, Math.round(vv?.offsetTop || 0));
   const keyboardRoom = document.activeElement === note && (height < 500 || focusHeight - height > 100);
-  if (height === viewportHeight && top === viewportTop && keyboardRoom === document.body.classList.contains('keyboard-room')) return;
-  viewportHeight = height;
+  if (height === viewportTarget && top === viewportTop && keyboardRoom === document.body.classList.contains('keyboard-room')) return;
+  viewportTarget = height;
+  const wasOpen = document.body.classList.contains('keyboard-room');
+  if (wasOpen && !keyboardRoom) keyboardClosedAt = performance.now();
+  const now = performance.now(), from = viewportHeight;
+  const singleStep = now - previousResize > 85 && from && Math.abs(height - from) > 100;
+  previousResize = now;
+  cancelAnimationFrame(viewportTween);
   viewportTop = top;
-  document.documentElement.style.setProperty('--app-height', height + 'px');
   document.documentElement.style.setProperty('--app-top', top + 'px');
   document.body.classList.toggle('keyboard-room', keyboardRoom);
-  alignConversation();
+  function place(value) {
+    viewportHeight = value;
+    document.documentElement.style.setProperty('--app-height', value + 'px');
+    alignConversation();
+  }
+  // Some mobile browsers publish only the final keyboard rectangle. Follow
+  // continuous visualViewport events directly, without starting a second ease.
+  if (singleStep && (wasOpen || keyboardRoom || now - keyboardClosedAt < 500 || document.activeElement === note)
+      && currentTab === 'chat' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    function step(time) {
+      const t = Math.max(0, Math.min(1, (time - now) / 215));
+      place(Math.round(height + (from - height) * (1 - t) ** 3));
+      if (t < 1) viewportTween = requestAnimationFrame(step);
+    }
+    viewportTween = requestAnimationFrame(step);
+  } else place(height);
 }
 
 function applyNativeLayout(event) {
@@ -2183,6 +2213,7 @@ function applyNativeLayout(event) {
   if (!Number.isFinite(height) || height <= 80 || height > 4000) return;
   const keyboard = Boolean(event.detail.keyboard);
   if (nativeHeight === height && nativeKeyboard === keyboard) return;
+  cancelAnimationFrame(viewportTween);
   document.body.dataset.native = 'ios';
   nativeHeight = height;
   nativeKeyboard = keyboard;
@@ -2321,19 +2352,23 @@ function messageId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-async function send(kind, text = '') {
+async function send(kind, text = '', shortcut = null) {
   if (!paired || sending || recording.phase !== 'idle') return;
   if (kind === 'note' && (!text || Array.from(text).length > 1000)) {
     flash('每条消息最多写 1000 个字。');
     return;
   }
   const session = token;
-  const replyTo = kind === 'note' ? reply?.seq : undefined;
+  const replyTo = kind === 'note' && !shortcut ? reply?.seq : undefined;
   const retry = lastSend?.kind === kind && lastSend.text === text && lastSend.replyTo === replyTo;
-  const id = retry ? lastSend.id : messageId();
-  lastSend = { id, kind, text, replyTo };
+  const id = shortcut ? shortcut.dataset.retry || messageId() : retry ? lastSend.id : messageId();
+  if (shortcut) {
+    shortcut.dataset.retry = id;
+    shortcut.querySelector('span').textContent = '发送中';
+  } else lastSend = { id, kind, text, replyTo };
   const payload = { id, kind };
   if (kind === 'note') payload.text = text;
+  if (shortcut) payload.quick = true;
   if (replyTo) payload.replyTo = replyTo;
   sending = true;
   updateActions();
@@ -2341,8 +2376,17 @@ async function send(kind, text = '') {
   try {
     const { message } = await api('/messages', { data: payload });
     if (session !== token) return;
-    lastSend = null;
-    if (kind === 'note') {
+    if (shortcut) {
+      delete shortcut.dataset.retry;
+      shortcut.dataset.delivered = 'true';
+      shortcut.querySelector('span').textContent = '已送出';
+      setTimeout(() => {
+        delete shortcut.dataset.delivered;
+        shortcut.querySelector('span').textContent = shortcut.dataset.label;
+        updateActions();
+      }, 1600);
+    } else lastSend = null;
+    if (kind === 'note' && !shortcut) {
       if (note.value.trim() === text) note.value = '';
       if (reply?.seq === replyTo) setReply(null);
       writeDraft({ text: note.value, reply });
@@ -2351,13 +2395,14 @@ async function send(kind, text = '') {
     }
     displayMessages([message]);
     scrollLatest();
-    if (kind === 'miss') playHeart();
-    vibration(kind === 'note' ? 'send' : 'reaction');
+    if (shortcut) playHeart();
+    vibration(shortcut ? 'reaction' : 'send');
   } catch (error) {
     if (session !== token) return;
     if (error.message === 'unauthorized') expireSession();
     else flash(errorText(error), true);
   } finally {
+    if (shortcut && !shortcut.dataset.delivered) shortcut.querySelector('span').textContent = shortcut.dataset.label;
     sending = false;
     updateActions();
   }
@@ -2397,7 +2442,7 @@ $('join-form').addEventListener('submit', (event) => {
 });
 $('share').addEventListener('click', () => void shareInvite());
 for (const button of sendButtons) {
-  button.addEventListener('click', () => void send(button.dataset.send));
+  button.addEventListener('click', () => void send(button.dataset.send, button.dataset.send === 'note' ? button.dataset.label : '', button));
 }
 note.addEventListener('input', (event) => inputActivity({ cap: !event.isComposing }));
 note.addEventListener('compositionend', () => inputActivity());
@@ -2409,7 +2454,7 @@ note.addEventListener('focus', () => {
 note.addEventListener('blur', () => { focusHeight = 0; stopTyping(); resizeViewport(); });
 // Keep the tapped target in place until click. A focus transfer can otherwise
 // close the keyboard and move the button away between pointerdown and click.
-for (const control of [$('send-note'), $('latest'), $('reply-close')]) {
+for (const control of [$('send-note'), $('latest'), $('reply-close'), ...sendButtons]) {
   control.addEventListener('pointerdown', event => {
     if (document.activeElement === note) event.preventDefault();
   });

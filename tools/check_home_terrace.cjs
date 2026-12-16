@@ -25,12 +25,19 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
       })));
       const views = { garden: art['garden-view'], living: art['living-view'] };
       const make = (width, height) => Object.assign(document.createElement('canvas'), {width, height});
-      const frame = make(396, 460), c = frame.getContext('2d', { willReadFrequently: true });
+      const frame = make(478, 500), c = frame.getContext('2d', { willReadFrequently: true });
       const modes = ['morning', 'afternoon', 'sunset', 'night'], gate = 'bedroom-terrace';
-      const gallery = make(3 * frame.width, 4 * frame.height);
+      const gallery = make(3 * frame.width + 32, 4 * frame.height + 268);
       const g = gallery.getContext('2d');
       const summary = make(2 * 792, 2 * 405), q = summary.getContext('2d');
+      g.fillStyle = '#fff9f0'; g.fillRect(0, 0, gallery.width, gallery.height);
+      g.fillStyle = '#503224'; g.font = 'bold 28px Microsoft YaHei';
+      ['关门', '半开', '全开'].forEach((label, col) => g.fillText(label, 215 + col * 486, 45));
       const stats = [];
+      for (let offset = 0; offset <= 1000; offset++) {
+        const pose = s.standing({gate, offset});
+        if (pose.x > 800 && pose.x < 884) throw Error('hidden saved stop ' + offset);
+      }
       let frames = 0, peak = 0, worst = 0;
       function render(ctx, mode, finish, crossing) {
         const model = {fixtures: {[gate]: finish}}, house = art[s.artNames[s.baseLight(mode)]];
@@ -42,13 +49,15 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
         s.light(ctx, mode, 0);
       }
       for (const [row, mode] of modes.entries()) {
+        const top = 120 + row * 548;
+        g.fillText(['上午    06:00 – 12:00','午后    12:00 – 17:00','晚霞    17:00 – 19:00','星夜    19:00 – 06:00'][row], 14, top-12);
         const wide = make(1584, 810);
         const w = wide.getContext('2d');
         w.setTransform(1.5, 0, 0, 1.5, -510, -28);
         render(w, mode, 'oak', [{gate, open: 1}]);
         q.drawImage(wide, row % 2 * 792, Math.floor(row / 2) * 405, 792, 405);
         for (const finish of ['oak', 'cream', 'sage']) {
-          c.setTransform(2, 0, 0, 2, -1550, -310);
+          c.setTransform(2, 0, 0, 2, -1550, -278);
           const sample = crossings => {
             render(c, mode, finish, crossings);
             frames++;
@@ -62,7 +71,7 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
           band(0);
           for (let i = 0; i <= 36; i++) {
             trace.push(band(i));
-            if (finish === 'oak' && i % 18 === 0) g.drawImage(frame, i / 18 * frame.width, row * frame.height);
+            if (finish === 'oak' && i % 18 === 0) g.drawImage(frame, 8 + i / 18 * (frame.width + 8), top);
           }
           const check = (ok, message) => { if (!ok) throw Error(mode + ' ' + finish + ' ' + message); };
           const match = (a, b) => {

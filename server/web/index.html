@@ -66,7 +66,10 @@
 
       <section class="chat" id="chat" aria-label="两人的聊天" hidden>
         <div class="quick" aria-label="快捷消息">
-          <button class="quick-miss" type="button" data-send="miss" disabled><span aria-hidden="true">♡</span> 想你了</button>
+          <button type="button" data-send="miss" data-label="想你了" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21 3 12C-3 4 7 0 12 7C17 0 27 4 21 12Z"/></svg><span>想你了</span></button>
+          <button type="button" data-send="note" data-label="在干嘛" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4H19Q22 4 22 7V15Q22 18 19 18H10L5 21V18Q2 18 2 15V7Q2 4 5 4ZM7 10H17"/></svg><span>在干嘛</span></button>
+          <button type="button" data-send="note" data-label="工作中" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7H21V20H3ZM8 7V4H16V7M3 12H21M12 11V14"/></svg><span>工作中</span></button>
+          <button type="button" data-send="note" data-label="晚安啦" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 16A9 9 0 0 1 8 4A9 9 0 1 0 20 16Z"/></svg><span>晚安啦</span></button>
         </div>
 
         <div class="thread">
@@ -172,7 +175,7 @@
             <h3 id="alerts-title">操作反馈</h3>
             <label class="setting-check"><input type="checkbox" id="haptics-setting" checked> 触感反馈</label>
           </section>
-          <footer class="settings-version">心上铃 · v2.15.0</footer>
+          <footer class="settings-version">心上铃 · v2.15.1</footer>
         </div>
       </section>
 

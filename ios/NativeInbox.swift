@@ -661,8 +661,8 @@ struct HeartNativeRoot: View {
     @State private var tab = Tab.chat
     @State private var photoTab = PhotoTab.meals
     @State private var inviteCode = ""
-    @State private var lastMiss: Date?
-    @State private var sendingMiss = false
+    @State private var pendingShortcut: String?
+    @State private var deliveredShortcuts: Set<String> = []
     @StateObject private var settingsBookmark = SettingsBookmark()
     @State private var savingCover = false
     @State private var removeCover = false
@@ -893,35 +893,12 @@ struct HeartNativeRoot: View {
     private var chat: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                Button {
-                    dismissChatKeyboard()
-                    guard !sendingMiss, lastMiss == nil else { return }
-                    sendingMiss = true
-                    Task {
-                        defer { sendingMiss = false }
-                        if await model.send(miss: true) {
-                            lastMiss = Date()
-                            UINotificationFeedbackGenerator().notificationOccurred(.success)
-                        }
-                    }
-                } label: {
-                    let acknowledged = lastMiss != nil
-                    quickChatLabel(sendingMiss ? "发送中" : acknowledged ? "已送出" : "想你了") {
-                        HeartGlyph(name: acknowledged ? "check" : "heart", size: 15)
-                    }
-                }.buttonStyle(.plain)
-                    .task(id: lastMiss) {
-                        guard lastMiss != nil else { return }
-                        try? await Task.sleep(nanoseconds: 1_600_000_000)
-                        if !Task.isCancelled { lastMiss = nil }
-                    }
-                    .accessibilityLabel(lastMiss == nil ? "想你了" : "已送出想你了").accessibilityIdentifier("chat.miss")
-                    .disabled(sendingMiss || lastMiss != nil)
+                quickChatButton("想你了", identifier: "chat.miss") { HeartGlyph(name: "heart", size: 15) }
                 quickChatButton("在干嘛", identifier: "chat.quick.ask") { HeartGlyph(name: "chat", size: 15) }
                 quickChatButton("工作中", identifier: "chat.quick.work") { Image(systemName: "briefcase").font(.system(size: 14)) }
                 quickChatButton("晚安啦", identifier: "chat.quick.goodnight") { Image(systemName: "moon").font(.system(size: 14)) }
             }
-                .disabled(model.sending)
+                .disabled(model.sending || pendingShortcut != nil)
                 .padding(.horizontal, 14).padding(.vertical, 4)
                 .background(card)
                 .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1).allowsHitTesting(false) }
@@ -983,6 +960,7 @@ struct HeartNativeRoot: View {
                 .onPreferenceChange(ChatRowFrames.self) { rows in
                     model.shatters.frames = rows
                     markVisibleChatRows(rows, viewport: viewport.size)
+                    updateReturnButton(rows, height: viewport.size.height)
                 }
                 .overlay {
                     if !reduceMotion && phase == .active {
@@ -990,7 +968,7 @@ struct HeartNativeRoot: View {
                             .allowsHitTesting(false).accessibilityHidden(true).clipped()
                     }
                 }
-                .overlay(alignment: .bottomTrailing) {
+                .overlay(alignment: .bottomLeading) {
                     if chatScroll.showReturn {
                         Button {
                             chatScroll.jumpToLatest()
@@ -1002,10 +980,13 @@ struct HeartNativeRoot: View {
                                 .overlay(Capsule().strokeBorder(outlineColor))
                         }
                         .accessibilityIdentifier("chat.latest")
-                        .padding(.trailing, 12).padding(.bottom, 8)
+                        .padding(.leading, 12).padding(.bottom, 8)
                     }
                 }
-                .onChange(of: viewport.size) { _ in chatScroll.viewportChanged() }
+                .onChange(of: viewport.size) { size in
+                    chatScroll.viewportChanged()
+                    updateReturnButton(model.shatters.frames, height: size.height)
+                }
                 .onChange(of: composing) { _ in chatScroll.viewportChanged() }
                 .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
                     chatScroll.viewportChanged()
@@ -1015,7 +996,11 @@ struct HeartNativeRoot: View {
                     chatScroll.jumpToLatest()
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
+                .onChange(of: model.revoked) { _ in
+                    updateReturnButton(model.shatters.frames, height: viewport.size.height)
+                }
                 .onChange(of: model.messages.last?.seq) { _ in
+                    updateReturnButton(model.shatters.frames, height: viewport.size.height)
                     if model.messages.last?.mine == true {
                         chatScroll.jumpToLatest()
                         proxy.scrollTo("bottom", anchor: .bottom)
@@ -1025,6 +1010,18 @@ struct HeartNativeRoot: View {
                 }
             }
         }
+    }
+
+    private func updateReturnButton(_ rows: [Int: ChatBubbleBounds], height: CGFloat) {
+        // Lazy stacks only report mounted rows. Compare with the actual five
+        // newest bubbles, including messages that haven't been mounted yet.
+        let last = rows.filter { $0.value.rect.minY < height && $0.value.rect.maxY > 0 }.keys.max() ?? Int.max
+        var count = 0
+        for item in model.messages.reversed() {
+            if item.seq <= last || count == 5 { break }
+            if item.kind != "retracted" && !model.revoked.contains(item.seq) { count += 1 }
+        }
+        chatScroll.updateReturnButton(enoughHidden: count == 5)
     }
 
     private func markVisibleChatRows(_ rows: [Int: ChatBubbleBounds], viewport: CGSize) {
@@ -1040,8 +1037,42 @@ struct HeartNativeRoot: View {
     }
 
     private func quickChatButton<Icon: View>(_ text: String, identifier: String, @ViewBuilder icon: () -> Icon) -> some View {
-        Button { Task { await model.send(text: text, quick: true) } } label: { quickChatLabel(text, icon: icon) }
-            .buttonStyle(.plain).accessibilityIdentifier(identifier)
+        let delivered = deliveredShortcuts.contains(text)
+        let pending = pendingShortcut == text
+        return Button {
+            guard pendingShortcut == nil, !delivered else { return }
+            pendingShortcut = text
+            Task {
+                let miss = identifier == "chat.miss"
+                let ok = await model.send(text: miss ? "" : text, miss: miss, quick: !miss)
+                pendingShortcut = nil
+                guard ok else { return }
+                deliveredShortcuts.insert(text)
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                try? await Task.sleep(nanoseconds: 1_600_000_000)
+                deliveredShortcuts.remove(text)
+            }
+        } label: {
+            quickChatLabel(delivered ? "已送出" : pending ? "发送中" : text) {
+                if delivered { HeartGlyph(name: "check", size: 15) }
+                else { icon() }
+            }
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: delivered)
+        }
+        .buttonStyle(ShortcutPress())
+        .accessibilityLabel(delivered ? "已送出" + text : text)
+        .accessibilityIdentifier(identifier)
+        .disabled(delivered)
+    }
+
+    private struct ShortcutPress: ButtonStyle {
+        @Environment(\.accessibilityReduceMotion) var reduceMotion
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
+                .opacity(configuration.isPressed ? 0.78 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+        }
     }
 
     private func quickChatLabel<Icon: View>(_ text: String, @ViewBuilder icon: () -> Icon) -> some View {

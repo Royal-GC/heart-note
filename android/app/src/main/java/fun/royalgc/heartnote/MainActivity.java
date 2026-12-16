@@ -44,6 +44,8 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowManager;
+import android.view.WindowInsets;
+import android.view.WindowInsetsAnimation;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -476,7 +478,51 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         pagesHost.addView(locationPage, new FrameLayout.LayoutParams(-1, -1));
         settingsPage = makeSettingsPage();
         pagesHost.addView(settingsPage, new FrameLayout.LayoutParams(-1, -1));
+        if (Build.VERSION.SDK_INT >= 30) followKeyboard(shell);
         setContentView(shell);
+    }
+
+    @android.annotation.TargetApi(30)
+    private void followKeyboard(LinearLayout shell) {
+        // Keep the entire shell at window size. Otherwise adjustResize delivers
+        // the final height before the IME has even started to move.
+        getWindow().setDecorFitsSystemWindows(false);
+        class KeyboardMotion extends WindowInsetsAnimation.Callback implements View.OnApplyWindowInsetsListener {
+            private WindowInsets target;
+            private WindowInsetsAnimation motion;
+
+            KeyboardMotion() { super(DISPATCH_MODE_STOP); }
+
+            private void apply(WindowInsets insets) {
+                android.graphics.Insets gap = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                shell.setPadding(gap.left, gap.top, gap.right, gap.bottom);
+            }
+
+            @Override public WindowInsets onApplyWindowInsets(View view, WindowInsets insets) {
+                target = insets;
+                if (motion == null) apply(insets);
+                return WindowInsets.CONSUMED;
+            }
+
+            @Override public void onPrepare(WindowInsetsAnimation animation) {
+                if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) motion = animation;
+            }
+
+            @Override public WindowInsets onProgress(WindowInsets insets, java.util.List<WindowInsetsAnimation> running) {
+                apply(insets);
+                return insets;
+            }
+
+            @Override public void onEnd(WindowInsetsAnimation animation) {
+                if (motion != animation) return;
+                motion = null;
+                if (target != null) apply(target);
+            }
+        }
+        KeyboardMotion keyboard = new KeyboardMotion();
+        shell.setOnApplyWindowInsetsListener(keyboard);
+        shell.setWindowInsetsAnimationCallback(keyboard);
     }
 
     private void setConversationPage(View page) {
@@ -976,7 +1022,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
         }
         sending = true;
         chat.setSending(true);
-        if (!note) chat.sendingMiss();
+        if (!note || quick) chat.startShortcut(quick ? text : "想你了");
         chat.showFeedback(note && !quick ? "发送中…" : "");
         String id = quick ? pendingQuickNotes.computeIfAbsent(text, value -> UUID.randomUUID().toString()) : pendingId;
         String credential = token;
@@ -1003,9 +1049,9 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     }
                     merge(new JSONArray().put(message), false);
                     chat.setSending(false);
-                    if (!note) chat.finishMiss(true);
+                    if (!note || quick) chat.finishShortcut(true);
                     chat.showFeedback("");
-                    feedbackOnSend("miss".equals(kind));
+                    feedbackOnSend(!note || quick);
                     renderMessages(true, true);
                 });
             } catch (Exception error) {
@@ -1017,7 +1063,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                         return;
                     }
                     chat.setSending(false);
-                    if (!note) chat.finishMiss(false);
+                    if (!note || quick) chat.finishShortcut(false);
                     chat.showFeedback(HeartApi.explain(error, "发送未确认，保留内容再试一次"));
                 });
             }

@@ -99,6 +99,9 @@ final class HeartNoteSceneDelegate: UIResponder, UIWindowSceneDelegate {
 @MainActor
 private final class HeartSceneViewController: UIViewController {
     private let host: UIViewController
+    private let keyboardEdge = UIView()
+    private var displayLink: CADisplayLink?
+    private var trackingUntil: CFTimeInterval = 0
 
     init(lifecycle: HeartSceneLifecycle) {
         let root = HeartNativeRoot().environmentObject(lifecycle).ignoresSafeArea(.keyboard, edges: .bottom)
@@ -116,15 +119,57 @@ private final class HeartSceneViewController: UIViewController {
         addChild(host)
         let content = host.view!
         content.backgroundColor = .clear
-        content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)
+        // Auto Layout supplies the keyboard destination immediately. Only the
+        // guide marker should animate to it. SwiftUI receives the height that's
+        // actually visible at each refresh, including candidate bar changes.
+        keyboardEdge.isUserInteractionEnabled = false
+        keyboardEdge.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(keyboardEdge)
         NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            content.topAnchor.constraint(equalTo: view.topAnchor),
-            content.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            keyboardEdge.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            keyboardEdge.widthAnchor.constraint(equalToConstant: 1),
+            keyboardEdge.heightAnchor.constraint(equalToConstant: 1),
+            keyboardEdge.topAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
         ])
         host.didMove(toParent: self)
+        NotificationCenter.default.addObserver(self, selector: #selector(trackKeyboard(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        positionContent()
+    }
+
+    @objc private func trackKeyboard(_ event: Notification) {
+        guard view.window != nil else { return }
+        let duration = (event.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber)?.doubleValue ?? 0
+        trackingUntil = CACurrentMediaTime() + duration + 0.10
+        guard displayLink == nil else { return }
+        let link = CADisplayLink(target: self, selector: #selector(updateKeyboard))
+        displayLink = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func updateKeyboard() {
+        if CACurrentMediaTime() >= trackingUntil || view.window == nil {
+            displayLink?.invalidate()
+            displayLink = nil
+        }
+        positionContent()
+    }
+
+    private func positionContent() {
+        let edge = displayLink != nil ? keyboardEdge.layer.presentation()?.frame.minY : nil
+        let height = min(view.bounds.height, edge ?? keyboardEdge.frame.minY)
+        guard height > 0 else { return }
+        let frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: height)
+        guard host.view.frame != frame else { return }
+        UIView.performWithoutAnimation {
+            host.view.frame = frame
+            host.view.layoutIfNeeded()
+        }
     }
 }
 
