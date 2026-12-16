@@ -52,6 +52,8 @@
 
 iPhone 设备包和模拟器验收均使用维护者指定的私有构建仓。正式仓保留源码、原生构建脚本和版本记录，已停用这里的打包任务。旧版本表和历史报告中的构建链接仅用于追溯。
 
+**节省构建额度。** 先在本机完成修改和专项检查。仅在需要交付新 IPA 且无法复用已有包时，为最终版本启动一次设备包构建。文档、服务端或未打入 App 的网页改动无需重新打包。先查本地安装包、正式发布和已有工件，下载中断按原运行编号续收。默认关闭云端预检和模拟器，只有用户明确要求时才单独运行相关模拟器场景。模拟器失败不重打设备包。
+
 1. 从 `Royal-GC/heart-note` 的 `main` 确认正式提交号，在指定构建仓的 `main` 手动运行 `heart-note.yml`，将完整提交号填入 `source`。工作流只读检出指定版本的 iOS 工程、构建脚本、图标与小家资源，直接执行 `ops/ios-ui/stage.sh` 和 `ops/ios-ui/device.sh`。编译机可选 Intel 或 Apple Silicon，设备目标均为 iPhoneOS arm64。服务端数据库、签名材料和生产环境配置不用同步。
 2. 按运行编号查看进度，避免为同一提交并发启动重复任务。下载 `HeartNote-unsigned-IPA` 工件，先核对 `source.txt` 中的提交号与 `SHA256SUMS`，再检查 ZIP、版本和平台信息。工作流的 `headSha` 标识构建仓自身的工作流版本，应用源码以 `source.txt` 为准。使用对应工作树执行 `python3 tools/check_home_native_assets.py <IPA 路径>`，逐字节比对资源。
 3. 设备包 `HeartNote-unsigned.ipa` 的主包位于 `Payload/HeartNote.app/`，含 `HomeScene/` 与 `hn_*.png` 图标，扩展位于 `PlugIns/HeartNoteWidgets.appex/`，扩展点为 `com.apple.widgetkit-extension`。主 App 和扩展支持 iOS 15 及以上，核对两者 arm64 架构、版本号和 bundle ID。
