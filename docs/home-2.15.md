@@ -44,3 +44,9 @@ python tools/check_home_native_assets.py
 iPhone 在指定的私有构建仓使用 `heart-simulator.yml` 的 `recall` 场景。模拟器使用临时聊天记录和两张测试图，首次上传故意失败，补传时校验原编号。仅模拟器为便于截图将撤回慢放到 5.2 秒。设备包仍为 1.18 秒。
 
 覆盖安装请保留原来的签名与应用标识。iPhone 主应用和 WidgetKit 扩展需要分别签名。
+
+## 2.15.0 发布核对
+
+iPhone 构建 39 的主程序和 WidgetKit 扩展由 [3f64bbb](https://github.com/Royal-GC/heart-note/commit/3f64bbbc34c77657600029d568a3e71def9d534d) 编译。发布版沿用这次构建的原生代码和工程配置，签名前只更新了小家资源 HomeScene/home-scenes.js，用于修正白天花园门口的反光。主程序和扩展的可执行文件逐字节一致。安卓构建 37 和 iPhone 构建 39 都核对了全部 44 个小家资源。
+
+iPhone 模拟器验证了双方撤回、键盘展开时的滚动、保留阅读位置、多行草稿以及切换语音。系统相册已选中两张照片，自动化测试在确认按钮处中断。确认后的批量上传与失败补传在安卓模拟器和网页版验证通过，iPhone 仍待端到端复测。未在实体手机上测试。

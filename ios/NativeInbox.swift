@@ -192,7 +192,7 @@ private enum ChatTimestamp {
     }
 }
 
-private struct NativeState: Decodable, Equatable {
+private struct NativeState: Decodable {
     let version: Int
     let retractionVersion: Int?
     let peerRead: Int?
@@ -513,7 +513,7 @@ private struct ChatRowFrames: PreferenceKey {
                 let result: NativeThread = try await connection.json(path)
                 guard !Task.isCancelled, token == connection.token else { return }
                 cursor = max(cursor, result.messages.last?.seq ?? 0)
-                if let older = result.hasOlder, older != hasOlder { hasOlder = older }
+                if let older = result.hasOlder { hasOlder = older }
                 merge(result.state); merge(result.messages)
                 if !needsHistory && unread > 0 {
                     let fresh = result.messages.filter { !$0.mine && $0.kind != "retracted" && $0.seq > visibleRead }
@@ -532,7 +532,7 @@ private struct ChatRowFrames: PreferenceKey {
                     guard history.version > retractionVersion else { break }
                     retractionVersion = history.version
                 }
-                if reconnecting { reconnecting = false }
+                reconnecting = false
                 backoff = 0
             } catch let error as NativeError where error.status == 401 {
                 guard !Task.isCancelled, token == connection.token else { return }
@@ -547,7 +547,7 @@ private struct ChatRowFrames: PreferenceKey {
                 return
             } catch {
                 guard !Task.isCancelled else { return }
-                if !reconnecting { reconnecting = true }
+                reconnecting = true
                 backoff = min(backoff + 1, 5)
                 try? await Task.sleep(nanoseconds: UInt64(backoff) * 1_000_000_000)
             }
@@ -581,9 +581,7 @@ private struct ChatRowFrames: PreferenceKey {
     private func merge(_ state: NativeState) {
         guard state.version >= (roomState?.version ?? 0) else { return }
         visibleRead = max(visibleRead, state.ownRead ?? 0)
-        // An idle long poll often returns the same state while the keyboard
-        // is moving. Avoid laying out all bubbles again for a heartbeat.
-        if roomState != state { roomState = state }
+        roomState = state
         if let unread = state.unread { HeartMessageAlerts.shared.sync(unread: max(0, unread), readThrough: visibleRead) }
     }
 }
