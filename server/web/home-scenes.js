@@ -433,7 +433,7 @@ window.HeartScenes=(()=>{
       c.lineWidth=.52;c.strokeStyle='#74431d';c.stroke();c.restore();
     }
   }
-  function door(c,opening,info,finish,amount,mode,art,sky){
+  function door(c,opening,info,finish,amount,art,sky){
     const {hinge,base,tip,foot,side}=info;
     const open=amount*amount*(3-2*amount);
     // Project the swinging edge of a rigid panel into the room. Its vertical
@@ -448,10 +448,18 @@ window.HeartScenes=(()=>{
     path(c,[[hinge,base],[hinge+edgeX,base+edgeY],[hinge+edgeX-side*18*si,base+edgeY+9*si],
       [hinge-side*4,base+7]]);
     c.fillStyle='rgba(60,29,15,'+.27*si+')';c.fill();c.restore();
-    if(mode!=='day' && side<0){
-      c.save();c.globalAlpha=si;c.globalCompositeOperation='screen';
+    const evening=sky.sunset+sky.night;
+    if(side<0 && evening>0 && si>0){
+      c.save();c.globalAlpha=si*evening;c.globalCompositeOperation='screen';
       glow(c,442,679,84,'#ffad4b54',undefined,.39);
-      glow(c,609,682,67,mode==='night'?'#6ca9ff43':'#ff9a605c',undefined,.39);
+      if(sky.sunset>0){
+        c.globalAlpha=si*sky.sunset;
+        glow(c,609,682,67,'#ff9a605c',undefined,.39);
+      }
+      if(sky.night>0){
+        c.globalAlpha=si*sky.night;
+        glow(c,609,682,67,'#6ca9ff43',undefined,.39);
+      }
       c.restore();
     }
     paintLeaf(c,art,info,finish,edgeX,edgeY,si,sky);
@@ -551,7 +559,7 @@ window.HeartScenes=(()=>{
       const amount=crossings.reduce((s,p)=>p.gate===key?Math.max(s,p.still?1:p.open):s,0);
       const m=c.getTransform(),x=m.e+info.hinge*m.a;
       if(x+125*m.a>=0&&x-125*m.a<c.canvas.width && m.f+745*m.d>=0 && m.f+397*m.d<c.canvas.height){
-        door(c,opening,info,finish,amount,mode,art,sky);
+        door(c,opening,info,finish,amount,art,sky);
       }
     }
     stairDetails(c,model);

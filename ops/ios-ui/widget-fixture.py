@@ -23,6 +23,7 @@ recall_check = os.environ.get("RECALL_CHECK") == "true"
 removed = []
 vault = {}
 attempts = []
+read_through = 0
 records = [
     dict(seq=1, id="peer", mine=False, kind="note", text="收到啦", at="2026-12-02T07:21:00Z"),
     dict(seq=2, id="mine", mine=True, kind="note", text="好呀", at="2026-12-02T07:22:00Z"),
@@ -38,7 +39,7 @@ records[:0] = [dict(seq=n, id="old-%d" % n, mine=n % 2 == 0, kind="note",
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        global offline, jpeg
+        global offline, jpeg, read_through
         path = urlsplit(self.path).path.split('/')[-1]
         today = datetime.now(timezone(timedelta(hours=8))).date().isoformat()
         if self.command == 'GET' and '?' in self.path and path in ('home', 'messages'):
@@ -64,10 +65,15 @@ class Fixture(BaseHTTPRequestHandler):
                            'peerMeals': ['breakfast', 'lunch'], 'peerCooking': True, 'unreadNotes': 3}
             }.get(path, {})
         if recall_check:
+            if path == 'state' and self.command == 'POST':
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                read_through = max(read_through, body.get("read", 0))
+            state = {"version": 1 + len(removed), "anniversary": "2024-05-20", "ownRead": read_through,
+                     "retractionVersion": len(removed), "peerRead": len(records)}
             if path == 'messages':
-                data = {"messages": records if "?" not in self.path else [],
-                        "state": {"version": 1 + len(removed), "anniversary": "2024-05-20",
-                                  "retractionVersion": len(removed), "peerRead": len(records)}}
+                data = {"messages": records if "?" not in self.path else [], "state": state}
+            elif path == 'state':
+                data = state
             elif path in ("retract", "test-peer"):
                 seq = records[-4]["seq"] if path == "test-peer" else json.loads(self.rfile.read(int(self.headers["Content-Length"])))["seq"]
                 if seq not in removed:

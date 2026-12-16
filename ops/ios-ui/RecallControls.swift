@@ -143,20 +143,29 @@ final class RecallControls: XCTestCase {
                 .withOffset(CGVector(dx: tile.midX - app.frame.minX, dy: tile.midY - app.frame.minY)).tap()
         }
         capture("vault-picker")
-        let finish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add' OR label BEGINSWITH '添加' OR label == 'Done' OR label == '完成' OR label == 'Choose'")).firstMatch
-        guard finish.waitForExistence(timeout: 8), finish.isEnabled else { return XCTFail("Missing PhotosUI confirmation") }
-        finish.tap()
+        // PhotosUI keeps the presenting screen in the accessibility tree, so a
+        // prefix search for 添加 can resolve to the obscured vault.add button.
+        let finish = app.buttons.matching(identifier: "Add").firstMatch
+        guard finish.waitForExistence(timeout: 8), finish.isEnabled, !finish.frame.isEmpty else {
+            return XCTFail("Missing PhotosUI confirmation")
+        }
+        for index in 0...1 { XCTAssertTrue(grid.element(boundBy: index).isSelected) }
+        if finish.isHittable { finish.tap() }
+        else {
+            let center = CGVector(dx: finish.frame.midX - app.frame.minX, dy: finish.frame.midY - app.frame.minY)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(center).tap()
+        }
         let retry = app.buttons["备份本机照片"]
         let partial = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '已上传 1 张' AND label CONTAINS '1 张仅存本机'")).firstMatch
-        guard partial.waitForExistence(timeout: 30), retry.isHittable else {
+        guard partial.waitForExistence(timeout: 30), retry.waitForExistence(timeout: 8), retry.isHittable else {
             capture("vault-partial-missing")
             return XCTFail("No partial upload state")
         }
         capture("vault-partial")
         retry.tap()
         let saved = app.staticTexts.matching(NSPredicate(format: "label == '超超上传'"))
-        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: saved)
-        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 15), .completed)
+        XCTAssertTrue(saved.element(boundBy: 1).waitForExistence(timeout: 25))
+        XCTAssertEqual(saved.count, 2)
         XCTAssertFalse(retry.exists)
         capture("vault-complete")
     }

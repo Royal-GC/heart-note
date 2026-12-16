@@ -26,7 +26,15 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
       const c=canvas.getContext('2d',{willReadFrequently:true});
       const nativeDraw=CanvasRenderingContext2D.prototype.drawImage;
       const nativeFill=c.fill;
-      let label,view,house,slab,portal,edge,edgeOn,frames=0;
+      let label,view,house,slab,portal,edge,edgeOn,frames=0,doorGlow=0;
+      const radial=c.createRadialGradient;
+      c.createRadialGradient=function(...args){
+        // Light leaking through the garden gate should only appear after sunset.
+        const t=this.getTransform();
+        if(args[5]===67 && Math.abs(t.e-(609-528)*scale)<.01 && Math.abs(t.f-(682-444)*scale)<.01)
+          doorGlow+=this.globalAlpha;
+        return radial.apply(this,args);
+      };
       c.fill=function(...args){
         // At step 23 the green leaf projects to less than 0.001 world
         // pixels. Only the thickness of the door is visible at this angle.
@@ -68,8 +76,8 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
           view=side===1?views.garden:views.living;
           c.setTransform(scale,0,0,scale,-x*scale,-444*scale);
           c.imageSmoothingQuality='high';
-          for(const mode of ['day','sunset','night']){
-            house=art[HeartScenes.artNames[mode]];
+          for(const mode of ['morning','afternoon','sunset','night']){
+            house=art[HeartScenes.artNames[HeartScenes.baseLight(mode)]];
             const model={fixtures:{}},trace=[];
             const draw=(i,warm=false)=>{
               label=gate+' '+mode+' '+i;
@@ -77,7 +85,13 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
               slab=portal=edge=false;
               edgeOn=side===1&&i===23;
               c.drawImage(house,0,0,1672,941);
+              HeartScenes.sunlight(c,mode);
+              doorGlow=0;
               HeartScenes.fixtures(c,model,crossing,house,views,mode,art.leaves);
+              if(side===1 && i===60){
+                const evening=mode==='sunset'||mode==='night';
+                check(evening ? doorGlow>.95 : doorGlow===0,'unexpected evening reflection: '+doorGlow);
+              }
               HeartScenes.foreground(c,house,crossing,model);
               HeartScenes.light(c,mode,1);
               check(edgeOn?edge:slab,'missing leaf face or thickness');
@@ -123,9 +137,9 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
       return {frames,summary,sources:[...sources].sort((a,b)=>a-b)};
     });
     assert.deepEqual(result.sources,[78,659]);
-    assert.equal(result.frames,726);
+    assert.equal(result.frames,968);
     assert.deepEqual(errors,[]);
     console.table(result.summary);
-    console.log('PASS',result.frames,'HD kitchen door frames, both directions and all three lights');
+    console.log('PASS',result.frames,'HD kitchen door frames, both directions and all four local phases');
   }finally{await browser.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
