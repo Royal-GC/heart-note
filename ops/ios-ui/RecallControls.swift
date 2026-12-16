@@ -84,7 +84,15 @@ final class RecallControls: XCTestCase {
         }
         checkTail("keyboard-open")
         let oneLine = editor.frame.height
-        editor.typeText("first\nsecond\nthird")
+        let threeLines = "first\nsecond\nthird"
+        let typed = NSPredicate { object, _ in
+            guard let input = object as? XCUIElement, let entered = input.value as? String else { return false }
+            return entered.lowercased() == threeLines && input.frame.height > oneLine + 10
+        }
+        editor.typeText(threeLines)
+        // Simulator delivery of the remaining key events can lag typeText.
+        // Check both the actual text and the layout before taking a screenshot.
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: typed, object: editor)], timeout: 18), .completed)
         checkTail("keyboard-multiline")
         XCTAssertGreaterThan(editor.frame.height, oneLine + 10)
         let list = app.scrollViews.firstMatch
@@ -108,6 +116,7 @@ final class RecallControls: XCTestCase {
         app.buttons["录制语音"].tap()
         app.buttons["切换到键盘"].tap()
         XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: typed, object: editor)], timeout: 10), .completed)
         checkTail("keyboard-after-voice")
     }
 
@@ -122,11 +131,20 @@ final class RecallControls: XCTestCase {
             capture("vault-picker-missing")
             return XCTFail("Missing PhotosUI thumbnails")
         }
-        grid.element(boundBy: 0).tap()
-        grid.element(boundBy: 1).tap()
+        // iOS 26 exposes the photo's accessibility image under a separate
+        // selection overlay. Hit the center of the actual grid tile in the sheet.
+        for index in 0...1 {
+            let tile = grid.element(boundBy: index).frame
+            guard !tile.isEmpty, app.frame.contains(tile) else {
+                capture("vault-picker-invisible")
+                return XCTFail("Missing visible photo cell")
+            }
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: tile.midX - app.frame.minX, dy: tile.midY - app.frame.minY)).tap()
+        }
         capture("vault-picker")
         let finish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add' OR label BEGINSWITH '添加' OR label == 'Done' OR label == '完成' OR label == 'Choose'")).firstMatch
-        guard finish.waitForExistence(timeout: 8) else { return XCTFail("Missing PhotosUI confirmation") }
+        guard finish.waitForExistence(timeout: 8), finish.isEnabled else { return XCTFail("Missing PhotosUI confirmation") }
         finish.tap()
         let retry = app.buttons["备份本机照片"]
         let partial = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '已上传 1 张' AND label CONTAINS '1 张仅存本机'")).firstMatch

@@ -257,6 +257,7 @@ private struct ChatRowFrames: PreferenceKey {
     @Published var messages: [NativeMessage] = []
     @Published var revoked = Set<Int>()
     let shatters = ChatShatters()
+    let draft = NativeChatDraft()
     @Published var heardVoice = Set<Int>()
     @Published var roomState: NativeState?
     @Published var hasOlder = false
@@ -585,6 +586,63 @@ private struct ChatRowFrames: PreferenceKey {
     }
 }
 
+// Only the input and send button observe keystrokes. Relaying every marked-text
+// edit through the entire conversation forces a layout pass on all visible rows.
+@MainActor private final class NativeChatDraft: ObservableObject {
+    private static let key = "hearted-draft"
+    @Published var text = UserDefaults.standard.string(forKey: NativeChatDraft.key) ?? "" {
+        didSet {
+            guard text != oldValue else { return }
+            save?.cancel()
+            if text.isEmpty { persist(); return }
+            save = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                if !Task.isCancelled { self?.persist() }
+            }
+        }
+    }
+    private var save: Task<Void, Never>?
+
+    func persist() {
+        save?.cancel()
+        save = nil
+        if UserDefaults.standard.string(forKey: Self.key) != text {
+            UserDefaults.standard.set(text, forKey: Self.key)
+        }
+    }
+}
+
+private struct NativeTextEntry: View {
+    @ObservedObject var draft: NativeChatDraft
+    @Binding var composing: Bool
+    @State private var height: CGFloat = 44
+    let fontSize: CGFloat
+    let sending: Bool
+    let typing: (String) -> Void
+    let send: () -> Void
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ZStack(alignment: .leading) {
+                if draft.text.isEmpty {
+                    Text("说点什么…").font(.system(size: fontSize)).foregroundColor(muted)
+                        .padding(.leading, 10).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                HeartDraftEditor(text: $draft.text, focused: $composing, height: $height, fontSize: fontSize)
+            }
+            .frame(height: height)
+            .background(paper, in: RoundedRectangle(cornerRadius: 14))
+            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(outlineColor).allowsHitTesting(false) }
+            .onChange(of: draft.text) { if composing { typing($0) } }
+            let disabled = draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending
+            Button(action: send) {
+                Text("发送").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
+                    .frame(width: 57, height: 44).background(berry.opacity(disabled ? 0.5 : 1), in: RoundedRectangle(cornerRadius: 14))
+            }.buttonStyle(.plain).disabled(disabled)
+        }.onDisappear { draft.persist() }
+    }
+}
+
 struct HeartNativeRoot: View {
     static var windowBackground: UIColor { UIColor(paper) }
 
@@ -598,9 +656,7 @@ struct HeartNativeRoot: View {
     @AppStorage("hearted-spacing") private var spacing = 5.0
     @AppStorage("hearted-wall-transparency") private var transparency = 0.0
     @AppStorage("hearted-wall-style") private var wallpaper = "petals"
-    @AppStorage("hearted-draft") private var draft = ""
     @State private var composing = false
-    @State private var editorHeight: CGFloat = 44
     @StateObject private var homeDraftNavigation = HomeDraftNavigation()
     @State private var tab = Tab.chat
     @State private var photoTab = PhotoTab.meals
@@ -666,12 +722,16 @@ struct HeartNativeRoot: View {
             updateMessageAlerts(requestPermission: true)
             location.configure(token: model.paired ? model.token : "", active: value == .active)
             if value != .active {
+                model.draft.persist()
                 composing = false
                 finishVoiceHold(false)
             }
             if value == .background { audio.cancel() }
         }
-        .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
+        .onChange(of: composing) { value in
+            if !value { model.draft.persist() }
+            model.typingChanged(value ? model.draft.text : "")
+        }
         .onChange(of: tab) { _ in updateMessageAlerts() }
         .onChange(of: model.token) { _ in
             selected = nil
@@ -1144,19 +1204,8 @@ struct HeartNativeRoot: View {
                     voiceMode = true
                 } label: { composerIcon("mic") }
                     .accessibilityLabel("录制语音").disabled(model.sending)
-                ZStack(alignment: .leading) {
-                    if draft.isEmpty { Text("说点什么…").font(.system(size: fontSize)).foregroundColor(muted).padding(.leading, 10).allowsHitTesting(false).accessibilityHidden(true) }
-                    HeartDraftEditor(text: $draft, focused: $composing, height: $editorHeight, fontSize: fontSize)
-                }
-                .frame(height: editorHeight)
-                .background(paper, in: RoundedRectangle(cornerRadius: 14))
-                .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(outlineColor).allowsHitTesting(false) }
-                .onChange(of: draft) { if composing { model.typingChanged($0) } }
-                let disabled = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || model.sending
-                Button(action: sendDraft) {
-                    Text("发送").font(.system(size: 15, weight: .semibold)).foregroundColor(.white)
-                        .frame(width: 57, height: 44).background(berry.opacity(disabled ? 0.5 : 1), in: RoundedRectangle(cornerRadius: 14))
-                }.buttonStyle(.plain).disabled(disabled)
+                NativeTextEntry(draft: model.draft, composing: $composing, fontSize: fontSize,
+                                sending: model.sending, typing: model.typingChanged, send: sendDraft)
             }.font(.system(size: 16, weight: .medium))
             }
         }
@@ -1227,12 +1276,12 @@ struct HeartNativeRoot: View {
     }
 
     private func sendDraft() {
-        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = model.draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty else { return }
         guard message.unicodeScalars.count <= 1000 else { model.status = "最多发送 1000 个字。"; return }
         Task {
             if await model.send(text: message, reply: quoted?.seq) {
-                if draft.trimmingCharacters(in: .whitespacesAndNewlines) == message { draft = "" }
+                if model.draft.text.trimmingCharacters(in: .whitespacesAndNewlines) == message { model.draft.text = "" }
                 quoted = nil
             }
         }

@@ -256,6 +256,7 @@ struct HeartDraftEditor: UIViewRepresentable {
         input.accessibilityIdentifier = "chat.draft"
         input.accessibilityLabel = "说点什么…"
         input.delegate = context.coordinator
+        input.widthChanged = { [weak coordinator = context.coordinator] view in coordinator?.measure(view) }
         return input
     }
 
@@ -270,14 +271,30 @@ struct HeartDraftEditor: UIViewRepresentable {
 
     static func dismantleUIView(_ input: Input, coordinator: Coordinator) {
         input.delegate = nil
+        input.widthChanged = nil
         input.requestFocus(false)
     }
 
     final class Input: UITextView {
         private var wantsFocus = false
+        private var measuredWidth: CGFloat = 0
+        var widthChanged: ((Input) -> Void)?
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, abs(bounds.width - measuredWidth) > 0.5 else { return }
+            measuredWidth = bounds.width
+            // On creation and after rotating the first UIView update can see a
+            // zero or stale width. Wait until the text container is laid out.
+            DispatchQueue.main.async { [weak self] in
+                guard let self = self, self.window != nil else { return }
+                self.widthChanged?(self)
+            }
+        }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window != nil { measuredWidth = 0; setNeedsLayout() }
             if wantsFocus { focusWhenAttached() }
         }
 
@@ -300,6 +317,7 @@ struct HeartDraftEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var owner: HeartDraftEditor
         private var pendingHeight: CGFloat?
+        private var measured: (text: String, width: CGFloat, line: CGFloat)?
         init(_ owner: HeartDraftEditor) { self.owner = owner }
 
         func textViewDidBeginEditing(_ input: UITextView) {
@@ -317,6 +335,8 @@ struct HeartDraftEditor: UIViewRepresentable {
 
         func measure(_ input: UITextView) {
             guard input.bounds.width > 0, let lineHeight = input.font?.lineHeight else { return }
+            if let last = measured, last.text == input.text, last.width == input.bounds.width, last.line == lineHeight { return }
+            measured = (input.text, input.bounds.width, lineHeight)
             let inset = input.textContainerInset.top + input.textContainerInset.bottom
             let natural = input.sizeThatFits(CGSize(width: input.bounds.width, height: .greatestFiniteMagnitude)).height
             let capped = ceil(max(44, min(natural, inset + 4 * lineHeight)))
@@ -327,7 +347,7 @@ struct HeartDraftEditor: UIViewRepresentable {
             if abs(owner.height - capped) <= 0.5 { pendingHeight = nil; return }
             pendingHeight = capped
             DispatchQueue.main.async { [weak self, weak input] in
-                guard let self = self, input?.window != nil, self.pendingHeight == capped else { return }
+                guard let self = self, input?.delegate === self, self.pendingHeight == capped else { return }
                 self.pendingHeight = nil
                 self.owner.height = capped
             }
