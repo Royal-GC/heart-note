@@ -14,7 +14,8 @@ async function start(browser,token,platform,viewport){
   const p=await ctx.newPage();
   p.setDefaultTimeout(35000);
   p.on('pageerror',error=>errors.push(error.message));
-  await p.clock.setFixedTime(new Date('2026-12-15T12:01:00+08:00'));
+  await p.addInitScript(()=>localStorage.setItem('heart-home-light','night'));
+  await p.clock.setFixedTime(new Date('2026-12-15T11:59:59+08:00'));
   await p.goto(base+'home.html');
   await p.evaluate(([t,os])=>heartHomeNative(t,os),[token,platform]);
   await p.locator('.house-opening').waitFor({state:'hidden',timeout:60000});
@@ -28,9 +29,9 @@ async function start(browser,token,platform,viewport){
       if(pass)framesSeen.push({...pass,left:m.e/width,scale:m.a/width});
       return fx(c,model,crossings,...args);
     };
-    HeartScenes.light=function(c,mode,t,lights,sunset,night){
-      window.mode=mode;window.mix={sunset,night};blends.push(mix);
-      return ambient(c,mode,t,lights,sunset,night);
+    HeartScenes.light=function(c,mode,t,lights,sunset,night,morning,afternoon){
+      window.mode=mode;window.mix={sunset,night,morning,afternoon};blends.push(mix);
+      return ambient(c,mode,t,lights,sunset,night,morning,afternoon);
     };
     HomeResidents.paint=function(c,role,x,y,h,opts){
       if(role==='1'&&c.canvas.matches('.house-stage canvas')){
@@ -50,20 +51,24 @@ async function check(browser){
   const b=await start(browser,other.token,'android',{width:1240,height:670});
   try{
     await tap(b,'scale-house');await tap(a,'self');await arrived(a,'living');
-    await a.waitForFunction(()=>window.mode==='day');
-    await a.clock.setFixedTime(new Date('2026-12-15T17:01:00+08:00'));
-    await a.waitForFunction(()=>mix.sunset===1);await shot(a,'dusk');
-    await a.clock.setFixedTime(new Date('2026-12-15T19:01:00+08:00'));
-    await a.waitForFunction(()=>mix.night===1);
-    assert(await a.evaluate(()=>blends.some(x=>x.night>0&&x.sunset>0)));
-    assert.equal(await b.evaluate(()=>mode),'day');
-    await tap(a,'lighting');await shot(a,'lights');
-    await a.locator('[data-house-light="day"]').tap();
-    await a.waitForFunction(()=>mode==='day'&&mix.night===0);
-    await tap(a,'lighting');await a.locator('[data-house-light="night"]').tap();
-    await a.waitForFunction(()=>mix.night===1);
-    assert.equal(await a.evaluate(()=>localStorage.getItem('heart-home-light')),'night');
-    console.log('PASS clock, soft dusk and night blends, independent manual daylight');
+    const instant=async (at,mode)=>{
+      await a.clock.setFixedTime(new Date('2026-12-15T'+at+'+08:00'));
+      await a.waitForFunction(key=>window.mode===key&&mix[key]===1,mode);
+    };
+    await a.waitForFunction(()=>window.mode==='morning');
+    assert.equal(await a.locator('[data-command=lighting]').count(),0);
+    await tap(a,'more');
+    assert.equal(await a.locator('[data-house-light]').count(),0);
+    await tap(a,'close');
+    for(const [time,mode] of [['05:59:59','night'],['06:00:00','morning'],['11:59:59','morning'],
+      ['12:00:00','afternoon'],['16:59:59','afternoon'],['17:00:00','sunset'],
+      ['18:59:59','sunset'],['19:00:00','night']]){
+      await instant(time,mode);
+      if(time.endsWith(':00:00'))await shot(a,mode);
+    }
+    assert(await a.evaluate(()=>blends.some(x=>x.night>0&&x.sunset>0)&&blends.some(x=>x.morning>0&&x.afternoon>0)));
+    assert.equal(await b.evaluate(()=>mode),'morning');
+    console.log('PASS four local time ranges, automatic transitions, ignored old preferences, independent clocks');
     for(const [to,gate] of [['kitchen','kitchen-living'],['balcony','balcony-kitchen']]){
       await go(a,to);await arrived(a,to);
       await b.waitForFunction(target=>window.pos===target&&!window.pass,to);
@@ -96,6 +101,22 @@ async function check(browser){
     await go(a,'bedroom');await arrived(a,'bedroom');
     await b.waitForFunction(()=>!window.pass&&window.pos==='bedroom'&&poses.some(u=>u.gate===''&&u.p==='walk'));
     await b.waitForFunction(()=>poses.at(-1)?.p==='idle'&&!window.pass);
+    await b.evaluate(()=>{framesSeen.length=0;});
+    for(const to of ['terrace','bedroom']){
+      await a.evaluate(()=>{framesSeen.length=0;});
+      await go(a,to);await arrived(a,to);
+      await b.waitForFunction(target=>window.pos===target&&!window.pass,to);
+      for(const p of [a,b]){
+        const path=await p.evaluate(()=>framesSeen.filter(f=>f.gate==='bedroom-terrace'));
+        const peak=path.findIndex(f=>f.open>.95);
+        assert(peak>0&&path.slice(peak).some(f=>f.open<.4),'incomplete balcony swing to '+to);
+        if(p===a)for(const f of path.filter(f=>f.open>.38)){
+          assert(f.left+796*f.scale>=0&&f.left+953*f.scale<=1,'balcony swing cropped');
+        }
+        await p.evaluate(()=>{framesSeen.length=0;});
+      }
+    }
+    console.log('PASS balcony opens and closes in both directions on both screens');
     assert.deepEqual(errors,[]);
     console.log('PASS peer holds exact same stair and walks from the landing without teleporting');
   }catch(e){

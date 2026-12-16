@@ -25,8 +25,8 @@ async function check(browser){
     if(/^home-(figures|people|seated|head-layers|wearables|tailoring|plate-|stair-|door-)/.test(name))errors.push(name);
     return route.continue();
   });
+  await page.clock.setFixedTime(new Date('2026-12-16T10:15:00'));
   await page.addInitScript(()=>{
-    localStorage.setItem('heart-home-light','day');
     const draw=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(img,...args){
       if(img.src?.includes('/home-manor.webp')&&this.canvas.matches('.house-stage canvas')&&args.length===4&&args[0]===0&&args[1]===0){

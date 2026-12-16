@@ -284,24 +284,8 @@ final class WidgetControls: XCTestCase {
             return XCTFail("Residents did not finish loading")
         }
         sleep(1)
-        // Exercise the bundled art, WKWebView controls and a real native
-        // bridge round trip before checking that the closet stays neutral.
-        let lighting = control("切换小家光线")
-        guard lighting.waitForExistence(timeout: 10) else {
-            capture("house-entrance", app)
-            return XCTFail("Missing lighting control")
-        }
-        for name in ["晴昼", "晚霞", "星夜"] {
-            lighting.tap()
-            let choice = control(name)
-            guard choice.waitForExistence(timeout: 8) else {
-                capture("house-light-choices", app)
-                return XCTFail("Missing light choice " + name)
-            }
-            choice.tap()
-            sleep(2)
-            capture("house-" + name, app)
-        }
+        XCTAssertFalse(control("切换小家光线").exists)
+        capture("house-local-time", app)
         let garden = control("一楼 后花园")
         let stop = control("停下")
         guard garden.waitForExistence(timeout: 8) else {

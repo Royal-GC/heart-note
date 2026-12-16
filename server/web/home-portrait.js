@@ -2,7 +2,7 @@
 
 // A staged photograph uses only the bundled room art and the two saved outfits.
 // The preview, upload and retries all refer to the same still, even as the home polls.
-window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks,upload,hang,canEditFrame,framePhoto}) => {
+window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtures,looks,upload,hang,canEditFrame,framePhoto}) => {
   const poses={idle:'并肩',wave:'挥手',walk:'散步'};
   let pose='idle',swapped=false,serial=0,ready=false,pending=false,closed=false,failed=false;
   let saved=null,payload=null,uploadTask=null;
@@ -70,7 +70,7 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
       const engine=await window.HomeWardrobe.load();
       if(closed||ticket!==serial)return;
       const scene=window.HeartScenes;
-      const [background,garden,living,leaves]=await Promise.all([sheet(scene.artNames[light]),
+      const [background,garden,living,leaves]=await Promise.all([sheet(scene.artNames[scene.baseLight(light)]),
         ...['garden-view','living-view','leaves'].map(key=>place==='kitchen'?sheet(key):null),
         ...looks.map((look,i)=>engine.ensure('photo'+i,look))]);
       if(closed||ticket!==serial)return;
@@ -84,7 +84,8 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
         const [cx,cy,scale]=scene.rooms[place].photo;
         c.translate(600,406);c.scale(scale,scale);c.translate(-cx,-cy);
         c.drawImage(background,0,0,scene.width,scene.height);
-        if(leaves)scene.fixtures(c,{},[],background,{garden,living},light,leaves);
+        scene.sunlight(c,light);
+        if(leaves)scene.fixtures(c,{fixtures},[],background,{garden,living},light,leaves);
         scene.light(c,light,0);
         c.restore();
         const shade=c.createLinearGradient(0,24,0,788);
@@ -103,7 +104,7 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,looks
           const yaw=pose==='walk'?.70:i?-.25:.25;
           const moon=light==='night'&&['balcony','terrace'].includes(place);
           if(!engine.paint(c,'photo'+index,x,y,size,{pose,yaw,phase:i?4.28:1.18,detail:true,
-            moon:moon?.62:0,warmth:light==='sunset'?.74:light==='night'&&!moon?.46:0}))throw Error('models');
+            moon:moon?.62:0,warmth:light==='afternoon'?.29:light==='sunset'?.74:light==='night'&&!moon?.46:0}))throw Error('models');
         });
         c.fillStyle='#995a4d';
         c.beginPath();c.moveTo(66,862);c.bezierCurveTo(12,829,56,802,66,828);

@@ -110,14 +110,14 @@ async function run(a,b) {
   await shot(a,'01-room');
   await shot(b,'01-small-room');
   const tints = new Set();
-  for (const light of ['night','sunset','day']) {
-    await tap(a,light==='night'?'more':'lighting');
-    await a.locator('[data-house-light="'+light+'"]').tap();
+  for (const [light,hour] of [['night',21],['sunset',18],['afternoon',14],['morning',10]]) {
+    await a.clock.setFixedTime(new Date(2026,11,16,hour));
+    await a.evaluate(()=>window.dispatchEvent(new Event('resize')));
     await a.waitForTimeout(930);
     tints.add(await a.locator('.house-stage canvas').evaluate(c => c.toDataURL().length));
     await shot(a,'01-'+light);
   }
-  assert.equal(tints.size,3);
+  assert.equal(tints.size,4);
   await tap(a,'overview');
   await a.waitForTimeout(750);
   await shot(a,'01-map');

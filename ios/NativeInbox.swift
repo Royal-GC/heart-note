@@ -626,6 +626,7 @@ struct HeartNativeRoot: View {
     @State private var editingAnniversary = false
     @State private var savingAnniversary = false
     @State private var photoRefresh = 0
+    @StateObject private var vaultBatch = NativeVaultBatch()
     @State private var mealPresentation = 0
 
     private enum Tab: String, CaseIterable {
@@ -672,6 +673,10 @@ struct HeartNativeRoot: View {
         }
         .onChange(of: composing) { model.typingChanged($0 ? draft : "") }
         .onChange(of: tab) { _ in updateMessageAlerts() }
+        .onChange(of: model.token) { _ in
+            selected = nil
+            vaultBatch.cancel()
+        }
         .onChange(of: model.paired) { paired in
             updateMessageAlerts(requestPermission: true)
             location.configure(token: paired ? model.token : "", active: phase == .active)
@@ -696,7 +701,13 @@ struct HeartNativeRoot: View {
             preview = nil; selected = nil; removal = nil; model.status = nil; tab = .chat
         }
         .sheet(item: $selected) { pick in
-            if pick.camera { NativeCamera { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
+            if case .vault = pick.destination {
+                NativeVaultPicker { providers in
+                    guard selected?.id == pick.id else { return }
+                    selected = nil
+                    vaultBatch.start(api: model.api, selection: providers)
+                }.ignoresSafeArea()
+            } else if pick.camera { NativeCamera { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
             else {
                 NativeAlbumPicker(cover: pick.isCover, failed: {
                     selected = nil
@@ -856,7 +867,6 @@ struct HeartNativeRoot: View {
                 .overlay(alignment: .bottom) { Rectangle().fill(outlineColor).frame(height: 1).allowsHitTesting(false) }
             chatConversation
             .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { if composing { dismissChatKeyboard() } })
             .background { chatWallpaper.clipped().allowsHitTesting(false) }
             .overlay(alignment: .top) {
                 if let status = model.reconnecting ? "正在重连…" : model.roomState?.peerTyping == true ? "\(NativeMember.peer)正在输入…" : nil {
@@ -920,15 +930,38 @@ struct HeartNativeRoot: View {
                             .allowsHitTesting(false).accessibilityHidden(true).clipped()
                     }
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if chatScroll.showReturn {
+                        Button {
+                            chatScroll.jumpToLatest()
+                            proxy.scrollTo("bottom", anchor: .bottom)
+                        } label: {
+                            Label("回到最新", systemImage: "arrow.down")
+                                .font(.caption.weight(.medium)).padding(.horizontal, 12).padding(.vertical, 9)
+                                .background(card, in: Capsule())
+                                .overlay(Capsule().strokeBorder(outlineColor))
+                        }
+                        .accessibilityIdentifier("chat.latest")
+                        .padding(.trailing, 12).padding(.bottom, 8)
+                    }
+                }
+                .onChange(of: viewport.size) { _ in chatScroll.viewportChanged() }
+                .onChange(of: composing) { _ in chatScroll.viewportChanged() }
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidChangeFrameNotification)) { _ in
+                    chatScroll.viewportChanged()
+                }
                 .onDisappear { model.shatters.detach() }
                 .onAppear {
                     chatScroll.jumpToLatest()
                     proxy.scrollTo("bottom", anchor: .bottom)
                 }
                 .onChange(of: model.messages.last?.seq) { _ in
-                    guard chatScroll.followsLatest || model.messages.last?.mine == true else { return }
-                    chatScroll.jumpToLatest()
-                    proxy.scrollTo("bottom", anchor: .bottom)
+                    if model.messages.last?.mine == true {
+                        chatScroll.jumpToLatest()
+                        proxy.scrollTo("bottom", anchor: .bottom)
+                    } else if chatScroll.followsLatest {
+                        chatScroll.viewportChanged()
+                    }
                 }
             }
         }
@@ -1249,7 +1282,7 @@ struct HeartNativeRoot: View {
                 }, open: { preview = NativeImage(image: $0) }, didWrite: { model.refreshWidgets(force: true) })
                     .id(mealPresentation)
             } else {
-                NativeVaultScreen(api: model.api, refresh: photoRefresh,
+                NativeVaultScreen(api: model.api, batch: vaultBatch,
                                   add: { openPicker(.vault, camera: false) }, open: { preview = NativeImage(image: $0) })
             }
         }
@@ -1456,18 +1489,7 @@ struct HeartNativeRoot: View {
                 case .wallpaper:
                     try bytes.write(to: wallpaperURL(), options: [.atomic, .completeFileProtection])
                     wallpaper = "photo"; wallPhoto = UIImage(data: bytes)
-                case .vault:
-                    let connection = model.api
-                    let id = UUID().uuidString.lowercased()
-                    let file = try HeartNativeSession.album(connection.token).appendingPathComponent(id).appendingPathExtension("jpg")
-                    try bytes.write(to: file, options: [.atomic, .completeFileProtection])
-                    photoRefresh += 1
-                    do {
-                        let uploaded: NativeVaultWrite = try await connection.json("/vault", ["id": id, "mime": "image/jpeg", "data": bytes.base64EncodedString()])
-                        await NativePhotoCache.shared.store(bytes, token: connection.token, path: uploaded.photo.url)
-                    }
-                    catch { model.status = "照片已存在本机，云备份可以稍后再试。" }
-                    photoRefresh += 1
+                case .vault: return // NativeVaultPicker owns the entire selection.
                 case let .meal(slot, replace, chosenDay):
                     guard chosenDay == ShanghaiDay.encode(Date()) else {
                         model.status = "已跨天，请回到今天重新选择打卡照片。"
@@ -1545,6 +1567,128 @@ private func normalizedJPEG(_ image: UIImage) -> Data? {
         if output.count <= 3 * 1024 * 1024 { return output }
     }
     return nil
+}
+
+private struct NativeVaultPicker: UIViewControllerRepresentable {
+    let result: ([NSItemProvider]) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(result) }
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = 0
+        config.selection = .ordered
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let result: ([NSItemProvider]) -> Void
+        init(_ result: @escaping ([NSItemProvider]) -> Void) { self.result = result }
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            result(results.map(\.itemProvider))
+        }
+    }
+}
+
+// Decode a single bounded image while the Photos temporary URL is still valid.
+// Never hold a whole selection of camera originals in memory.
+private func vaultJPEG(_ provider: NSItemProvider) async -> Data? {
+    let data: Data? = await withCheckedContinuation { continuation in
+        provider.loadFileRepresentation(forTypeIdentifier: "public.image") { url, _ in
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 2300
+            ]
+            guard let url = url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+                continuation.resume(returning: nil)
+                return
+            }
+            continuation.resume(returning: autoreleasepool { normalizedJPEG(UIImage(cgImage: thumb)) })
+        }
+    }
+    if let data = data { return data }
+    guard !Task.isCancelled, provider.canLoadObject(ofClass: UIImage.self) else { return nil }
+    return await withCheckedContinuation { continuation in
+        provider.loadObject(ofClass: UIImage.self) { object, _ in
+            continuation.resume(returning: autoreleasepool { (object as? UIImage).flatMap(normalizedJPEG) })
+        }
+    }
+}
+
+private func saveVaultSelection(_ provider: NSItemProvider, folder: URL) async -> URL? {
+    guard let bytes = await vaultJPEG(provider), !Task.isCancelled else { return nil }
+    let file = folder.appendingPathComponent(UUID().uuidString.lowercased()).appendingPathExtension("jpg")
+    do {
+        try bytes.write(to: file, options: [.atomic, .completeFileProtection])
+        return file
+    } catch { return nil }
+}
+
+private func uploadVaultFile(_ file: URL, api: NativeAPI) async throws {
+    let data = try Data(contentsOf: file)
+    let id = file.deletingPathExtension().lastPathComponent
+    try Task.checkCancellation()
+    let result: NativeVaultWrite = try await api.json("/vault", ["id": id, "mime": "image/jpeg", "data": data.base64EncodedString()])
+    guard result.photo.id == id else { throw URLError(.badServerResponse) }
+    try Task.checkCancellation()
+    await NativePhotoCache.shared.store(data, token: api.token, path: result.photo.url)
+    // The cloud list is paginated. Remember successful uploads beyond its first page.
+    try? Data().write(to: file.appendingPathExtension("backed"), options: [.atomic, .completeFileProtection])
+}
+
+@MainActor
+private final class NativeVaultBatch: ObservableObject {
+    @Published private(set) var busy = false
+    @Published private(set) var note = ""
+    @Published private(set) var revision = 0
+    private var work: Task<Void, Never>?
+
+    func cancel() {
+        work?.cancel()
+        work = nil
+        busy = false
+        note = ""
+    }
+
+    func start(api: NativeAPI, selection: [NSItemProvider] = [], retry: [URL] = []) {
+        guard !busy, !selection.isEmpty || !retry.isEmpty else { return }
+        guard let folder = try? HeartNativeSession.album(api.token) else { note = "本机相册暂时打不开。"; return }
+        busy = true
+        work = Task {
+            var files = retry
+            var failed = 0
+            for (index, provider) in selection.enumerated() {
+                guard !Task.isCancelled else { return }
+                note = "正在保存 \(index + 1)/\(selection.count)"
+                if let file = await saveVaultSelection(provider, folder: folder) { files.append(file) }
+                else { failed += 1 }
+            }
+            guard !Task.isCancelled else { return }
+            if !selection.isEmpty { NotificationCenter.default.post(name: HeartNativeSession.albumChanged, object: nil) }
+            var uploaded = 0
+            for (index, file) in files.enumerated() {
+                guard !Task.isCancelled else { return }
+                note = "正在上传 \(index + 1)/\(files.count)"
+                do {
+                    try await uploadVaultFile(file, api: api)
+                    uploaded += 1
+                } catch let error as URLError where error.code == .notConnectedToInternet { break }
+                catch let error as NativeError where error.status == 401 || error.status == 429 || error.code == "vault_quota_exceeded" { break }
+                catch { continue }
+            }
+            guard !Task.isCancelled else { return }
+            var results = ["已上传 \(uploaded) 张"]
+            if uploaded < files.count { results.append("\(files.count - uploaded) 张仅存本机，可稍后备份") }
+            if failed > 0 { results.append("\(failed) 张未能保存") }
+            note = results.joined(separator: " · ")
+            busy = false
+            revision += 1
+            work = nil
+        }
+    }
 }
 
 private struct NativeAlbumPicker: UIViewControllerRepresentable {
@@ -1851,7 +1995,7 @@ private final class ChatShatters: ObservableObject {
         let mine: Bool
         let start: TimeInterval
     }
-    static let lifetime: TimeInterval = 0.48
+    static let lifetime: TimeInterval = 1.18
     var frames: [Int: ChatBubbleBounds] = [:]
     @Published private(set) var bursts: [Burst] = []
 
@@ -1883,31 +2027,41 @@ private struct ChatShatterLayer: View {
                 Canvas { context, size in
                     let viewport = CGRect(origin: .zero, size: size)
                     for burst in bursts {
-                        let frame = burst.frame
-                        let visible = frame.intersection(viewport)
-                        let t = max(0, (now - burst.start) / ChatShatters.lifetime)
-                        guard t < 1, !visible.isEmpty else { continue }
-                        let move = CGFloat(t * (2 - t))
-                        let shade = burst.mine ? berry : Color(red: 0.59, green: 0.42, blue: 0.64)
-                        let count = max(24, min(156, Int(visible.width * visible.height / 140)))
-                        let shape = Path(roundedRect: frame, cornerRadius: 16)
-                        for index in 0..<count {
-                            let u = CGFloat((index * 755 + 43) % 1000) / 1000
-                            let v = CGFloat((index * 569 + 17) % 1000) / 1000
-                            let start = CGPoint(x: visible.minX + u * visible.width, y: visible.minY + v * visible.height)
-                            guard shape.contains(start) else { continue }
-                            let spread = CGFloat(18 + index % 7 * 6)
-                            let x = start.x + (u - 0.5) * spread * move
-                            let y = start.y + (v - 0.64) * spread * move + 7 * move * move
-                            let width = (2 + CGFloat(index % 4) * 0.85) * (1 - 0.54 * move)
-                            let height = max(1, width * 0.58)
-                            let rect = CGRect(x: x - width / 2, y: y - height / 2, width: width, height: height)
-                            let alpha = (1 - t) * (0.66 + Double(v) * 0.34)
-                            context.fill(Path(roundedRect: rect, cornerRadius: 0.7), with: .color(shade.opacity(alpha)))
-                        }
+                        paint(burst, in: &context, viewport: viewport, now: now)
                     }
                 }
             }
+        }
+    }
+
+    private func paint(_ burst: ChatShatters.Burst, in context: inout GraphicsContext,
+                       viewport: CGRect, now: TimeInterval) {
+        let visible = burst.frame.intersection(viewport)
+        let time = max(0, (now - burst.start) / ChatShatters.lifetime)
+        guard time < 1, !visible.isEmpty else { return }
+        let shade = burst.mine ? berry : Color(red: 0.59, green: 0.42, blue: 0.64)
+        let count = max(32, min(180, Int(visible.width * visible.height / 108)))
+        let shape = Path(roundedRect: burst.frame, cornerRadius: 16)
+        for index in 0..<count {
+            let u = CGFloat((index * 755 + 43) % 1000) / 1000
+            let v = CGFloat((index * 569 + 17) % 1000) / 1000
+            let start = CGPoint(x: visible.minX + u * visible.width, y: visible.minY + v * visible.height)
+            guard shape.contains(start) else { continue }
+            let delay = CGFloat(index * 37 % 17)
+            let t = max(0, (CGFloat(time) * 118 - delay) / 102)
+            if t >= 1 { continue }
+            let drift = t * (2 - t)
+            let spread = CGFloat(26 + index % 7 * 6)
+            let x = start.x + (u - 0.5) * spread * drift
+            let y = start.y + (v - 0.72) * spread * drift + CGFloat(12 + index % 8) * t * t
+            let width = CGFloat(3 + index % 4) * (1 - 0.66 * t)
+            let rect = CGRect(x: -width / 2, y: -width * 0.3, width: width, height: width * 0.6)
+            let turn = Double(65 + index % 9 * 13) * (index.isMultiple(of: 2) ? 1 : -1)
+            var shard = context
+            shard.translateBy(x: x, y: y)
+            shard.rotate(by: .degrees(turn * Double(t)))
+            shard.opacity = Double((1 - t * t) * (0.68 + v * 0.32))
+            shard.fill(Path(roundedRect: rect, cornerRadius: 0.7), with: .color(shade))
         }
     }
 }
@@ -2141,14 +2295,20 @@ private struct NativeMealScreen: View {
 
 private struct NativeVaultScreen: View {
     let api: NativeAPI
-    let refresh: Int
+    @ObservedObject var batch: NativeVaultBatch
     let add: () -> Void
     let open: (UIImage) -> Void
     @State private var cloud: [NativeVaultPhoto] = []
     @State private var local: [URL] = []
     @State private var message = ""
-    @State private var busy = false
     @State private var nextBefore: Int?
+    private var localOnly: [URL] {
+        let ids = Set(cloud.filter { $0.mine != false }.map(\.id))
+        return local.filter { !ids.contains($0.deletingPathExtension().lastPathComponent) }
+    }
+    private var pending: [URL] {
+        localOnly.filter { !FileManager.default.fileExists(atPath: $0.appendingPathExtension("backed").path) }
+    }
     @State private var itemToDelete: DeleteItem?
     private struct DeleteItem { let id: String; let local: URL? }
 
@@ -2157,11 +2317,11 @@ private struct NativeVaultScreen: View {
             VStack(alignment: .leading, spacing: 8) {
                 albumHeader
                 if !message.isEmpty { Text(message).font(.caption) }
-                if !local.isEmpty { localPhotos }
+                if !localOnly.isEmpty { localPhotos }
                 if !cloud.isEmpty { cloudPhotos }
                 if let cursor = nextBefore { Button("查看更早照片") { Task { await load(cursor: cursor) } }.buttonStyle(.bordered) }
             }.padding(.horizontal, 12).padding(.vertical, 5)
-        }.task(id: refresh) { await load() }.refreshable { await load() }
+        }.task(id: batch.revision) { await load() }.refreshable { await load() }
         .onReceive(NotificationCenter.default.publisher(for: HeartNativeSession.albumChanged)) { _ in files() }
         .confirmationDialog("删除这张照片？", isPresented: Binding(get: { itemToDelete != nil }, set: { if !$0 { itemToDelete = nil } })) {
             if let item = itemToDelete {
@@ -2169,7 +2329,10 @@ private struct NativeVaultScreen: View {
                     do {
                         let _: NativeRemove = try await api.json("/vault/remove", ["id": item.id])
                         forgetNativePhoto("/heart-note/api/vault/photos/\(item.id)", token: api.token)
-                        if let path = item.local { try FileManager.default.removeItem(at: path) }
+                        if let path = item.local {
+                            try FileManager.default.removeItem(at: path)
+                            try? FileManager.default.removeItem(at: path.appendingPathExtension("backed"))
+                        }
                         await load()
                     } catch { message = error.localizedDescription }
                 } }
@@ -2185,8 +2348,15 @@ private struct NativeVaultScreen: View {
                 Spacer()
                 Button(action: add) { Label("添加照片", systemImage: "plus").foregroundColor(.white) }
                     .font(.caption.weight(.semibold)).buttonStyle(.borderedProminent).controlSize(.small)
+                    .disabled(batch.busy).accessibilityIdentifier("vault.add")
             }
-            Text("照片只对超超和萱萱可见。未备份的照片保存在本机。")
+            if !batch.note.isEmpty {
+                HStack(spacing: 5) {
+                    if batch.busy { ProgressView().controlSize(.small) }
+                    Text(batch.note).font(.caption).accessibilityIdentifier("vault.progress")
+                }
+            }
+            Text("可以一次选多张。照片只对超超和萱萱可见，未备份的照片保存在本机。")
                 .foregroundColor(ink.opacity(0.72)).font(.caption2)
         }
         .padding(8).frame(maxWidth: .infinity, alignment: .leading)
@@ -2198,14 +2368,18 @@ private struct NativeVaultScreen: View {
         HStack {
             Text("本机照片").font(.subheadline.weight(.semibold)).accessibilityAddTraits(.isHeader)
             Spacer()
-            Button("备份本机照片") { Task { await backup() } }
-                .font(.caption).buttonStyle(.bordered).controlSize(.small).disabled(busy)
+            let toUpload = pending
+            if !toUpload.isEmpty {
+                Button("备份本机照片") { batch.start(api: api, retry: toUpload) }
+                    .font(.caption).buttonStyle(.bordered).controlSize(.small).disabled(batch.busy)
+            }
         }
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), spacing: 8)], spacing: 9) {
-            ForEach(local, id: \.self) { file in
+            ForEach(localOnly, id: \.self) { file in
                 NativeLocalPhoto(url: file, show: open).frame(height: 95)
                     .contextMenu {
                         Button("删除照片", role: .destructive) {
+                            guard !batch.busy else { return }
                             itemToDelete = DeleteItem(id: file.deletingPathExtension().lastPathComponent, local: file)
                         }
                     }
@@ -2220,6 +2394,7 @@ private struct NativeVaultScreen: View {
                 if item.mine != false {
                     remotePhoto(item).contextMenu {
                         Button("删除照片", role: .destructive) {
+                            guard !batch.busy else { return }
                             let sameFile = local.first { $0.deletingPathExtension().lastPathComponent == item.id }
                             itemToDelete = DeleteItem(id: item.id, local: sameFile)
                         }
@@ -2253,27 +2428,12 @@ private struct NativeVaultScreen: View {
         files()
         do {
             let response: NativeVault = try await api.json(cursor.map { "/vault?before=\($0)" } ?? "/vault")
+            guard !Task.isCancelled else { return }
             nextBefore = response.nextBefore
             if cursor != nil { cloud.append(contentsOf: response.photos.filter { item in !cloud.contains(where: { $0.seq == item.seq }) }) }
             else { cloud = response.photos }
             message = ""
         } catch { if !Task.isCancelled { message = "云端相册暂时没连上，已保存的本机照片仍可查看。" } }
-    }
-
-    private func backup() async {
-        guard !busy else { return }
-        busy = true
-        defer { busy = false }
-        var failures = 0
-        for file in local where !cloud.contains(where: { $0.mine != false && $0.id == file.deletingPathExtension().lastPathComponent }) {
-            do {
-                let data = try Data(contentsOf: file)
-                let uploaded: NativeVaultWrite = try await api.json("/vault", ["id": file.deletingPathExtension().lastPathComponent, "mime": "image/jpeg", "data": data.base64EncodedString()])
-                await NativePhotoCache.shared.store(data, token: api.token, path: uploaded.photo.url)
-            } catch { failures += 1 }
-        }
-        await load()
-        message = failures == 0 ? "本机照片已备份。" : "有 \(failures) 张没能备份，请稍后再试。"
     }
 }
 

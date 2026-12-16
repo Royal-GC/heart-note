@@ -86,6 +86,7 @@ final class AlbumsPage extends LinearLayout {
     private final LinearLayout meals;
     private final TextView privateEmpty;
     private final TextView privateStatus;
+    private final LinearLayout vaultActions;
     private final TextView privateOlder;
     private final FileAdapter files = new FileAdapter();
     private final TextView yesterday;
@@ -131,7 +132,7 @@ final class AlbumsPage extends LinearLayout {
         privateStatus = style.label("云端相册仅你们两人可见。", 12, MUTED);
         privateStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         add(vault, privateStatus, 0);
-        LinearLayout vaultActions = new LinearLayout(context);
+        vaultActions = new LinearLayout(context);
         vaultActions.addView(style.compactButton("添加照片", true, actions::pickPrivatePhoto), half(false));
         vaultActions.addView(style.compactButton("刷新云端", false, actions::listPrivatePhotos), half(true));
         vaultActions.addView(style.compactButton("备份本机照片", false, actions::backUpLocalPhotos), half(true));
@@ -419,6 +420,12 @@ final class AlbumsPage extends LinearLayout {
             choice.setBackground(style.selection(active ? BLUSH : CARD, 15, active ? 0 : LINE));
         }
         if (refresh) refresh();
+    }
+
+    void vaultProgress(boolean busy, String message) {
+        for (int i = 0; i < vaultActions.getChildCount(); i++) vaultActions.getChildAt(i).setEnabled(!busy);
+        privateOlder.setEnabled(!busy);
+        privateStatus.setText(message);
     }
 
     void showPrivatePhotos(List<VaultPhoto> photos, boolean more, String status) {

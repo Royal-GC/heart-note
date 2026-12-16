@@ -21,6 +21,8 @@ offline = False
 
 recall_check = os.environ.get("RECALL_CHECK") == "true"
 removed = []
+vault = {}
+attempts = []
 records = [
     dict(seq=1, id="peer", mine=False, kind="note", text="收到啦", at="2026-12-02T07:21:00Z"),
     dict(seq=2, id="mine", mine=True, kind="note", text="好呀", at="2026-12-02T07:22:00Z"),
@@ -28,6 +30,11 @@ records = [
     dict(seq=4, id="quote", mine=True, kind="note", text="明天一起出发", at="2026-12-02T07:24:00Z",
          reply=dict(seq=3, kind="note", text="等花开的时候，我们一起去看吧。记得带上小熊包。")),
 ]
+for record in records:
+    record["seq"] += 30
+records[-1]["reply"]["seq"] = records[-2]["seq"]
+records[:0] = [dict(seq=n, id="old-%d" % n, mine=n % 2 == 0, kind="note",
+                    text="聊天记录 %02d" % n, at="2026-12-02T06:%02d:00Z" % n) for n in range(1, 31)]
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -60,15 +67,35 @@ class Fixture(BaseHTTPRequestHandler):
             if path == 'messages':
                 data = {"messages": records if "?" not in self.path else [],
                         "state": {"version": 1 + len(removed), "anniversary": "2024-05-20",
-                                  "retractionVersion": len(removed), "peerRead": 4}}
+                                  "retractionVersion": len(removed), "peerRead": len(records)}}
             elif path in ("retract", "test-peer"):
-                seq = 1 if path == "test-peer" else json.loads(self.rfile.read(int(self.headers["Content-Length"])))["seq"]
+                seq = records[-4]["seq"] if path == "test-peer" else json.loads(self.rfile.read(int(self.headers["Content-Length"])))["seq"]
                 if seq not in removed:
                     removed.append(seq)
                 data = {"message": dict(records[seq - 1], kind="retracted", text="")}
             elif path == "retractions":
                 data = {"retractions": list(removed), "version": len(removed)}
         status = 200
+        if recall_check and path == "vault":
+            if self.command == "GET":
+                data = {"photos": list(reversed(list(vault.values()))), "hasOlder": False}
+            else:
+                payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                key = payload["id"]
+                attempts.append(key)
+                content = base64.b64decode(payload["data"], validate=True)
+                assert payload["mime"] == "image/jpeg" and content.startswith(b"\xff\xd8")
+                # The first photo fails. The second must succeed, then only
+                # the failed item's original ID should come back on retry.
+                if len(attempts) == 1:
+                    status, data = 503, {"error": "temporary_unavailable"}
+                elif (len(attempts) == 2 and attempts[0] != key) or (len(attempts) == 3 and attempts[0] == key):
+                    vault[key] = {"id": key, "seq": len(vault) + 1, "mine": True, "mime": "image/jpeg",
+                                  "url": "/heart-note/api/vault/photos/" + key, "at": "2026-12-02T07:25:00Z"}
+                    data = {"photo": vault[key]}
+                else:
+                    status, data = 409, {"error": "unexpected_retry"}
+                print("Test vault attempt", len(attempts), "photos", len(vault), flush=True)
         auth = self.headers.get("Authorization", "").removeprefix("Bearer ")
         if path in ("devices", "link", "unlink"):
             if auth != "A" * 43:

@@ -60,5 +60,86 @@ final class RecallControls: XCTestCase {
         sleep(5)
         capture("recall-final")
         XCTAssertTrue(text("明天一起出发").exists)
+        exerciseKeyboard(last: text("明天一起出发"))
+        exerciseAlbum()
+    }
+
+    private func exerciseKeyboard(last: XCUIElement) {
+        let editor = app.textViews["chat.draft"]
+        let keyboard = app.keyboards.firstMatch
+        let latest = app.buttons["chat.latest"]
+        func checkTail(_ name: String) {
+            usleep(600000)
+            capture(name)
+            XCTAssertTrue(last.isHittable)
+            XCTAssertLessThanOrEqual(last.frame.maxY, editor.frame.minY + 1)
+            XCTAssertLessThan(editor.frame.minY - last.frame.maxY, 95)
+            XCTAssertFalse(latest.exists)
+        }
+        guard editor.waitForExistence(timeout: 8) else { return XCTFail("Missing native composer") }
+        editor.tap()
+        guard keyboard.waitForExistence(timeout: 8) else {
+            capture("keyboard-missing")
+            return XCTFail("Software keyboard not present")
+        }
+        checkTail("keyboard-open")
+        let oneLine = editor.frame.height
+        editor.typeText("first\nsecond\nthird")
+        checkTail("keyboard-multiline")
+        XCTAssertGreaterThan(editor.frame.height, oneLine + 10)
+        let list = app.scrollViews.firstMatch
+        list.swipeDown()
+        guard latest.waitForExistence(timeout: 10) else {
+            capture("keyboard-history-missing")
+            return XCTFail("History was not scrollable with keyboard visible")
+        }
+        XCTAssertTrue(keyboard.exists)
+        capture("keyboard-history")
+        list.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.42)).tap()
+        let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: keyboard)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 6), .completed)
+        editor.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertTrue(latest.waitForExistence(timeout: 6))
+        capture("keyboard-history-restored")
+        latest.tap()
+        checkTail("keyboard-latest")
+        XCTAssertTrue(keyboard.exists)
+        app.buttons["录制语音"].tap()
+        app.buttons["切换到键盘"].tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+        checkTail("keyboard-after-voice")
+    }
+
+    private func exerciseAlbum() {
+        app.buttons["tab.photos"].tap()
+        app.buttons["私密相册"].tap()
+        let add = app.buttons["vault.add"]
+        guard add.waitForExistence(timeout: 10) else { return XCTFail("Missing private album") }
+        add.tap()
+        let grid = app.images.matching(identifier: "PXGGridLayout-Info")
+        guard grid.element(boundBy: 1).waitForExistence(timeout: 80) else {
+            capture("vault-picker-missing")
+            return XCTFail("Missing PhotosUI thumbnails")
+        }
+        grid.element(boundBy: 0).tap()
+        grid.element(boundBy: 1).tap()
+        capture("vault-picker")
+        let finish = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Add' OR label BEGINSWITH '添加' OR label == 'Done' OR label == '完成' OR label == 'Choose'")).firstMatch
+        guard finish.waitForExistence(timeout: 8) else { return XCTFail("Missing PhotosUI confirmation") }
+        finish.tap()
+        let retry = app.buttons["备份本机照片"]
+        let partial = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '已上传 1 张' AND label CONTAINS '1 张仅存本机'")).firstMatch
+        guard partial.waitForExistence(timeout: 30), retry.isHittable else {
+            capture("vault-partial-missing")
+            return XCTFail("No partial upload state")
+        }
+        capture("vault-partial")
+        retry.tap()
+        let saved = app.staticTexts.matching(NSPredicate(format: "label == '超超上传'"))
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: saved)
+        XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 15), .completed)
+        XCTAssertFalse(retry.exists)
+        capture("vault-complete")
     }
 }

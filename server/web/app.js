@@ -74,6 +74,7 @@ let vaultCursor;
 let vaultHasOlder = false;
 let vaultCloudReady = false;
 let vaultBulkSession;
+let vaultPickerSession;
 let mealToday = chinaToday();
 let mealSelected = null;
 let mealFirst = '2026-12-04';
@@ -150,6 +151,10 @@ let typingIdle;
 let typingPing;
 let keepFollowing = true;
 let viewportHeight;
+let viewportTop = 0;
+let focusHeight = 0;
+let historyTop = 0;
+let layoutHeight = 0, layoutContent = 0, layoutTop = 0;
 
 function readToken() {
   try { return localStorage.getItem(tokenKey) || ''; } catch { return ''; }
@@ -300,7 +305,7 @@ async function selectTab(tab) {
   if (!paired || !tabPanels[tab] || tab === currentTab) return;
   if (currentTab === 'home' && window.heartHomeMayLeave && !await window.heartHomeMayLeave()) return;
   if (currentTab === 'chat') {
-    chatPosition = viewport.scrollTop;
+    chatPosition = keepFollowing ? viewport.scrollTop : historyTop;
     viewport.parentElement.querySelectorAll('.shatter-effect').forEach(effect => effect.remove());
     note.blur();
     stopRecording(true);
@@ -316,7 +321,7 @@ async function selectTab(tab) {
   if (tab !== 'album') stopPhotoPane();
   if (tab === 'chat') {
     if (keepFollowing) scrollLatest();
-    else viewport.scrollTop = chatPosition;
+    else { historyTop = chatPosition; alignConversation(); }
     scheduleRead();
   } else if (tab === 'album') showPhotoPane();
   vibration('select');
@@ -662,11 +667,17 @@ async function saveWallpaper(file) {
 
 function pickPhoto(purpose) {
   const native = window.webkit?.messageHandlers;
+  if (purpose === 'vault') {
+    if (!token || vaultBulkSession === token) return;
+    vaultPickerSession = token;
+    $('vault-input').click();
+    return;
+  }
   if (native?.heartPhotoPick && (native.heartMealCamera || purpose === 'chat' || purpose === 'wallpaper')) {
     native.heartPhotoPick.postMessage(purpose);
     return;
   }
-  const inputs = { chat: 'photo-input', wallpaper: 'wallpaper-input', vault: 'vault-input', meal: 'meal-album-input' };
+  const inputs = { chat: 'photo-input', wallpaper: 'wallpaper-input', meal: 'meal-album-input' };
   $(inputs[purpose]).click();
 }
 
@@ -752,6 +763,9 @@ function resetCloudVault() {
   vaultCursor = null;
   vaultHasOlder = false;
   vaultCloudReady = false;
+  vaultBulkSession = vaultPickerSession = null;
+  $('vault-pick').disabled = $('vault-backup').disabled = false;
+  showVaultProgress('');
   setVaultStatus('');
 }
 
@@ -760,12 +774,16 @@ async function loadVault(older = false) {
   const controller = new AbortController();
   const session = token;
   vaultCloudRequest = controller;
+  const previous = older ? null : new Map(cloudVault);
   $('vault-older').disabled = true;
   try {
     const page = await api(older ? `/vault?before=${encodeURIComponent(vaultCursor)}` : '/vault',
       { session, signal: controller.signal });
     if (session !== token || controller.signal.aborted || !isPhotoPane('vault')) return;
-    if (!older) cloudVault.clear();
+    // Preserve uploads acknowledged after this read started.
+    if (previous) for (const [id, photo] of previous) {
+      if (cloudVault.get(id) === photo) cloudVault.delete(id);
+    }
     for (const photo of page.photos) cloudVault.set(photo.id, photo);
     vaultHasOlder = page.hasOlder;
     vaultCursor = page.nextBefore;
@@ -876,74 +894,105 @@ async function openVaultPhoto(entry, button) {
   } catch { flash('云端照片暂时无法打开，请重试。'); }
 }
 
-function queueVaultUpload(entry, session) {
-  const key = `${session}:${entry.id}`;
+function queueVaultUpload(id, session) {
+  const key = `${session}:${id}`;
   const current = vaultUploads.get(key);
   if (current) return current;
   const queued = (async () => {
     const owner = await vaultOwner(session);
-    const latest = await vaultOperation('readonly', (store) => store.get(entry.id));
+    const latest = await vaultOperation('readonly', (store) => store.get(id));
     if (session !== token || !latest || latest.synced || vaultRemovals.has(key) || (latest.owner && latest.owner !== owner)) return false;
     const payload = { id: latest.id, mime: latest.blob.type, data: await toBase64(latest.blob) };
     if (session !== token || vaultRemovals.has(key)) return false;
     if (!latest.owner) await vaultOperation('readwrite', (store) => store.put({ ...latest, owner }));
     if (session !== token || vaultRemovals.has(key)) return false;
     const { photo } = await api('/vault', { session, data: payload, timeout: 30000 });
+    if (photo.id !== id) throw new Error('invalid_photo');
     // Persist the sync state even when the user switches away during this request.
     await vaultOperation('readwrite', (store) => store.put({ ...latest, owner, synced: true }));
     if (session === token) cloudVault.set(photo.id, photo);
     return true;
-  })().finally(() => { vaultUploads.delete(key); if (session === token) void renderVault(); });
+  })().finally(() => { vaultUploads.delete(key); });
   vaultUploads.set(key, queued);
   return queued;
 }
 
-async function backupVault(includeLegacy) {
-  const session = token;
-  if (!session || !isPhotoPane('vault') || vaultBulkSession === session) return;
-  vaultBulkSession = session;
-  let count = 0;
-  try {
-    const owner = await vaultOwner(session);
-    const local = await vaultOperation('readonly', (store) => store.getAll());
-    const entries = local.filter((entry) => !entry.synced &&
-      (entry.owner ? entry.owner === owner : includeLegacy));
-    if (session !== token || !isPhotoPane('vault') || !entries.length) return;
-    if (includeLegacy) setVaultStatus('正在备份本机照片…');
-    void renderVault();
-    for (const entry of entries) {
-      if (session !== token) return;
-      if (await queueVaultUpload(entry, session)) count++;
-    }
-    if (count && session === token && isPhotoPane('vault')) setVaultStatus('本机照片已同步至云端。');
-  } catch (error) {
-    if (session === token && isPhotoPane('vault')) {
-      setVaultStatus(errorLabels[error.message] || '还有照片留在本机，稍后可以再备份。');
-    }
-  } finally {
-    if (vaultBulkSession === session) vaultBulkSession = null;
-    if (session === token && isPhotoPane('vault')) void renderVault();
-  }
+function showVaultProgress(message) {
+  const element = $('vault-progress');
+  element.textContent = message;
+  element.hidden = !message;
 }
 
-async function saveVaultPhoto(file) {
+function backupVault(includeLegacy) {
+  if (!isPhotoPane('vault') || vaultPickerSession) return;
+  return runVaultBatch([], includeLegacy);
+}
+
+async function runVaultBatch(files, includeLegacy = false) {
   const session = token;
+  if (!session || vaultBulkSession === session) return;
+  vaultBulkSession = session;
+  $('vault-pick').disabled = $('vault-backup').disabled = true;
+  let failed = 0, uploaded = 0, reason = '';
+  const ids = [];
   try {
-    const blob = await preparePhoto(file);
     const owner = await vaultOwner(session);
-    if (!session || session !== token) return;
-    const entry = { id: messageId(), at: Date.now(), owner, blob };
-    await vaultOperation('readwrite', (store) => store.add(entry));
-    void renderVault();
-    flash('已存入私密相册，正在云备份。');
-    try {
-      const finished = await queueVaultUpload(entry, session);
-      if (finished && session === token) flash('已备份至私密相册。');
-    } catch (error) {
-      if (session === token) flash(errorLabels[error.message] || '本机已保存，稍后可以再备份。');
+    if (session !== token) return;
+    if (files.length) {
+      // Finish all durable saves before the first network wait. Only keep IDs
+      // between passes, so large camera files are decoded one at a time.
+      for (const [index, file] of files.entries()) {
+        if (session !== token) return;
+        showVaultProgress(`正在保存 ${index + 1}/${files.length}`);
+        try {
+          const blob = await preparePhoto(file);
+          if (session !== token) return;
+          const entry = { id: messageId(), at: Date.now(), owner, blob };
+          await vaultOperation('readwrite', (store) => store.add(entry));
+          ids.push(entry.id);
+        } catch (error) {
+          failed++;
+          if (error.name === 'QuotaExceededError') reason = '本机相册空间不足';
+        }
+      }
+    } else {
+      const local = await vaultOperation('readonly', (store) => store.getAll());
+      if (session !== token || !isPhotoPane('vault')) return;
+      for (const entry of local) {
+        if (!entry.synced && (entry.owner ? entry.owner === owner : includeLegacy)) ids.push(entry.id);
+      }
+      if (!ids.length) return;
     }
+    if (session !== token) return;
+    void renderVault();
+    for (const [index, id] of ids.entries()) {
+      if (session !== token || !navigator.onLine) break;
+      showVaultProgress(`正在上传 ${index + 1}/${ids.length}`);
+      try {
+        if (await queueVaultUpload(id, session)) uploaded++;
+      } catch (error) {
+        if (session !== token) return;
+        if (error.message === 'unauthorized') { expireSession(); return; }
+        if (['rate_limited', 'vault_quota_exceeded'].includes(error.message)) {
+          reason = errorLabels[error.message];
+          break;
+        }
+      }
+    }
+    if (session !== token) return;
+    const summary = [`已上传 ${uploaded} 张`];
+    if (uploaded < ids.length) summary.push(`${ids.length - uploaded} 张仅存本机，可稍后备份`);
+    if (failed) summary.push(`${failed} 张未能保存`);
+    if (reason) summary.push(reason);
+    showVaultProgress(summary.join(' · '));
   } catch (error) {
-    if (session === token) flash(error.name === 'QuotaExceededError' ? '本机相册空间不足。' : errorLabels[error.message] || '照片没有存入本机，请重试。');
+    if (session === token) showVaultProgress(errorLabels[error.message] || '本机相册暂时打不开，请稍后再试。');
+  } finally {
+    if (vaultBulkSession === session) {
+      vaultBulkSession = null;
+      $('vault-pick').disabled = $('vault-backup').disabled = false;
+      if (session === token) void renderVault();
+    }
   }
 }
 
@@ -1607,20 +1656,56 @@ function nearEnd() {
   return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop < 45;
 }
 
+// Keep the reader's intent separate from the offset the browser can currently
+// display. Closing a keyboard can temporarily clamp a history position to the end.
+function rememberLayout() {
+  layoutHeight = viewport.clientHeight;
+  layoutContent = viewport.scrollHeight;
+  layoutTop = viewport.scrollTop;
+}
+
+function alignConversation() {
+  if (!paired || currentTab !== 'chat' || !viewport.clientHeight) return;
+  const bottom = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  const target = keepFollowing ? bottom : Math.min(historyTop, bottom);
+  if (Math.abs(viewport.scrollTop - target) > 1) viewport.scrollTop = target;
+  rememberLayout();
+  updateLatestButton();
+  scheduleRead();
+}
+
+function trackConversation() {
+  if (!paired || currentTab !== 'chat' || !viewport.clientHeight) return;
+  const max = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+  const changed = layoutHeight !== viewport.clientHeight || layoutContent !== viewport.scrollHeight;
+  // Layout and scroll notifications can arrive in either order. A clamped
+  // offset is not a finger movement. Do not lose a saved reading position.
+  if (changed && Math.abs(viewport.scrollTop - Math.min(max, layoutTop)) <= 1) {
+    alignConversation();
+    return;
+  }
+  if (Math.abs(viewport.scrollTop - layoutTop) <= 1 && !changed) return;
+  keepFollowing = nearEnd();
+  if (keepFollowing) newCount = 0;
+  else historyTop = Math.max(0, viewport.scrollTop);
+  rememberLayout();
+  updateLatestButton();
+  scheduleRead();
+}
+
 function scrollLatest() {
   keepFollowing = true;
   newCount = 0;
   if (currentTab !== 'chat') return;
-  viewport.scrollTop = viewport.scrollHeight;
+  alignConversation();
   updateLatestButton();
-  scheduleRead();
 }
 
 function updateLatestButton() {
   const button = $('latest');
   const label = newCount ? `${newCount} 条新消息` : '回到最新';
   button.lastChild.textContent = ` ${label}`;
-  button.hidden = keepFollowing || !allMessages.size;
+  button.hidden = keepFollowing || !allMessages.size || (!newCount && nearEnd());
 }
 
 function normalizeMessage(message) {
@@ -1648,7 +1733,7 @@ function shatterMessage(seq) {
   const y0 = Math.max(frame.top, rect.top), y1 = Math.min(frame.bottom, rect.bottom);
   if (x1 <= x0 || y1 <= y0 || scaleX <= 0 || scaleY <= 0) return;
   const effect = document.createElement('div');
-  effect.className = 'shatter-effect';
+  effect.className = bubble.closest('.mine') ? 'shatter-effect outgoing' : 'shatter-effect';
   effect.setAttribute('aria-hidden', 'true');
   const width = (x1 - x0) / scaleX, height = (y1 - y0) / scaleY;
   Object.assign(effect.style, {
@@ -1656,19 +1741,22 @@ function shatterMessage(seq) {
     top: ((y0 - bounds.top) / scaleY - host.clientTop) + 'px',
     width: width + 'px', height: height + 'px'
   });
-  const count = Math.min(156, Math.max(24, Math.floor(width * height / 140)));
+  const count = Math.min(180, Math.max(32, Math.floor(width * height / 108)));
   for (let index = 0; index < count; index++) {
     const shard = document.createElement('i');
     const x = ((index * 755 + 43) % 1000) / 1000;
     const y = ((index * 569 + 17) % 1000) / 1000;
-    const spread = 18 + index % 7 * 6;
+    const spread = 26 + index % 7 * 6;
     Object.assign(shard.style, { left: x * 100 + '%', top: y * 100 + '%' });
     shard.style.setProperty('--dx', (x - 0.5) * spread + 'px');
-    shard.style.setProperty('--dy', (y - 0.64) * spread + 7 + 'px');
+    shard.style.setProperty('--dy', (y - 0.72) * spread + 'px');
+    shard.style.setProperty('--fall', 12 + index % 8 + 'px');
+    shard.style.setProperty('--turn', (index % 2 ? -1 : 1) * (65 + index % 9 * 13) + 'deg');
+    shard.style.animationDelay = (index * 37 % 17) * 10 + 'ms';
     effect.append(shard);
   }
   host.append(effect);
-  setTimeout(() => effect.remove(), 500);
+  setTimeout(() => effect.remove(), 1220);
 }
 
 function retractLocal(sequences, refresh = true) {
@@ -1759,6 +1847,8 @@ function restoreAnchor(anchor, previous) {
   const item = anchor && findMessage(anchor.seq);
   if (item) viewport.scrollTop += item.getBoundingClientRect().top - viewport.getBoundingClientRect().top - anchor.offset;
   else viewport.scrollTop = previous;
+  historyTop = Math.max(0, viewport.scrollTop);
+  rememberLayout();
 }
 
 function displayMessages(newMessages, { older = false, initial = false, available, refresh = false } = {}) {
@@ -1766,7 +1856,7 @@ function displayMessages(newMessages, { older = false, initial = false, availabl
   const deleted = newMessages.filter(m => m.kind === 'retracted' && allMessages.has(m.seq)).map(m => m.seq);
   if (deleted.length) retractLocal(deleted, false);
   const visible = currentTab === 'chat';
-  const follow = visible && !older && (initial || nearEnd());
+  const follow = visible && !older && (initial || keepFollowing);
   const anchor = visible && !follow ? scrollAnchor() : null;
   const previous = viewport.scrollTop;
   if (available !== undefined) hasOlder = available;
@@ -1796,8 +1886,10 @@ function displayMessages(newMessages, { older = false, initial = false, availabl
   if (!visible) return;
   if (follow) scrollLatest();
   else {
+    const savedTop = historyTop;
     restoreAnchor(anchor, previous);
-    keepFollowing = nearEnd();
+    if (!older && !keepFollowing && savedTop > previous + 1) historyTop = savedTop;
+    else keepFollowing = nearEnd();
     if (!older) newCount += newIncoming;
     updateLatestButton();
     scheduleRead();
@@ -2000,7 +2092,7 @@ function updateAnniversary() {
 
 function applyState(state) {
   if (!state || state.version < roomState.version) return;
-  const keep = currentTab === 'chat' && nearEnd();
+  const keep = currentTab === 'chat' && keepFollowing;
   roomState = state;
   $('typing').hidden = !state.peerTyping;
   updateAnniversary();
@@ -2061,27 +2153,29 @@ async function readVisible() {
 }
 
 function updateComposer() {
-  const keep = keepFollowing && nearEnd();
   const length = Array.from(note.value).length;
   note.style.height = '0';
   note.style.height = `${Math.max(43, Math.min(114, note.scrollHeight + 2))}px`;
   $('note-limit').hidden = length < 850;
   $('note-limit').textContent = `${length}/1000`;
   updateActions();
-  if (keep && paired) scrollLatest();
+  alignConversation();
 }
 
 function resizeViewport() {
   if (document.body.dataset.native === 'ios') return;
-  const height = Math.round(window.visualViewport?.height || window.innerHeight);
-  const keyboardRoom = document.activeElement === note && height < 500;
-  if (height === viewportHeight && keyboardRoom === document.body.classList.contains('keyboard-room')) return;
-  const keep = keepFollowing && nearEnd();
+  const vv = window.visualViewport;
+  const height = Math.round(vv?.height || window.innerHeight);
+  if (height < 80) return;
+  const top = Math.max(0, Math.round(vv?.offsetTop || 0));
+  const keyboardRoom = document.activeElement === note && (height < 500 || focusHeight - height > 100);
+  if (height === viewportHeight && top === viewportTop && keyboardRoom === document.body.classList.contains('keyboard-room')) return;
   viewportHeight = height;
-  document.documentElement.style.setProperty('--app-height', `${height}px`);
+  viewportTop = top;
+  document.documentElement.style.setProperty('--app-height', height + 'px');
+  document.documentElement.style.setProperty('--app-top', top + 'px');
   document.body.classList.toggle('keyboard-room', keyboardRoom);
-  if (keep && paired) scrollLatest();
-  else scheduleRead();
+  alignConversation();
 }
 
 function applyNativeLayout(event) {
@@ -2089,14 +2183,12 @@ function applyNativeLayout(event) {
   if (!Number.isFinite(height) || height <= 80 || height > 4000) return;
   const keyboard = Boolean(event.detail.keyboard);
   if (nativeHeight === height && nativeKeyboard === keyboard) return;
-  const keep = currentTab === 'chat' && keepFollowing && nearEnd();
   document.body.dataset.native = 'ios';
   nativeHeight = height;
   nativeKeyboard = keyboard;
   document.documentElement.style.setProperty('--native-content-height', `${height}px`);
   document.body.classList.toggle('keyboard-room', keyboard);
-  if (keep && paired) scrollLatest();
-  else scheduleRead();
+  alignConversation();
 }
 
 function readDraft() {
@@ -2136,6 +2228,7 @@ function jumpToMessage(seq) {
     return;
   }
   viewport.scrollTop += item.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 20;
+  trackConversation();
   item.classList.add('highlighted');
   setTimeout(() => item.classList.remove('highlighted'), 1400);
 }
@@ -2308,8 +2401,19 @@ for (const button of sendButtons) {
 }
 note.addEventListener('input', (event) => inputActivity({ cap: !event.isComposing }));
 note.addEventListener('compositionend', () => inputActivity());
-note.addEventListener('focus', resizeViewport);
-note.addEventListener('blur', () => { stopTyping(); resizeViewport(); });
+note.addEventListener('focus', () => {
+  focusHeight = Math.max(viewportHeight || 0, window.visualViewport?.height || window.innerHeight);
+  resizeViewport();
+  alignConversation();
+});
+note.addEventListener('blur', () => { focusHeight = 0; stopTyping(); resizeViewport(); });
+// Keep the tapped target in place until click. A focus transfer can otherwise
+// close the keyboard and move the button away between pointerdown and click.
+for (const control of [$('send-note'), $('latest'), $('reply-close')]) {
+  control.addEventListener('pointerdown', event => {
+    if (document.activeElement === note) event.preventDefault();
+  });
+}
 note.addEventListener('keydown', (event) => {
   if (event.key === 'Enter' && !event.isComposing && (event.ctrlKey || event.metaKey)) {
     event.preventDefault();
@@ -2428,12 +2532,20 @@ $('retract-cancel').addEventListener('click', closeRetract);
 $('photo-pick').addEventListener('click', () => pickPhoto('chat'));
 $('wallpaper-pick').addEventListener('click', () => pickPhoto('wallpaper'));
 $('vault-pick').addEventListener('click', () => pickPhoto('vault'));
+$('vault-input').addEventListener('cancel', () => { vaultPickerSession = null; });
+$('vault-input').addEventListener('change', (event) => {
+  const files = Array.from(event.target.files);
+  event.target.value = '';
+  const sameSession = vaultPickerSession === token;
+  vaultPickerSession = null;
+  if (sameSession && files.length) void runVaultBatch(files);
+});
 $('vault-backup').addEventListener('click', () => void backupVault(true));
 $('vault-older').addEventListener('click', () => void loadVault(true));
 $('vault-cancel').addEventListener('click', closeVaultDelete);
 $('vault-delete').addEventListener('click', () => void deleteVaultPhoto());
 for (const [control, consume] of [[ $('photo-input'), sendPhoto ], [ $('wallpaper-input'), saveWallpaper ],
-  [ $('vault-input'), saveVaultPhoto ], [ $('meal-camera-input'), saveMealPhoto ], [ $('meal-album-input'), saveMealPhoto ]]) {
+  [ $('meal-camera-input'), saveMealPhoto ], [ $('meal-album-input'), saveMealPhoto ]]) {
   control.addEventListener('change', () => {
     const file = control.files[0];
     control.value = '';
@@ -2452,7 +2564,7 @@ window.addEventListener('heart-note-native-photo', (event) => {
   }
   try {
     const file = decodeNativePhoto(detail);
-    const handlers = new Map([['chat', sendPhoto], ['wallpaper', saveWallpaper], ['vault', saveVaultPhoto], ['meal', saveMealPhoto]]);
+    const handlers = new Map([['chat', sendPhoto], ['wallpaper', saveWallpaper], ['vault', (file) => runVaultBatch([file])], ['meal', saveMealPhoto]]);
     const handle = handlers.get(detail.purpose);
     if (handle) void handle(file);
   } catch (error) { flash(errorText(error)); }
@@ -2543,15 +2655,17 @@ document.addEventListener('touchend', (event) => {
     lastTap = { time: now, x: point.clientX, y: point.clientY };
   }
 }, { passive: false });
-viewport.addEventListener('scroll', () => {
-  if (currentTab !== 'chat') return;
-  keepFollowing = nearEnd();
-  if (keepFollowing) newCount = 0;
-  updateLatestButton();
-  scheduleRead();
-}, { passive: true });
+viewport.addEventListener('scroll', trackConversation, { passive: true });
+if (window.ResizeObserver) {
+  const layout = new ResizeObserver(() => {
+    if (layoutHeight !== viewport.clientHeight || layoutContent !== viewport.scrollHeight) trackConversation();
+  });
+  layout.observe(viewport);
+  layout.observe(messageList);
+}
 window.addEventListener('resize', resizeViewport);
 window.visualViewport?.addEventListener('resize', resizeViewport);
+window.visualViewport?.addEventListener('scroll', resizeViewport, { passive: true });
 window.addEventListener('heart-note-native-layout', applyNativeLayout);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) suspend();

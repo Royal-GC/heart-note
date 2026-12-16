@@ -26,7 +26,6 @@ async function check(browser){
   a.on('pageerror',e=>errors.push(String(e)));
   a.setDefaultTimeout(20000);
   await a.addInitScript(()=>{
-    localStorage.setItem('heart-home-light','day');
     window.events=[];
   });
   async function open(){

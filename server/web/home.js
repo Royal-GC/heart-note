@@ -94,12 +94,6 @@
         <button type="button" data-command="portrait">
           <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#df956e" d="M6 8h6l2-4h8l2 4h6q4 0 4 5v13q0 4-4 4H6q-4 0-4-4V13q0-5 4-5Z"/><path fill="#ffe0a2" d="M2 14h32v10H2Z"/><circle cx="18" cy="19" r="9" fill="#fff8dc"/><circle cx="18" cy="19" r="6" fill="#668988"/><path stroke="#fff8dc" d="m15 18 2-2m10-5h3"/></svg>合影
         </button>
-        <button type="button" data-command="lighting" aria-label="切换小家光线">
-          <svg viewBox="0 0 36 36" aria-hidden="true">
-            <circle cx="14" cy="15" r="7" fill="#ffd37b"/><path d="M14 3v2m-9 1 2 2m-5 7h2m2 9 1-2m16-16-2 2"/>
-            <path fill="#b7bfde" d="M24 12a10 10 0 1 0 9 14 9 9 0 0 1-9-14Z"/>
-          </svg>光线
-        </button>
       </nav>
       <div class="house-stage"><canvas aria-label="小家全景，点房间进入。房内可点地板走动，点家具使用。"></canvas></div>
       <button class="house-stop" type="button" data-command="stop" aria-label="停下" hidden>
@@ -620,29 +614,24 @@
     }
     return moving||drawActionEffect(place,now);
   }
-  const lightChoices={auto:'随时间',day:'晴昼',sunset:'晚霞',night:'星夜'};
-  let lightChoice='auto',lastLight=null,lightFade=null;
-  const sky={day:1,sunset:0,night:0};
-  try{
-    const value=localStorage.getItem('heart-home-light');
-    if(Object.keys(lightChoices).includes(value))lightChoice=value;
-  }catch{}
-  function localLight(){
+  let lastLight=null,lightFade=null;
+  const sky={morning:1,afternoon:0,sunset:0,night:0};
+  function houseLight(){
     const hour=new Date().getHours();
-    return hour<6 || hour>=19?'night':hour>=17?'sunset':'day';
+    return hour<6||hour>=19?'night':hour<12?'morning':hour<17?'afternoon':'sunset';
   }
-  function houseLight(){return lightChoice==='auto'?localLight():lightChoice;}
   function drawSky(mode,now){
     if(lastLight!==mode){
       lightFade=lastLight&&!reduced.matches?{from:{...sky},at:now}:null;
       lastLight=mode;
     }
-    // A second selection can interrupt a fade. Start at the currently visible
-    // mixture so neither the sky nor the resident jumps to the previous target.
+    // Resume from the visible blend after a clock change or foreground transition.
     const t=lightFade?ease(clamp((now-lightFade.at)/820,0,1)):1;
-    let total=0;
     for(const key of Object.keys(sky)){
-      const weight=sky[key]=(lightFade?.from[key]||0)*(1-t)+(key===mode?t:0);
+      sky[key]=(lightFade?.from[key]||0)*(1-t)+(key===mode?t:0);
+    }
+    let total=0;
+    for(const [key,weight] of Object.entries({day:sky.morning+sky.afternoon,sunset:sky.sunset,night:sky.night})){
       if(!weight)continue;
       total+=weight;ctx.globalAlpha=weight/total;
       ctx.drawImage(houseArt[key],0,0,scenes.width,scenes.height);
@@ -710,7 +699,7 @@
     ctx.fillRect(-1,-1,2,2);ctx.restore();
     const outside=py<395?clamp((914-px)/97,0,1):clamp((614-px)/144,0,1);
     const shown=window.HomeResidents?.paint(ctx,role,0,0,height,{pose,yaw,phase,lean:step?.045:0,now:time,
-      moon:outside*sky.night,warmth:sky.sunset*.91+sky.night*(1-outside)*.58});
+      moon:outside*sky.night,warmth:sky.afternoon*.29+sky.sunset*.91+sky.night*(1-outside)*.58});
     ctx.restore();
     if(!shown)return false;
     const topY=py-height*(resting?.50:seat?.77:1);
@@ -782,7 +771,7 @@
     if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
       canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
     }
-    const mode=houseLight(),image=houseArt[mode];
+    const mode=houseLight(),image=houseArt[scenes.baseLight(mode)];
     if(!image.naturalWidth || !doorViews.garden.naturalWidth || !doorViews.living.naturalWidth ||
        !doorLeaves.naturalWidth || !model)return;
     if(camera && (camera.w>camera.h)!==(w>h) && !pointers.size){
@@ -800,11 +789,10 @@
       camera=cameraBetween(transition.from,end,t,w,h);
       if(t>=1)transition=null;
     }else if(crossing&&!crossing.still&&!reduced.matches){
-      // The door is on the kitchen face of the partition. Give the whole
-      // swing room on screen before the actor disappears behind the near jamb.
+      // Keep both the hinge and the outer swing in the viewport on narrow phones.
       const door=travel.crossing.course.hinged;
-      const center=crossing.gate==='balcony-kitchen'?561:1000;
-      const dest=door?frameScene(end,w,h,Math.min(end.scale,w/336,h/379),center,600):
+      const [cx,cy]=scenes.links[crossing.gate].focus||[crossing.x,crossing.y-55];
+      const dest=door?frameScene(end,w,h,Math.min(end.scale,w/336,h/379),cx,cy):
         frameScene(end,w,h,end.scale,crossing.x,crossing.y-55);
       const panTime=door?.158:Math.min(.26,450/travel.crossing.duration);
       camera=cameraBetween(travel.origin||end,dest,crossing.elapsed/panTime,w,h);
@@ -823,6 +811,7 @@
     ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
     ctx.beginPath();ctx.rect(0,0,scenes.width,scenes.height);ctx.clip();
     ctx.imageSmoothingQuality='high';drawSky(mode,now);
+    scenes.sunlight(ctx,mode,sky.morning,sky.afternoon);
     scenes.fixtures(ctx,model,crosses,image,doorViews,mode,doorLeaves,sky);
     let moving=false;
     for(const place of roomOrder){
@@ -834,7 +823,7 @@
     for(const cr of crosses)moving=paintResident({role:cr.role},now,cr)||moving;
     scenes.foreground(ctx,image,crosses,model);
     const time=reduced.matches?0:now;
-    scenes.light(ctx,mode,time,model.lights,sky.sunset,sky.night);
+    scenes.light(ctx,mode,time,model.lights,sky.sunset,sky.night,sky.morning,sky.afternoon);
     scenes.motes(ctx,time,mode);
     paintLabels();
     ctx.restore();
@@ -843,6 +832,11 @@
       else if(!reduced.matches)ambientTimer=setTimeout(draw,210);
       else if(floorMark||actionEffect||Object.values(model.waves||{}).some(v=>Date.now()-Date.parse(v.at)<3200))
         ambientTimer=setTimeout(()=>{floorMark=null;actionEffect=null;draw();},950);
+      else {
+        // A stationary scene must still cross clock boundaries with Reduce Motion on.
+        const wall=new Date();
+        ambientTimer=setTimeout(draw,60015-wall.getSeconds()*1000-wall.getMilliseconds());
+      }
     }
   }
 
@@ -1492,8 +1486,6 @@
     prop('overview').disabled=!!travel;
     prop('wardrobe').hidden=!!panel;
     prop('portrait').hidden=!!panel;
-    prop('lighting').hidden=!!panel;
-    prop('lighting').disabled=!model || !!travel;
     prop('portrait').disabled=!model || !!travel;
     prop('wardrobe').disabled=!model || !!travel;
     prop('decorate').hidden=overview || !!panel || !model;
@@ -1611,7 +1603,7 @@
         drawer.replaceChildren(panelHeading(model.paired?'双人合影':'小家留影'));
         const roles=model.paired?[model.boyRole,model.boyRole==='1'?'2':'1']:[model.role];
         portraitSession=window.HomePortrait({
-          drawer,el,addButton,command,places,place:currentRoom,day:model.today,light:houseLight(),
+          drawer,el,addButton,command,places,place:currentRoom,day:model.today,light:houseLight(),fixtures:model.fixtures,
           looks:roles.map(role=>wardrobe.resolve(model,role)),
           upload:(payload,signal)=>fetchAPI('vault',payload,signal),
           canEditFrame,framePhoto,
@@ -1625,7 +1617,7 @@
         (kitchenPointer || drawer.dataset.kitchen===kitchenViewKey()))return;
     if(panel==='frame' && drawer.dataset.gallery===galleryViewKey())return;
     drawer.replaceChildren();delete drawer.dataset.gallery;
-    const titles={frame:name+'相框',cook:'厨房接力',decorate:'布置'+name,wardrobe:'衣橱',lighting:'小家光线',more:'房间互动',journal:'回家手记',flowers:'床头花束'};
+    const titles={frame:name+'相框',cook:'厨房接力',decorate:'布置'+name,wardrobe:'衣橱',more:'房间互动',journal:'回家手记',flowers:'床头花束'};
     drawer.append(panelHeading(panel==='fixtures'?'门与楼梯':titles[panel]));
 
     if(panel==='decorate')renderLayout();
@@ -1655,21 +1647,8 @@
         addButton(drawer,'去花园摘花',false,{room:'balcony'});
       }
     }
-    else if(panel==='more'||panel==='lighting') {
+    else if(panel==='more') {
       const list=el('div',undefined,'house-options');
-      const lights=el('div',undefined,'house-light-options');
-      lights.setAttribute('aria-label','房间光线');
-      for(const [id,label] of Object.entries(lightChoices)){
-        const pick=addButton(lights,label,id===lightChoice,{houseLight:id});
-        if(panel==='lighting'){
-          const preview=el('canvas');preview.width=184;preview.height=124;
-          const painting=houseArt[id]||houseArt[localLight()];
-          if(painting.naturalWidth)preview.getContext('2d').drawImage(painting,160,0,600,404,0,0,184,124);
-          pick.prepend(preview);
-        }
-      }
-      drawer.append(lights);
-      if(panel==='lighting')return;
       if(model.rugs)command(list,'换地毯','rugs');
       command(list,'门与楼梯','fixtures');
       command(list,reduced.matches?'减弱动态 · 已开':'减弱动态 · 已关','quiet-motion',reduced.matches)
@@ -2659,18 +2638,13 @@
     }
     if(data.cookItem!==undefined){selectCookItem(Number(data.cookItem));return;}
     const cmd=data.command;
-    if((panel==='more'||panel==='lighting') && Object.keys(lightChoices).includes(data.houseLight)){
-      lightChoice=data.houseLight;
-      try{localStorage.setItem('heart-home-light',lightChoice);}catch{}
-      closePanel();draw();render();return;
-    }
     if(cmd==='quiet-motion'){
       quietMotion=!quietMotion;
       try{localStorage.setItem('heart-home-quiet',quietMotion?'1':'0');}catch{}
       draw();render();return;
     }
 
-    if(cmd==='decorate'||cmd==='wardrobe'||cmd==='more'||cmd==='lighting'){++intent;openPanel(cmd);return;}
+    if(cmd==='decorate'||cmd==='wardrobe'||cmd==='more'){++intent;openPanel(cmd);return;}
     if(cmd==='frame'){openPanel('frame');return;}
     if(['notes','cook','light','water','rest'].includes(cmd)){
       const seat=pieces(currentRoom).find(p=>p.slot==='seat');

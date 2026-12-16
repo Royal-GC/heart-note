@@ -106,10 +106,11 @@
           <button type="button" data-photo-tab="vault" aria-controls="album-vault">私密相册</button>
         </nav>
         <section id="album-vault" aria-label="私密相册" hidden>
-          <div class="photo-section-actions"><p>云端照片仅你们两人可见</p><button type="button" class="secondary" id="vault-pick">从相册添加</button></div>
+          <div class="photo-section-actions"><p>可多选，仅你们两人可见</p><button type="button" class="secondary" id="vault-pick">从相册添加</button></div>
+          <p id="vault-progress" class="meal-loading" aria-live="polite" hidden></p>
           <p id="vault-status" class="meal-loading" aria-live="polite" hidden></p>
           <button type="button" class="secondary" id="vault-backup" hidden>分享本机照片到相册</button>
-          <input type="file" id="vault-input" accept="image/*" hidden>
+          <input type="file" id="vault-input" accept="image/*" multiple hidden>
           <p id="vault-empty" class="album-empty" hidden>这里还没有照片。</p>
           <ul id="vault-list" class="album-list vault-list"></ul>
           <button type="button" class="older" id="vault-older" hidden>查看更早照片</button>
@@ -171,7 +172,7 @@
             <h3 id="alerts-title">操作反馈</h3>
             <label class="setting-check"><input type="checkbox" id="haptics-setting" checked> 触感反馈</label>
           </section>
-          <footer class="settings-version">心上铃 · v2.14.0</footer>
+          <footer class="settings-version">心上铃 · v2.15.0</footer>
         </div>
       </section>
 

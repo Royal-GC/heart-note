@@ -962,7 +962,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 .house-rail button[data-command="wardrobe"] { background:linear-gradient(#fff8ed,#f9ddd6); }
 .house-rail button[data-command="decorate"] { background:linear-gradient(#fffae7,#dceacb); }
-.house-rail button[data-command="lighting"] { background:linear-gradient(#fff9eb,#e6e4fa); }
 .house-room-name, .house-head .house-peer, .house-head button[data-command="more"] {
   background:#fff8eafa;
   border:1px solid #fffded;
@@ -1104,13 +1103,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   .portrait-controls button { font-size:.75rem; }
   .portrait-controls .portrait-hint { font-size:.6875rem; }
 }
-.house-light-options { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; margin-bottom:10px; }
-.house-light-options button { min-width:0; padding-inline:3px; overflow-wrap:anywhere; }
-.house-light-options button[data-house-light="night"]:not([aria-pressed="true"]) { background:#e0e0f1; }
-.house-light-options button[data-house-light="sunset"]:not([aria-pressed="true"]) { background:#f9decb; }
-.house-light-options canvas { display:block; width:100%; height:auto; margin-bottom:5px; border-radius:10px; }
-.house-drawer[data-panel="lighting"] .house-light-options button { padding:4px 4px 8px; }
-.house-drawer[data-panel="lighting"] .house-light-options button[aria-pressed="true"] { box-shadow:0 0 0 2px #57805c; }
 .house-rugs { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:5px; }
 .house-rugs button { padding:4px; min-width:0; }
 .house-rugs canvas { display:block; width:100%; max-width:60px; margin:0 auto 4px; }

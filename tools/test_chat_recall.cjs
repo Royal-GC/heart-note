@@ -63,7 +63,13 @@ const dir = process.argv[3] || 'output/playwright/recall';
       await submit();
       await bubble(seq).waitFor({ state: 'detached' });
       if (animate) await save(label + '-effect');
-      await p.waitForTimeout(610);
+      if (animate) {
+        await p.waitForTimeout(520);
+        const remaining = await p.locator('.shatter-effect i').evaluateAll(nodes =>
+          nodes.filter(node => Number(getComputedStyle(node).opacity) > .15).length);
+        assert.ok(remaining >= 20, label + ' disappeared too early');
+        await p.locator('.shatter-effect').waitFor({ state: 'detached', timeout: 1400 });
+      } else await p.waitForTimeout(150);
       const events = await p.evaluate(i => window.observedBursts.slice(i), initial);
       assert.equal(events.length, Number(animate), label);
       if (animate) {

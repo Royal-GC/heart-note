@@ -66,6 +66,7 @@ async function phone(browser, base, width, height) {
 }
 
 async function watch(page) {
+  await page.clock.setFixedTime(new Date('2026-12-16T10:15:00'));
   await page.addInitScript(() => {
     const draw=CanvasRenderingContext2D.prototype.drawImage;
     window.checks={frames:0,gaps:[],poses:[],last:{},matrix:[],waypoints:[]};
@@ -82,7 +83,6 @@ async function watch(page) {
       return draw.call(this,im,...args);
     };
     window.addEventListener('securitypolicyviolation',ev=>checks.gaps.push(ev.blockedURI+' '+ev.violatedDirective));
-    localStorage.setItem('heart-home-light','day');
   });
 }
 const sleep=(page,t=780)=>page.waitForTimeout(t);

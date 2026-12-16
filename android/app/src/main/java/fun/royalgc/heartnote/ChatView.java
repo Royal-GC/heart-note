@@ -91,7 +91,7 @@ final class ChatView extends LinearLayout {
     private final HeartStyle style;
     private final Actions actions;
     private final ChatAdapter adapter = new ChatAdapter();
-    private final ListView list;
+    private final ConversationList list;
     private final TextView empty;
     private final TextView jump;
     private final TextView connection;
@@ -121,7 +121,6 @@ final class ChatView extends LinearLayout {
     private final Runnable readVisible = this::readVisibleRows;
     private boolean programmaticEdit;
     private boolean sending;
-    private int listUpdate;
     private long peerRead;
     private int chatFont = 18;
     private int spacing = 5;
@@ -344,10 +343,13 @@ final class ChatView extends LinearLayout {
         refreshSendButton();
         list.setOnScrollListener(new AbsListView.OnScrollListener() {
             @Override public void onScrollStateChanged(AbsListView view, int state) {
+                list.scrolling = state != SCROLL_STATE_IDLE;
+                if (!list.scrolling) list.finishScrolling();
                 queueRead();
             }
             @Override public void onScroll(AbsListView view, int first, int visible, int total) {
-                if (nearLatest()) jump.setVisibility(GONE);
+                if (list.scrolling && !list.isInLayout()) list.rememberReadingPosition();
+                if (list.following) jump.setVisibility(GONE);
                 queueRead();
             }
         });
@@ -563,7 +565,9 @@ final class ChatView extends LinearLayout {
     }
 
     private void goLatest() {
-        list.setSelection(Math.max(0, adapter.getCount() - 1));
+        list.following = true;
+        list.historyId = 0;
+        list.alignAfterUpdate();
         jump.setVisibility(GONE);
         queueRead();
     }
@@ -580,19 +584,6 @@ final class ChatView extends LinearLayout {
 
     void renderMessages(Collection<JSONObject> messages, boolean older, boolean loaded, boolean scrollLatest,
                         boolean addedLatest, long newPeerRead) {
-        int generation = ++listUpdate;
-        boolean wasNearLatest = nearLatest();
-        long anchor = 0;
-        int anchorTop = list.getPaddingTop();
-        for (int index = 0; index < list.getChildCount(); index++) {
-            long id = adapter.getItemId(list.getFirstVisiblePosition() + index);
-            if (id > 0) {
-                anchor = id;
-                anchorTop = list.getChildAt(index).getTop();
-                break;
-            }
-        }
-
         peerRead = newPeerRead;
         adapter.messages.clear();
         for (JSONObject message : messages) {
@@ -602,12 +593,10 @@ final class ChatView extends LinearLayout {
         adapter.notifyDataSetChanged();
         empty.setVisibility(adapter.messages.isEmpty() ? VISIBLE : GONE);
         empty.setText(loaded ? "发一声想你，开启你们的对话。" : "正在同步对话…");
-        if (scrollLatest || (wasNearLatest && addedLatest)) {
-            list.post(() -> { if (generation == listUpdate) goLatest(); });
-        } else if (anchor > 0) {
-            int position = adapter.positionOf(anchor);
-            if (position >= 0) list.setSelectionFromTop(position, anchorTop - list.getPaddingTop());
-            if (addedLatest) jump.setVisibility(VISIBLE);
+        if (scrollLatest) goLatest();
+        else {
+            list.alignAfterUpdate();
+            if (addedLatest && !list.following) jump.setVisibility(VISIBLE);
         }
         queueRead();
     }
@@ -633,7 +622,8 @@ final class ChatView extends LinearLayout {
         shards.setBounds(0, 0, conversation.getWidth(), conversation.getHeight());
         conversation.getOverlay().add(shards);
         ValueAnimator effect = ValueAnimator.ofFloat(0, 1);
-        effect.setDuration(480);
+        effect.setDuration(1180);
+        effect.setInterpolator(new android.view.animation.LinearInterpolator());
         effect.addUpdateListener(value -> {
             shards.progress = (float) value.getAnimatedValue();
             shards.invalidateSelf();
@@ -652,7 +642,7 @@ final class ChatView extends LinearLayout {
 
         Shards(Rect bubble, int tint) {
             this.bubble = bubble;
-            count = Math.max(24, Math.min(156, bubble.width() * bubble.height() / Math.max(1, dp(10) * dp(14))));
+            count = Math.max(32, Math.min(180, bubble.width() * bubble.height() / Math.max(1, dp(9) * dp(12))));
             paint.setColor(tint);
         }
 
@@ -660,13 +650,19 @@ final class ChatView extends LinearLayout {
             for (int index = 0; index < count; index++) {
                 float column = ((index * 755 + 43) % 1000) / 1000f;
                 float row = ((index * 569 + 17) % 1000) / 1000f;
-                float spread = dp(18 + index % 7 * 6);
-                float x = bubble.left + column * bubble.width() + (column - .5f) * spread * progress;
-                float y = bubble.top + row * bubble.height() + (row - .64f) * spread * progress
-                        + dp(7) * progress * progress;
-                float side = dp(2 + index % 4) * (1f - .54f * progress);
-                paint.setAlpha(Math.round(225 * (1 - progress) * (.66f + row * .34f)));
+                float delay = (index * 37 % 17) / 118f;
+                float t = Math.max(0, Math.min(1, (progress - delay) * 118f / 102f));
+                float drift = t * (2 - t);
+                float spread = dp(26 + index % 7 * 6);
+                float x = bubble.left + column * bubble.width() + (column - .5f) * spread * drift;
+                float y = bubble.top + row * bubble.height() + (row - .72f) * spread * drift
+                        + dp(12 + index % 8) * t * t;
+                float side = dp(3 + index % 4) * (1f - .66f * t);
+                paint.setAlpha(Math.round(238 * (1 - t * t) * (.68f + row * .32f)));
+                canvas.save();
+                canvas.rotate(((index % 2 == 0 ? 1 : -1) * (65 + index % 9 * 13)) * t, x, y);
                 canvas.drawRoundRect(x - side * .5f, y - side * .3f, x + side * .5f, y + side * .3f, 1, 1, paint);
+                canvas.restore();
             }
         }
 
@@ -699,17 +695,80 @@ final class ChatView extends LinearLayout {
 
     private int dp(int amount) { return style.dp(amount); }
 
+    // Remember what the user was reading independently of ListView's automatic
+    // clamping. An IME close can temporarily fit the last row on screen.
     private final class ConversationList extends ListView {
+        private boolean following = true;
+        private boolean scrolling;
+        private long historyId;
+        private int historyTop;
+
         ConversationList(Context context) { super(context); }
 
+        void rememberReadingPosition() {
+            if (getChildCount() == 0 || getHeight() == 0) return;
+            following = nearLatest();
+            if (following) { historyId = 0; return; }
+            for (int index = 0; index < getChildCount(); index++) {
+                View child = getChildAt(index);
+                if (!(child instanceof MessageRow)) continue;
+                historyId = ((MessageRow) child).boundSequence;
+                historyTop = child.getTop() - getPaddingTop();
+                break;
+            }
+        }
+
+        void finishScrolling() {
+            rememberReadingPosition();
+            if (following) {
+                jump.setVisibility(GONE);
+                if (canScrollVertically(1)) alignAfterUpdate();
+            } else {
+                jump.setVisibility(VISIBLE);
+            }
+        }
+
+        void alignAfterUpdate() {
+            if (scrolling || adapter.getCount() == 0) return;
+            if (following) {
+                setSelection(adapter.getCount() - 1);
+            } else if (historyId > 0) {
+                int position = adapter.positionOf(historyId);
+                if (position < 0) {
+                    // If the anchor was recalled, keep the next visible row in place.
+                    for (int i = 0; i < getChildCount() && position < 0; i++) {
+                        View child = getChildAt(i);
+                        if (!(child instanceof MessageRow)) continue;
+                        historyId = ((MessageRow) child).boundSequence;
+                        historyTop = child.getTop() - getPaddingTop();
+                        position = adapter.positionOf(historyId);
+                    }
+                }
+                if (position >= 0) setSelectionFromTop(position, historyTop);
+            }
+        }
+
         @Override protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
-            View newest = getChildAt(getChildCount() - 1);
-            boolean pinned = oldHeight > 0 && newest != null && getLastVisiblePosition() == adapter.getCount() - 1
-                    && newest.getBottom() <= oldHeight - getPaddingBottom() + dp(32);
             super.onSizeChanged(width, height, oldWidth, oldHeight);
-            // Layout against the new viewport immediately so the keyboard owns the transition.
-            if (pinned && height != oldHeight) {
+            if (width <= 0 || height <= 0 || scrolling) return;
+            View newest = getChildAt(getChildCount() - 1);
+            if (following && newest != null && getLastVisiblePosition() == adapter.getCount() - 1) {
                 setSelectionFromTop(getLastVisiblePosition(), height - getPaddingTop() - getPaddingBottom() - newest.getHeight());
+            } else alignAfterUpdate();
+        }
+
+        @Override protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+            super.onLayout(changed, left, top, right, bottom);
+            if (scrolling || getChildCount() == 0 || getHeight() <= 0) return;
+            if (!following) {
+                jump.setVisibility(nearLatest() ? GONE : VISIBLE);
+                return;
+            }
+            // Photos, multiline drafts and quotes can finish measuring after onSizeChanged.
+            // Correct only the remaining distance, without starting a second animation.
+            if (getLastVisiblePosition() == adapter.getCount() - 1) {
+                int gap = getChildAt(getChildCount() - 1).getBottom() + getPaddingBottom() - getHeight();
+                if (gap > 0) scrollListBy(gap);
             }
         }
     }

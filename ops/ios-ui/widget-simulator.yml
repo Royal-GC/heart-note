@@ -83,7 +83,7 @@ jobs:
           fi
           bash ops/ios-ui/stage.sh
           if [[ "$RECALL_CHECK" = true ]]; then
-            sed -i '' 's/static let lifetime: TimeInterval = 0.48/static let lifetime: TimeInterval = 5.2/' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
+            sed -i '' 's/static let lifetime: TimeInterval = 1.18/static let lifetime: TimeInterval = 5.2/' "$RUNNER_TEMP/sim-source/NativeInbox.swift"
           fi
           if [[ "$WITHOUT_GROUP" = true && "$RECALL_CHECK" != true ]]; then
             # The Simulator can grant named containers even without entitlements.
@@ -121,6 +121,9 @@ jobs:
           fixture=$!
           trap 'kill "$fixture" 2>/dev/null || true' EXIT
           xcrun simctl bootstatus "$device" -b
+          if [[ "$RECALL_CHECK" = true ]]; then
+            xcrun simctl addmedia "$device" ios/AppIcon60x60@3x.png ops/ios-ui/widget-pair.jpg
+          fi
           if [[ "$COVER_CHECK" = true ]]; then
             xcrun simctl addmedia "$device" ios/AppIcon60x60@3x.png ops/ios-ui/widget-pair.jpg
             sleep 1
