@@ -1,8 +1,9 @@
 """Layout constraints in hundredths of the existing 0–4 floor coordinates."""
 import json
+import math
 from pathlib import Path
 
-CATALOG = json.loads(Path(__file__).with_suffix('.json').read_text())
+CATALOG = json.loads(Path(__file__).with_suffix('.json').read_text(encoding='utf-8'))
 PIECES = CATALOG['pieces']
 
 
@@ -16,12 +17,30 @@ def placements(state, place, defaults):
             for key, item in layout.items() if item}
 
 
+def dimensions(piece):
+    """Axis-aligned extents of the padded, elliptical footprint after yaw."""
+    x, y = PIECES[piece[0]]['foot']
+    degrees = piece[4] if len(piece) > 4 else 0
+    a = math.radians(degrees)
+    c, s = math.cos(a), math.sin(a)
+    return (math.ceil(math.hypot(x*c, y*s)-1e-8), math.ceil(math.hypot(y*c, x*s)-1e-8))
+
+
+def approach(piece):
+    dx, dy = PIECES[piece[0]]['approach']
+    a = math.radians(piece[4] if len(piece) > 4 else 0)
+    if piece[3]:
+        dx = -dx
+    return dx*math.cos(a)+dy*math.sin(a), dy*math.cos(a)-dx*math.sin(a)
+
+
 def problems(place, items):
     """Return a severity per obstruction so old homes can be repaired incrementally."""
     obstacles = []
     issues = {}
-    for key, (kind, x, y, _) in sorted(items.items()):
-        rx, ry = PIECES[kind]['foot']
+    for key, item in sorted(items.items()):
+        _, x, y = item[:3]
+        rx, ry = dimensions(item)
         overflow = max(0, rx-x, ry-y, x+rx-400, y+ry-400)
         if overflow:
             issues['edge', key] = overflow
@@ -57,9 +76,9 @@ def problems(place, items):
     targets = [('spawn', (337.5,312.5), 18)]
     targets += [(name, xy, 62) for name, xy in CATALOG['doors'][place].items()]
     targets += [(f'fixed-{n}', xy, 78) for n, xy in enumerate(CATALOG['fixed'][place])]
-    for key, (kind, x, y, flip) in items.items():
-        dx,dy = PIECES[kind]['approach']
-        targets.append((key, (x-dx if flip else x+dx, y+dy), 40))
+    for key, item in items.items():
+        dx, dy = approach(item)
+        targets.append((key, (item[1]+dx, item[2]+dy), 40))
     for name, (x,y), reach in targets:
         if not any((i*25+12.5-x)**2+(j*25+12.5-y)**2 <= reach**2 for i,j in seen):
             issues['route', name] = 1

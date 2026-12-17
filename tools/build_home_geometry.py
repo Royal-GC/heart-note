@@ -6,9 +6,27 @@ from pathlib import Path
 from PIL import Image, ImageFilter
 
 server = Path(__file__).resolve().parents[1] / 'server'
-catalog = json.loads((server / 'home_geometry.json').read_text())
-props = ('loveseat', 'armchair', 'bed', 'daybed', 'coffee', 'dining', 'desk', 'range',
-         'lamp', 'plant', 'flowers', 'bookcase')
+catalog = json.loads((server / 'home_geometry.json').read_text(encoding='utf-8'))
+profiles = catalog['pieces']
+props = sorted(profiles, key=lambda p: profiles[p]['tile'])
+for tile, name in enumerate(props):
+    profile = profiles[name]
+    if not profile['rooms'] or set(profile['rooms']) - catalog['doors'].keys():
+        raise ValueError(f'Invalid room list for {name}')
+    if not 0 < profile.get('rotateLimit', catalog['rotateLimit']) <= 40:
+        raise ValueError(f'Invalid rotation range for {name}')
+    if tile >= 12 and profiles[profile['legacy']]['slot'] != profile['slot']:
+        raise ValueError(f'Invalid older client projection for {name}')
+    if profile['tile'] != tile or profile['slot'] not in ('seat', 'table', 'accent'):
+        raise ValueError(f'Invalid furniture atlas entry {name}')
+    if profile['slot'] == 'seat':
+        if len(profile['seats']) not in (1, 2) or profile['action'] != ('sleep' if 'rest' in profile else 'sit'):
+            raise ValueError(f'Invalid seating profile {name}')
+        if tile >= 4 and not profile.get('model'):
+            raise ValueError(f'No foreground mask tile for {name}')
+    elif profile['seats'] or profile['action'] not in ('light', 'notes', 'water', 'record', 'wardrobe', 'cook',
+                                                        'sky', 'fire', 'nest', 'computer'):
+        raise ValueError(f'Invalid furniture action for {name}')
 
 
 def half_alpha(image):
@@ -25,7 +43,7 @@ def make_masks():
     width = 40
     with Image.open(server / 'web/home-props.webp') as image:
         alpha = image.getchannel('A')
-    if alpha.size != (1280, 960):
+    if alpha.size != (1280, 320*catalog['atlasRows']):
         raise ValueError('Update the tile coordinates for the new furniture atlas')
     for _ in range(3):
         alpha = half_alpha(alpha)

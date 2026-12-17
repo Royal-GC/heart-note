@@ -10,7 +10,7 @@ const mode=process.argv.find(arg=>arg.startsWith('--mode='))?.split('=')[1]||'se
   const browser=await chromium.launch({channel:'chromium',headless:true});
   try{
     await fs.mkdir(dest,{recursive:true});
-    const page=await browser.newPage({viewport:{width:1080,height:980},reducedMotion:'reduce'});
+    const page=await browser.newPage({viewport:{width:393,height:852},reducedMotion:'reduce'});
     const problems=[];
     page.on('pageerror',e=>problems.push(e.message));
     page.on('console',m=>{if(m.type()==='error'&&/shader|webgl|three\.|uncaught/i.test(m.text()))problems.push(m.text());});
@@ -19,7 +19,7 @@ const mode=process.argv.find(arg=>arg.startsWith('--mode='))?.split('=')[1]||'se
     async function render(kind){
       const encoded=await page.evaluate(async kind=>{
         const w=HomeWardrobe,engine=HomeResidents;
-        const tile=kind==='tiles',columns=tile?w.atlas.columns:kind==='sets'?8:6;
+        const tile=kind==='tiles',columns=tile?w.atlas.columns:kind==='sets'?w.sets.length:6;
         const gallery=document.createElement('canvas'),context=gallery.getContext('2d');
         const rows=tile?w.atlas.rows:kind==='sets'?2:4;
         const width=tile?w.atlas.cell:kind==='sets'?198:236,height=tile?w.atlas.cell:384;
@@ -66,7 +66,10 @@ const mode=process.argv.find(arg=>arg.startsWith('--mode='))?.split('=')[1]||'se
               const look=neutral(type==='base'?+count:+count%2);
               if(type==='base')look.garments=w.defaults();
               else look.features[type]=+count;
-              await draw(n,look,type==='base'?1.03:2.17,type==='base'?.5:.78);
+              if(type==='hair'&&+count>=6){
+                const yaw=({7:.78,9:.40})[count]??.52;
+                await draw(n,look,+count%2?1.47:1.95,+count%2?.665:.756,yaw);
+              }else await draw(n,look,type==='base'?1.03:2.17,type==='base'?.5:.78);
             }else{
               const slot=Object.keys(w.catalog).find(k=>w.catalog[k].some(([id])=>id===key));
               const look=neutral(w.sideOf(key));
@@ -77,8 +80,8 @@ const mode=process.argv.find(arg=>arg.startsWith('--mode='))?.split('=')[1]||'se
             }
           }
         }else if(kind==='sets'){
-          for(let n=0;n<16;n++){
-            const look=neutral(Math.floor(n/8));look.garments=w.forSet(n%8,look.avatar);
+          for(let n=0;n<columns*rows;n++){
+            const look=neutral(Math.floor(n/columns));look.garments=w.forSet(n%columns,look.avatar);
             await draw(n,look);
           }
         }else{

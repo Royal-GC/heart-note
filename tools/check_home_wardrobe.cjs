@@ -27,10 +27,13 @@ async function run() {
     const command=async(name)=>p.locator('[data-command='+name+']').last().tap();
     const tab=async(name)=>p.locator('[data-wardrobe-tab='+name+']').tap();
     const item=async(name)=>p.locator('[data-wardrobe-item='+name+']').tap();
-    const state=async(page)=>page.evaluate(async()=> (await fetch('/heart-note/api/home?scene=2',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}})).json());
+    const state=async(page)=>page.evaluate(async()=> (await fetch('/heart-note/api/home?scene=3',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}})).json());
     await command('wardrobe');
     assert.equal(await p.locator('#house-sheet-title').innerText(),'超超的衣橱');
-    assert.equal(await p.locator('[data-wardrobe-tab=dress]').count(),0);
+    await tab('dress');
+    assert.equal(await p.locator('[data-wardrobe-tab=dress]').innerText(),'全身装');
+    assert.equal(await p.locator('[data-wardrobe-item=daisy-dress],[data-wardrobe-item=motof]').count(),0);
+    assert.equal(await p.locator('[data-wardrobe-item=motom]').count(),1);
     await tab('top');await item('cable-cardigan');
     await tab('bottom');await item('cocoa-cords');
     await tab('accessory');await item('acorn-bag');

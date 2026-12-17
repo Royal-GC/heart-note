@@ -8,7 +8,7 @@ const room=(p,id)=>p.locator('button[data-room="'+id+'"]:visible').first();
 const delay=ms=>new Promise(r=>setTimeout(r,ms));
 async function state(page,action){
   return page.evaluate(async action=>{
-    const response=await fetch('/heart-note/api/home?scene=2',{method:action?'POST':'GET',
+    const response=await fetch('/heart-note/api/home?scene=3',{method:action?'POST':'GET',
       headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session'),'Content-Type':'application/json'},
       body:action?JSON.stringify(action):undefined});
     const view=await response.json();if(!response.ok)throw Error(view.error);return view;
@@ -100,7 +100,7 @@ async function run(browser){
   assert.equal(peerWalks.filter(x=>x.pose==='sit').length,0,'in-transit click did not send a seat request');
   await command(b,'join-seat').tap();
   await b.waitForFunction(async ()=>{
-    const response=await fetch('/heart-note/api/home?scene=2',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}});
+    const response=await fetch('/heart-note/api/home?scene=3',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}});
     const actors=(await response.json()).actors;
     return actors['1']?.seat==='seat' && actors['2']?.seat==='seat';
   });
@@ -118,7 +118,7 @@ async function run(browser){
     }
     await route.continue();
   };
-  await a.route('**/home?scene=2',holdSeat);
+  await a.route('**/home?scene=3',holdSeat);
   const conflictStart=walks.length;
   await command(a,'more').tap();await command(a,'rest').tap();
   await Promise.race([received,delay(4000).then(()=>{throw Error('Seat request missing');})]);
@@ -129,7 +129,7 @@ async function run(browser){
     flips:{...old.flips.living,seat:!old.flips.living?.seat},version:old.layoutVersions.living || 0});
   release();
   await a.getByText('座位的布置有了变化，请重新点选。').waitFor();
-  await a.unroute('**/home?scene=2',holdSeat);
+  await a.unroute('**/home?scene=3',holdSeat);
   const rejected=walks.slice(conflictStart).filter(x=>x.pose==='sit').length;
   assert.equal(rejected,1);
   const changed=await state(b);

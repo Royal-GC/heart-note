@@ -5,7 +5,7 @@ const {chromium} = require('playwright-core');
 const base = 'http://127.0.0.1:' + Number(process.argv[2] || 8318) + '/heart-note/';
 
 async function render(browser,bridge) {
-  const p = await browser.newPage({viewport:{width:720,height:720},reducedMotion:'reduce'});
+  const p = await browser.newPage({viewport:{width:393,height:852},reducedMotion:'reduce'});
   const errors = [];
   p.on('pageerror',e=>errors.push(e.message));
   try {
@@ -28,7 +28,7 @@ async function render(browser,bridge) {
       gl.texSubImage2D = function(...args) {
         const pixels = args.at(-1);
         if(pixels instanceof HTMLCanvasElement)counters.canvas++;
-        if(pixels instanceof Uint8Array && args[4]===1024 && args[5]===1024)counters.model++;
+        if(pixels instanceof Uint8Array && args[4]===args[5] && args[5]>=640)counters.model++;
         if(pixels instanceof Uint8Array && args[5]===512)counters.decal++;
         return upload.apply(this,args);
       };
@@ -37,7 +37,7 @@ async function render(browser,bridge) {
       canvas.width = 360;canvas.height = 450;
       const c = canvas.getContext('2d',{willReadFrequently:true});
       const samples = [];
-      for(const side of [0,1])for(const index of [-1,5,0,2]) {
+      for(const side of [0,1])for(const index of [-1,5,0,2,8,9,10,11,12]) {
         const look={avatar:side,garments:index<0?HomeWardrobe.defaults():HomeWardrobe.forSet(index,side),
           features:{hair:null,face:index===2?side+4:index===0?side+2:null}};
         await engine.ensure('test',look);
@@ -82,6 +82,6 @@ async function render(browser,bridge) {
       worst=Math.max(worst,diff);
       assert(diff<15,JSON.stringify({side:r.side,index:r.index,diff}));
     }
-    console.log('PASS eight full-colour renders with both texture upload paths',native.counters,'max block delta',worst);
+    console.log('PASS eighteen full-colour renders with both texture upload paths',native.counters,'max block delta',worst);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

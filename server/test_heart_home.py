@@ -24,6 +24,80 @@ class LittleHomeTests(unittest.TestCase):
         self.second = self.store.authenticate(second_token)
         self.guest = self.store.authenticate(guest_token)
 
+    def test_legacy_projection_cannot_overwrite_room_limited_rotated_items(self):
+        home = self.store.home
+        arrange = dict(action="arrange", version=0, place="terrace",
+                       pieces={"seat": ["swing", 191, 184, True, -32]})
+        for angle in (-33, 33, False, 12.5, "30", None):
+            with self.assertRaisesRegex(HomeError, "house_geometry_angle"):
+                home.change(self.first, dict(arrange, pieces={"seat": ["swing", 191, 184, True, angle]}), expanded=3)
+        for bad in [dict(arrange, place="living"), dict(arrange, place="kitchen"),
+                    dict(arrange, pieces={"table": ["workstation", 136, 147, False]})]:
+            with self.assertRaisesRegex(HomeError, "house_geometry_room"):
+                home.change(self.first, bad, expanded=3)
+        view = home.change(self.first, arrange, expanded=3)
+        self.assertEqual(view["decor"]["terrace"], arrange["pieces"])
+        self.assertGreater(view["serverTime"], 0)
+        old = home.get(self.second, expanded=True)
+        self.assertEqual(old["decor"]["terrace"]["seat"], ["loveseat", 191, 184, True])
+        self.assertFalse({"devices", "swings", "serverTime"} & old.keys())
+        with self.assertRaisesRegex(HomeError, "house_layout_changed"):
+            home.change(self.second, dict(arrange, version=1, pieces=old["decor"]["terrace"]), expanded=True)
+        self.assertEqual(Store(self.path).home.get(self.second, expanded=3)["decor"]["terrace"], arrange["pieces"])
+
+    def test_swing_start_belongs_to_occupied_furniture(self):
+        home = self.store.home
+        walk = dict(action="walk", place="terrace", pose="idle", x=9, y=11)
+        seat = dict(walk, seat="seat", version=1, pose="sit")
+        home.change(self.first, dict(walk, place="bedroom"), expanded=3)
+        home.change(self.first, walk, expanded=3)
+        home.change(self.second, walk, expanded=3)
+        layout = dict(action="arrange", place="terrace", version=0,
+                      pieces={"seat": ["swing", 191, 184, False, 16]})
+        home.change(self.first, layout, expanded=3)
+        start = home.change(self.first, seat, expanded=3)["swings"]["terrace"]["seat"]
+        both = home.change(self.second, seat, expanded=3)
+        self.assertEqual(both["swings"]["terrace"]["seat"], start)
+        self.assertEqual([a["seat"] for a in both["actors"].values()], ["seat", "seat"])
+        self.assertEqual(home.change(self.first, walk, expanded=3)["swings"], both["swings"])
+        self.assertEqual(home.change(self.second, walk, expanded=3)["swings"], {})
+        home.change(self.first, seat, expanded=3)
+        home.change(self.second, seat, expanded=3)
+        other = dict(layout, version=1, pieces={"seat": ["swing", 191, 184, False, -16]})
+        changed = home.change(self.first, other, expanded=3)
+        self.assertEqual(changed["swings"], {})
+        self.assertTrue(all(actor["pose"] == "idle" for actor in changed["actors"].values()))
+
+    def test_device_rejects_stale_and_cross_room_writes_and_tracks_replacement(self):
+        home = self.store.home
+        desk = ["workstation", 165, 105, False, 40]
+        arrange = dict(action="arrange", place="living", version=0, pieces={"table": desk})
+        home.change(self.first, arrange, expanded=3)
+        power = dict(action="device", place="living", slot="table", version=1, item="workstation",
+                     on=True, serial=0)
+        with self.assertRaisesRegex(HomeError, "house_device_changed"):
+            home.change(self.second, power, expanded=3)
+        for bad in (dict(serial=False), dict(on=1), dict(item="hearth"), dict(slot="accent"), dict(version=True)):
+            with self.assertRaises(HomeError):
+                home.change(self.first, {**power, **bad}, expanded=3)
+        with self.assertRaises(HomeError):
+            home.change(self.first, power, expanded=True)
+        home.change(self.second, dict(action="walk", place="living", x=4, y=6, pose="idle"), expanded=3)
+        saved = home.change(self.first, power, expanded=3)["devices"]["living"]["table"]
+        self.assertEqual(saved["serial"], 1)
+        self.assertTrue(saved["on"])
+        self.assertEqual(home.get(self.guest, expanded=3)["devices"], {})
+        with self.assertRaisesRegex(HomeError, "house_device_changed"):
+            home.change(self.second, power, expanded=3)
+        rotated = dict(arrange, version=1, pieces={"table": [*desk[:-1], -40]})
+        home.change(self.second, rotated, expanded=3)
+        self.assertEqual(Store(self.path).home.get(self.first, expanded=3)["devices"]["living"]["table"], saved)
+        replacement = dict(arrange, version=2, pieces={"table": ["coffee", 165, 105, False]})
+        view = home.change(self.second, replacement, expanded=3)
+        self.assertNotIn("table", view["devices"]["living"])
+        with self.assertRaisesRegex(HomeError, "house_device_changed"):
+            home.change(self.first, dict(power, serial=1, on=False), expanded=3)
+
     def test_layout_and_avatars_are_shared_but_room_contents_are_isolated(self):
         home = self.store.home
         self.assertEqual(home.get(self.first)["furniture"]["living"]["seat"][0], "loveseat")

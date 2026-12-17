@@ -97,6 +97,8 @@ final class HomePage extends FrameLayout {
         WebSettings settings = page.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        // A selected private record is fetched with authorization before the WebView can play it.
+        settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setSupportZoom(false);
         settings.setAllowContentAccess(false);
@@ -172,7 +174,7 @@ final class HomePage extends FrameLayout {
         try {
             InputStream data = getContext().getAssets().open("home/" + name);
             return new WebResourceResponse(mime, (name.endsWith(".webp") || name.endsWith(".glb")) ? null : "UTF-8", 200, "OK",
-                    Collections.singletonMap("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; img-src 'self' blob: data:; object-src 'none'; frame-src 'none'"), data);
+                    Collections.singletonMap("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; object-src 'none'; frame-src 'none'"), data);
         } catch (IOException unavailable) {
             // Missing assets must not silently load a different version from the network.
             return new WebResourceResponse(mime, null, 404, "Not Found", Collections.emptyMap(), null);

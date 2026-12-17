@@ -7,6 +7,9 @@ import {storySheets} from './story-features.js';
 import {copyTexturePixels,uploadedTexture} from './texture-upload.js';
 import {applyFace} from './face-ink.js';
 import {applyHair} from './hair-ink.js';
+import {createFurnishings} from './furnishings.js';
+import {patternFor,tailor} from './couture.js';
+import {styleHair} from './hairstyles.js';
 import {bindRig,attachGarment,move} from './movement.js';
 import fit from './fit.json';
 import outfit from './outfit.json';
@@ -33,18 +36,20 @@ async function read(name){
   if(!response.ok)throw Error('Missing model '+name);
   return response.arrayBuffer();
 }
-async function textureSize(object){
+async function textureSize(object,limit=1024){
   // Keep GPU textures bounded even when the two residents share no garments.
   const maps=new Map();
   object.traverse(mesh=>{
     if(!mesh.isMesh||!mesh.material.map)return;
-    const map=mesh.material.map;
-    if(!maps.has(map))maps.set(map,new Set());
-    maps.get(map).add(mesh.material);
+    for(const prop of ['map','normalMap','roughnessMap','metalnessMap']){
+      const map=mesh.material[prop];if(!map)continue;
+      if(!maps.has(map))maps.set(map,[]);
+      maps.get(map).push([mesh.material,prop]);
+    }
   });
   for(const [map,materials] of maps){
     const image=map.image;
-    const f=Math.min(1,1024/Math.max(image.width,image.height));
+    const f=Math.min(1,limit/Math.max(image.width,image.height));
     if(f===1&&!copyTexturePixels)continue;
     const canvas=document.createElement('canvas');
     canvas.width=Math.round(image.width*f);canvas.height=Math.round(image.height*f);
@@ -52,7 +57,7 @@ async function textureSize(object){
     brush.imageSmoothingQuality='high';
     brush.drawImage(image,0,0,canvas.width,canvas.height);
     const texture=uploadedTexture(canvas,map);
-    for(const material of materials)material.map=texture;
+    for(const [material,prop] of materials)material[prop]=texture;
     image.close?.();
   }
 }
@@ -63,11 +68,20 @@ function get(name){
       try{data=await read(name);break;}catch(err){if(n)throw err;}
     }
     const {scene}=await loader.parseAsync(data,'');
-    await textureSize(scene);
+    await textureSize(scene,name.startsWith('look-')?1536:1024);
     scene.traverse(mesh=>{
       if(!mesh.isMesh)return;
       const m=mesh.material;
       mesh.frustumCulled=false;
+      if(name.startsWith('look-')||name.startsWith('prop-')){
+        m.side=THREE.DoubleSide;m.roughness=.91;m.metalness=m.metalnessMap?.37:.01;
+        if(m.map)m.map.anisotropy=4;
+        if(name.startsWith('look-')){
+          m.normalScale.multiplyScalar(.73);
+          m.color.multiplyScalar(1.26);
+        }
+        return;
+      }
       mesh.material=new THREE.MeshBasicMaterial({map:m.map,color:m.color,side:THREE.DoubleSide,toneMapped:false});
       m.dispose();
     });
@@ -101,7 +115,7 @@ function resolve(look){
   const a=look.avatar||0, g=look.garments;
   const id=a%2?'xuan':'chao', f=look.features?.face??a;
   const source=f%2?'xuan':'chao';
-  const hairIndex=look.features?.hair??a;
+  const hairIndex=look.features?.hair??window.HomeWardrobe?.suggestedHair?.(g)??a;
   const hair=hairIndex%2?'bob':'crop';
   const hat=g.hat==='default'?(['none','none','bucket','none','none','beret'][a]):
     ({'straw':'bucket','moss-beret':'beret','berry-bonnet':'beanie','star-cap':'beanie','honey-wool':'beanie','snow-knit':'beanie','lilac-beret':'beret','cherry-beret':'beret','vanilla-wool':'beanie','tea-beret':'beret'}[g.hat]||'none');
@@ -110,19 +124,20 @@ function resolve(look){
       ||['sky','oat','oat','violet','honey','mint'][a];
   const single=g.dress && g.dress!=='default';
   const separate=!single&&['plum-pleats','check-skirt','sea-pleats'].includes(g.bottom);
-  const skirt=separate||(single?g.dress!=='indigo-overalls':g.bottom==='default'&&a===1&&g.top==='default');
+  const studio=single&&patternFor(g.dress);
+  const skirt=studio?studio.skirt:separate||(single?g.dress!=='indigo-overalls':g.bottom==='default'&&a===1&&g.top==='default');
   const shirtOnly=single||skirt&&!separate||g.top===null||['navy-sailor','lagoon-sailor'].includes(g.top);
   const shoe=g.shoes==='default'?(a%2?'mary-jane':'sneaker'):
     g.shoes===null?null:['berry-maryjanes','caramel-boots','blush-steps','cocoa-shoes'].includes(g.shoes)?'mary-jane':'sneaker';
   const outer=!shirtOnly && ({'honey-hoodie':'honey','pine-varsity':'varsity','night-varsity':'varsity','peach-hoodie':'honey','sage-varsity':'varsity','berry-varsity':'varsity'}[g.top]||null);
-  const worn=[...(outer?[]:['shirt']),...(!shirtOnly?['knit']:[]),skirt?'pinafore':'pants','sock',...(shoe?[shoe]:[])];
-  return {id,hat,hair,clip,outer,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
+  const worn=studio?['sock',...(shoe?[shoe]:[])]:[...(outer?[]:['shirt']),...(!shirtOnly?['knit']:[]),skirt?'pinafore':'pants','sock',...(shoe?[shoe]:[])];
+  return {id,studio,hat,hair,clip,outer,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
     hairIndex,shoe,g,skirt,separate,single,bottom:g.bottom};
 }
 function tint(node,rgb){
   if(rgb)node?.traverse(m=>{if(m.isMesh)m.material.color.setRGB(...rgb);});
 }
-let sheets,engine,scene,camera,surface,sun,rim,sky,unavailable=false;
+let sheets,engine,scene,camera,surface,sun,rim,sky,props,unavailable=false;
 const moonlight=[0xaccbff,0x91ceff,0xa5caff].map(value=>new THREE.Color(value));
 const lamplight=[0xffba87,0xffb973,0xffddb3].map(value=>new THREE.Color(value));
 function init(){
@@ -131,6 +146,11 @@ function init(){
   surface.className='home-webgl';
   engine=new THREE.WebGLRenderer({canvas:surface,alpha:true,antialias:true,powerPreference:'low-power'});
   engine.setClearColor(0,0);
+  props=createFurnishings(engine,async name=>{
+    const source=await get(name);
+    // Prop templates are owned and released by the furniture cache.
+    assets.delete(name);return source;
+  });
   scene=new THREE.Scene();
   sun=new THREE.DirectionalLight(0xfff4e4,1.11);
   sun.position.set(-1.65,3.5,4);
@@ -145,25 +165,26 @@ function init(){
     window.dispatchEvent(new CustomEvent('home-renderer-lost'));
   });
   surface.addEventListener('webglcontextrestored',()=>{
-    unavailable=false;
+    unavailable=false;props.clear();
     for(const e of cache.values())e.frame='';
     window.dispatchEvent(new CustomEvent('home-renderer-restored'));
   });
 }
 
 async function assemble(look){
-  const {id,hat,hair,hairIndex,clip,outer,worn,color,eye,source,g,single,separate,skirt}=resolve(look);
-  const [rig,base,wig,cap,pin,pouch,...layers]=await Promise.all([
-    get(id+'-rig-body'),get(id+'-base'),get(hair==='crop'?'tuft':'bob'),
+  const {id,studio,hat,hair,hairIndex,clip,outer,worn,color,eye,source,g,single,separate,skirt}=resolve(look);
+  const [rig,base,wig,cap,pin,pouch,suit,...layers]=await Promise.all([
+    get(id+'-rig-body'),get(id+'-base'),get(hairIndex>=6?'hair-'+hairIndex:hair==='crop'?'tuft':'bob'),
     hat==='none'?null:get(id+'-'+hat),['lavender','cherry-pin','wheat-scarf','acorn-bag'].includes(clip)?get('flower'):null,
     ['plush-bag','mocha-bag'].includes(clip)?get('teddy'):null,
+    studio?get('look-'+g.dress):null,
     ...worn.map(s=>get(s==='knit'?(outer||'knit-chao'):s==='pinafore'&&separate?'plaid':s))
   ]);
   const root=new THREE.Group(),head=new THREE.Group(),body=cloneRig(rig);
   const knitFit={...outfit[id]};
   if(outer)knitFit.fitted=knitFit[outer];
   if(separate)knitFit.pinafore=knitFit.plaid;
-  const role={id,root,body,head,outer,knitFit,g,single,separate,color,features:{eyes:eye,mouth:eye}};
+  const role={id,studio,root,body,head,outer,knitFit,g,single,separate,color,features:{eyes:eye,mouth:eye}};
   const scale=id==='chao'?.238:.236;
   const f=fit[id];
   body.rotation.y=f.yaw;
@@ -181,13 +202,16 @@ async function assemble(look){
   head.add(form);root.add(body,head);
   role.face=applyFace(form,sheets,{id,noseY:.271,skin:0xffdfc9,softness:.731,nose:.25,blush:.432,
     selected:{eyes:eye,brows:source,mouth:eye},...features[id]});
-  role.face.setHair(hair);
+  role.face.setHair(hair,hairIndex);
   const raised=id==='chao'&&hair==='crop'&&!cap;
   const pose=raised?[...chaoCrop]:[...hairFits[hair]];
   if(cap){pose[4]*=.96;pose[5]*=.95;}
-  const locks=mount(wig,pose);
-  if(hair==='crop'&&!cap)locks.rotation.z=-.02;
-  head.add(applyHair(locks,hair,hat,hairIndex));
+  if(hairIndex>=6)styleHair(role,hairIndex,hat,wig,mount);
+  else{
+    const locks=mount(wig,pose);
+    if(hair==='crop'&&!cap)locks.rotation.z=-.02;
+    head.add(applyHair(locks,hair,hat,hairIndex));
+  }
   let ornament;
   if(cap){
     const hatModel=cap.clone();
@@ -232,6 +256,7 @@ async function assemble(look){
     addLayer(role,item,layers[i]);role.worn.add(item);
     attachGarment(role,item);
   });
+  if(studio){tailor(role,suit,studio);attachGarment(role,'studio');}
   dress(role,'fitted',false);
   if(separate)role.extra.value.y=.25;
   tint(role.layers.pants,single?[.25,.38,.67]:g.bottom==='denim-shorts'?[.37,.69,1.22]:g.bottom==='petal-pants'?[1.23,.71,.93]:g.bottom===null?[.92,.9,.98]:null);
@@ -242,7 +267,7 @@ async function assemble(look){
   if(look.isolate){
     const l=role.layers;
     const items={top:[l.knit||l.shirt],bottom:[l.pants||l.pinafore],
-      dress:[l.shirt,l.pinafore||l.pants],shoes:[l.sneaker||l['mary-jane']],
+      dress:studio?[l.studio]:[l.shirt,l.pinafore||l.pants],shoes:[l.sneaker||l['mary-jane']],
       hat:[ornament],accessory:[ornament]}[look.isolate];
     root.traverse(mesh=>{if(mesh.isMesh)mesh.visible=false;});
     for(const item of items)item.traverse(mesh=>{if(mesh.isMesh)mesh.visible=true;});
@@ -253,7 +278,10 @@ async function assemble(look){
 function release(role){
   if(!role)return;
   role.root.removeFromParent();
-  role.root.traverse(m=>{if(m.isMesh){m.material.dispose();m.skeleton?.dispose();}});
+  role.root.traverse(m=>{if(m.isMesh){
+    m.material.dispose();m.skeleton?.dispose();
+    if(m.userData.tailored)m.geometry.dispose();
+  }});
 }
 function ensure(slot,look){
   init();
@@ -283,16 +311,21 @@ function paint(ctx,slot,x,y,height,opts={}){
   const bucket=opts.detail?1024:height*ctx.getTransform().a>255?432:288;
   // The wardrobe keeps neutral daylight. Only the room and portrait pass
   // their lighting into this shared renderer. Quantize changes for the cache.
-  const moon=Math.round((opts.moon||0)*24)/24,warmth=Math.round((opts.warmth||0)*24)/24;
-  const key=[pose,Math.round(yaw/step),Math.round(phase*9),lean,Math.round(now/920),
-      now>0&&now%4700<124,bucket,moon,warmth].join('/');
+  // Leave enough warm fill on faces and cloth when the garden is fully in moonlight.
+  const moon=.72*Math.round((opts.moon||0)*24)/24,warmth=Math.round((opts.warmth||0)*24)/24;
+  const sit=opts.sit??Number(pose==='sit'),lie=opts.lie??Number(pose==='sleep');
+  const moving=[sit,lie,opts.fold,opts.heart,opts.reply,opts.pace,opts.gaze,opts.reach,opts.swing].map(v=>Math.round((v||0)*100));
+  const key=[pose,Math.round(yaw/step),Math.round(phase*18),Math.round(lean*100),Math.round(now/296),
+      now>0&&now%4700<124,bucket,moon,warmth,opts.hand,...moving].join('/');
   const output=record.canvas;
   const nominal=role.id==='chao'?.834:.786;
-  const center=pose==='sit'?.179:pose==='sleep'?.002:.404;
+  // The crop and view elevation follow the same continuous joint blend as
+  // the body; a discrete camera switch here would reintroduce a one-frame pop.
+  const center=.404-.225*sit-.402*lie;
   if(record.frame!==key){
     if(surface.width!==bucket)engine.setSize(bucket,bucket,false);
-    move(role,pose,phase,yaw,lean,now);
-    camera.position.set(0,center+(pose==='sleep'?2.42:pose==='sit'?1.38:.62),5);
+    move(role,pose,phase,yaw,lean,now,opts);
+    camera.position.set(0,center+.62+.76*sit+1.8*lie,5);
     camera.lookAt(0,center,0);
     sun.color.setHex(0xfff4e4).lerp(moonlight[0],moon).lerp(lamplight[0],warmth);
     rim.color.setHex(0xf0f3ff).lerp(moonlight[1],moon).lerp(lamplight[1],warmth);
@@ -326,7 +359,11 @@ function paint(ctx,slot,x,y,height,opts={}){
   ctx.drawImage(output,x-side/2,y-side*(.5+center/1.16),side,side);
   return true;
 }
-window.HomeResidents={ensure,drop,paint,stats:()=>Array.from(cache,([slot,r])=>({
+window.HomeResidents={ensure,drop,paint,
+  prop(id,options){init();return unavailable?null:props.picture(id,window.HeartGeometry.pieces[id],options);},
+  prepareProp(id){init();return props.prepare(id,window.HeartGeometry.pieces[id]);},
+  propStats:()=>props?.status(),
+  stats:()=>Array.from(cache,([slot,r])=>({
   slot,meshes:r.role?.root.children.length||0,triangles:r.triangles,pose:r.pose,rig:!!r.role?.bones,
   ready:!!r.role&& !unavailable
 }))};

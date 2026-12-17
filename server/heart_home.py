@@ -1,4 +1,5 @@
-from home_geometry import placements, first_regression
+from home_geometry import CATALOG, PIECES, placements, first_regression
+from heart_records import PairRecords
 
 import hashlib
 import json
@@ -22,12 +23,15 @@ LEGACY_GARMENTS = {
     "shoes": ("cream-slippers", "caramel-boots", "sage-wellies", "berry-maryjanes"),
     "accessory": ("wheat-scarf", "acorn-bag", "cherry-pin", "lavender"),
 }
+STUDIO_WEAR = ("academym", "academyf", "weekendm", "weekendf",
+               "motom", "motof", "harborm", "harborf", "coffeem", "coffeef")
+
 WARDROBE = {
     "hat": LEGACY_GARMENTS["hat"] + ("honey-wool", "snow-knit", "cherry-beret", "lilac-beret", "vanilla-wool", "tea-beret"),
     "top": LEGACY_GARMENTS["top"] + ("navy-sailor", "pine-varsity", "honey-hoodie", "cherry-knit", "lilac-cable", "apricot-knit",
                                    "night-varsity", "peach-hoodie", "sage-varsity", "berry-varsity", "lagoon-sailor"),
     "bottom": ("linen-trousers", "plum-pleats", "denim-shorts", "check-skirt", "sea-pleats", "cocoa-cords", "ice-jeans", "petal-pants"),
-    "dress": ("daisy-dress", "indigo-overalls", "tartan-dress", "sky-dress", "berry-dress"),
+    "dress": ("daisy-dress", "indigo-overalls", "tartan-dress", "sky-dress", "berry-dress") + STUDIO_WEAR,
     "shoes": LEGACY_GARMENTS["shoes"] + ("varsity-canvas", "cocoa-shoes", "blush-steps", "everyday-sneaker"),
     "accessory": LEGACY_GARMENTS["accessory"] + ("plush-bag", "mocha-bag"),
 }
@@ -38,7 +42,7 @@ CHAO_ITEMS = frozenset((
     "mist-jacket", "cable-cardigan", "navy-sailor", "pine-varsity", "honey-hoodie", "apricot-knit", "night-varsity",
     "linen-trousers", "denim-shorts", "cocoa-cords", "ice-jeans", "indigo-overalls",
     "cream-slippers", "sage-wellies", "varsity-canvas", "everyday-sneaker", "acorn-bag", "mocha-bag",
-))
+)) | frozenset(STUDIO_WEAR[::2])
 PRE_SPLIT_ITEMS = frozenset(item for group in LEGACY_GARMENTS.values() for item in group) | {
     "linen-trousers", "plum-pleats", "denim-shorts", "daisy-dress", "indigo-overalls", None, "default",
 }
@@ -53,7 +57,8 @@ def validate_garments(garments):
 
 def validate_features(features):
     if not isinstance(features, dict) or set(features) != {"hair", "face"} or any(
-            value is not None and (type(value) is not int or not 0 <= value < 6) for value in features.values()):
+            value is not None and (type(value) is not int or not 0 <= value < (10 if name == "hair" else 6))
+            for name, value in features.items()):
         raise HomeError()
 
 
@@ -109,9 +114,8 @@ def read_garments(model, role, legacy=None):
     return result
 FRAME_ROOMS = {"living": "客厅", "bedroom": "卧室", "balcony": "花园"}
 FURNITURE = {
-    "seat": ("loveseat", "armchair", "bed", "daybed"),
-    "table": ("coffee", "dining", "desk", "range"),
-    "accent": ("lamp", "plant", "flowers", "bookcase"),
+    slot: tuple(name for name, profile in PIECES.items() if profile["slot"] == slot)
+    for slot in ("seat", "table", "accent")
 }
 DEFAULT_FURNITURE = {
     "bedroom": {"seat": ["bed", 1, 1], "table": ["desk", 2, 0], "accent": ["lamp", 0, 0]},
@@ -162,8 +166,9 @@ def utc_stamp():
 
 
 class LittleHomes:
-    def __init__(self, connect):
+    def __init__(self, connect, records=None):
         self.connect = connect
+        self.records = PairRecords(records)
         self.changed = Condition()
         self.seen = {}
         with closing(connect()) as db:
@@ -256,6 +261,8 @@ class LittleHomes:
             "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
             "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
             "decor": model.get("decor", {}),
+            "devices": model.get("devices", {}), "swings": model.get("swings", {}),
+            "records": self.records.catalog(db, room),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
             "layoutVersions": model.get("layoutVersions", {}), "supper": supper,
             "frame": frames["living"], "frames": frames,
@@ -278,6 +285,30 @@ class LittleHomes:
 
     @staticmethod
     def _scene_view(view, expanded):
+        if expanded == 3:
+            view["serverTime"] = round(time.time()*1000)
+        if expanded != 3:
+            # A pre-3.0 client draws every piece by local atlas index. Supply
+            # valid four-field substitutes, but keep the authoritative rows.
+            def legacy(piece, limit):
+                if not piece:
+                    return piece
+                name = piece[0]
+                return [PIECES[name].get("legacy", name), *piece[1:limit]]
+            view["decor"] = {r: {k: legacy(v, 4) for k, v in items.items()}
+                             for r, items in view["decor"].items()}
+            view["furniture"] = {r: {k: legacy(v, 3) for k, v in items.items()}
+                                 for r, items in view["furniture"].items()}
+            view["features"] = {k: ({**v, "hair": None} if (v.get("hair") or 0) >= 6 else v)
+                                for k, v in view["features"].items()}
+            view["garments"] = {k: ({**v, "dress": "default", "top": "default", "bottom": "default"}
+                                     if v["dress"] in STUDIO_WEAR else v)
+                                for k, v in view["garments"].items()}
+            view["lookbook"] = [look for look in view["lookbook"] if look["garments"]["dress"] not in STUDIO_WEAR
+                                and (look["features"].get("hair") or 0) < 6]
+            view.pop("devices", None)
+            view.pop("records", None)
+            view.pop("swings", None)
         fixtures = FIXTURES if expanded else LEGACY_FIXTURES
         view["fixtures"] = {key: finish for key, finish in view["fixtures"].items() if key in fixtures}
         if expanded:
@@ -428,7 +459,7 @@ class LittleHomes:
         return {"seat": (seat[0], 78 + seat[1]*113, 82 + seat[2]*102,
                          state.get("flips", {}).get(place, {}).get("seat", False))}
 
-    def _arrange(self, model, snapshot, body, place):
+    def _arrange(self, model, snapshot, body, place, expanded):
         if type(body.get("version")) is not int or body["version"] != snapshot["layoutVersions"].get(place, 0):
             raise HomeError("house_layout_changed")
         items = body.get("pieces")
@@ -441,10 +472,13 @@ class LittleHomes:
             item = items[key]
             if key not in FURNITURE and not re.fullmatch(r"extra(?:[0-9]|1[0-5])", key):
                 raise HomeError()
-            if (not isinstance(item, list) or len(item) != 4 or not isinstance(item[0], str)
+            if (not isinstance(item, list) or len(item) not in ((4, 5) if expanded == 3 else (4,)) or not isinstance(item[0], str)
                     or item[0] not in FURNITURE.get(key, all_ids) or type(item[3]) is not bool
                     or any(type(p) is not int or not 22 <= p <= 378 for p in item[1:3])):
                 raise HomeError()
+            if len(item) == 5 and (type(item[4]) is not int or
+                                    abs(item[4]) > PIECES[item[0]].get("rotateLimit", CATALOG["rotateLimit"])):
+                raise HomeError("house_geometry_angle")
             if key in legacy:
                 x,y = item[1:3]
                 cells = ((col,row) for col in range(3) for row in range(3) if (col,row) not in occupied)
@@ -460,7 +494,9 @@ class LittleHomes:
     def change(self, member, body, expanded=False):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "outfit", "lookbook", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug"):
+        if kind not in ("move", "light", "furnish", "avatar", "outfit", "lookbook", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug", "device"):
+            raise HomeError()
+        if kind == "device" and (expanded != 3 or place not in ROOMS):
             raise HomeError()
         if kind == "rug" and (not expanded or place not in ROOMS or body.get("style") not in RUG_STYLES
                               or body.get("previous") not in RUG_STYLES):
@@ -540,6 +576,9 @@ class LittleHomes:
                 look = body["look"] if kind == "lookbook" else {
                     "avatar": body["bodyAvatar"], "features": body["features"], "garments": body["garments"]}
                 validate_closet(body["closet"], role, snapshot, look)
+                if expanded != 3 and (look["garments"].get("dress") in STUDIO_WEAR
+                                      or (look["features"].get("hair") or 0) >= 6):
+                    raise HomeError()
                 # In a new web-only pair, freeze the same identity used to
                 # display the first saved wardrobe before another device joins.
                 model.setdefault("boyRole", snapshot["boyRole"])
@@ -549,8 +588,19 @@ class LittleHomes:
                 if any(item not in PRE_SPLIT_ITEMS and item != snapshot["garments"][role][slot]
                        for slot, item in body["garments"].items()):
                     raise HomeError()
+            if kind == "outfit" and "closet" not in body:
+                hair = body.get("features", {}).get("hair")
+                if hair is not None and hair >= 6 and hair != snapshot["features"].get(role, {}).get("hair"):
+                    raise HomeError()
             old_seats = self._seats(snapshot, place) if kind in ("layout", "furnish", "arrange") else {}
             old_layout = placements(snapshot, place, DEFAULT_FURNITURE) if kind in ("layout","furnish","arrange") else None
+            if expanded != 3 and old_layout is not None and any(
+                    "legacy" in PIECES[row[0]] or len(row) > 4 for row in old_layout.values()):
+                raise HomeError("house_layout_changed")
+            if expanded != 3 and kind == "outfit" and (
+                    snapshot["garments"][role]["dress"] in STUDIO_WEAR
+                    or (snapshot["features"].get(role, {}).get("hair") or 0) >= 6):
+                raise HomeError()
             mutated = False
             if kind in ("move", "walk"):
                 previous = model["positions"][role]
@@ -574,17 +624,42 @@ class LittleHomes:
                         key = body["seat"]
                         seat = self._seats(snapshot, place).get(key) if isinstance(key, str) else None
                         if (not seat or body.get("version") != snapshot["layoutVersions"].get(place, 0)
-                                or body["pose"] != ("sleep" if seat[0] in ("bed", "daybed") else "sit")):
+                                or body["pose"] != PIECES[seat[0]]["action"]):
                             raise HomeError("house_seat_changed")
                         other = "2" if role == "1" else "1"
-                        if (seat[0] == "armchair" and model["positions"].get(other) == place
+                        if (len(PIECES[seat[0]]["seats"]) == 1 and model["positions"].get(other) == place
                                 and actors.get(other, {}).get("seat") == key):
                             raise HomeError("house_seat_taken")
                         actors[role]["seat"] = key
                 else:
                     actors.pop(role, None)
             elif kind == "arrange":
-                self._arrange(model, snapshot, body, place)
+                self._arrange(model, snapshot, body, place, expanded)
+            elif kind == "device":
+                # Validate against the actual piece and its layout revision.
+                # A delayed tap must never turn on a replacement in that slot.
+                slot, item = body.get("slot"), body.get("item")
+                entries = placements(snapshot, place, DEFAULT_FURNITURE)
+                if (model["positions"][role] != place or not isinstance(slot, str)
+                        or type(body.get("version")) is not int or body["version"] != snapshot["layoutVersions"].get(place, 0)
+                        or slot not in entries or entries[slot][0] != item):
+                    raise HomeError("house_device_changed")
+                devices = model.setdefault("devices", {}).setdefault(place, {})
+                current = devices.get(slot, {})
+                if type(body.get("serial")) is not int or body["serial"] != current.get("serial", 0):
+                    raise HomeError("house_device_changed")
+                if type(body.get("on")) is not bool or item not in ("workstation", "hearth", "gramophone"):
+                    raise HomeError()
+                state = {"on": body["on"], "item": item, "serial": body["serial"] + 1,
+                         "by": role, "at": round(time.time()*1000)}
+                if item == "gramophone":
+                    track, cursor = body.get("track"), body.get("cursor")
+                    tracks = snapshot["records"]
+                    if (type(track) is not int or not 0 <= track < len(tracks)
+                            or type(cursor) is not int or not 0 <= cursor < tracks[track]["ms"]):
+                        raise HomeError()
+                    state.update(track=track, cursor=cursor)
+                devices[slot] = state
             elif kind == "rug":
                 # A retry of the winning style is a no-op even when its previous style is stale.
                 current = snapshot["rugs"][place]
@@ -728,7 +803,19 @@ class LittleHomes:
                     elif key in decor:
                         decor[key][3] = flipped
             if kind in ("layout", "furnish", "arrange"):
-                violation = first_regression(place, old_layout, placements(model, place, DEFAULT_FURNITURE))
+                current_layout = placements(model, place, DEFAULT_FURNITURE)
+                for slot, item in current_layout.items():
+                    spec = PIECES[item[0]]
+                    if (place not in spec["rooms"] and (expanded == 3 or "legacy" in spec)
+                            and old_layout.get(slot, [None])[0] != item[0]):
+                        raise HomeError("house_geometry_room")
+                    if expanded != 3 and "legacy" in spec:
+                        raise HomeError()
+                active = model.get("devices", {}).get(place, {})
+                for slot in list(active):
+                    if current_layout.get(slot, [None])[0] != active[slot]["item"]:
+                        del active[slot]
+                violation = first_regression(place, old_layout, current_layout)
                 if violation:
                     raise HomeError("house_geometry_" + violation)
                 new_seats = self._seats(model, place)
@@ -740,6 +827,22 @@ class LittleHomes:
                     if changed:
                         actor.pop("seat", None)
                         actor["pose"] = "idle"
+            # Keep a separate start time for every occupied swing so a second
+            # person sitting down does not restart the pendulum for the first.
+            if kind in ("move", "walk", "arrange", "furnish", "layout"):
+                active_swings = {}
+                for member_role, actor in model.get("actors", {}).items():
+                    if actor.get("pose") != "sit" or "seat" not in actor:
+                        continue
+                    room_id = model["positions"].get(member_role)
+                    seat = actor["seat"]
+                    if room_id and self._seats(model, room_id).get(seat, (None,))[0] == "swing":
+                        start = model.get("swings", {}).get(room_id, {}).get(seat)
+                        active_swings.setdefault(room_id, {})[seat] = start or round(time.time()*1000)
+                if active_swings:
+                    model["swings"] = active_swings
+                else:
+                    model.pop("swings", None)
             updated = json.dumps(model, sort_keys=True)
             if mutated or before != updated:
                 events = {"water": "给院子浇了水",

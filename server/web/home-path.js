@@ -5,7 +5,17 @@ window.HeartFloor = (() => {
   const size = 16;
   const grid = value => Math.max(0, Math.min(size - 1, Math.floor(value * 4)));
   const center = cell => (cell + 0.5) / 4;
-  const footprint = id => window.HeartGeometry.pieces[id].foot.map(v=>v/100);
+  const dimensions=(id,angle=0)=>{
+    const [x,y]=window.HeartGeometry.pieces[id].foot;
+    const a=angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    return [Math.ceil(Math.hypot(x*c,y*s)-1e-8),Math.ceil(Math.hypot(y*c,x*s)-1e-8)];
+  };
+  const footprint=(id,angle)=>dimensions(id,angle).map(v=>v/100);
+  const approach=(id,flip,angle=0,offset=0)=>{
+    const [shift,dy]=window.HeartGeometry.pieces[id].approach;
+    const dx=(shift+offset)*(flip?-1:1),a=angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
+    return [dx*c+dy*s,dy*c-dx*s];
+  };
   // The bitsets are shipped with the art. Reading a local WebP back from a
   // canvas is restricted by file-origin WebViews, even after successful decode.
   const silhouettes = window.HeartGeometry?.hitMasks;
@@ -109,7 +119,7 @@ window.HeartFloor = (() => {
     const rules=window.HeartGeometry, issues=new Map(), obstacles=[];
     const record=(key,n)=>{if(n>0)issues.set(key,n);};
     for(const key of Object.keys(items).sort()){
-      const [id,x,y]=items[key],[rx,ry]=rules.pieces[id].foot;
+      const [id,x,y,,angle]=items[key],[rx,ry]=dimensions(id,angle);
       record('edge/'+key,Math.max(rx-x,ry-y,x+rx-400,y+ry-400));
       for(const [other,ox,oy,sx,sy] of obstacles)
         record('overlap/'+other+'/'+key,Math.max(0,rx+sx-Math.abs(x-ox))*Math.max(0,ry+sy-Math.abs(y-oy)));
@@ -134,10 +144,10 @@ window.HeartFloor = (() => {
     reach('spawn',337.5,312.5,18);
     for(const [to,xy] of Object.entries(rules.doors[place]))reach(to,...xy,62);
     rules.fixed[place].forEach((xy,n)=>reach('fixed-'+n,...xy,78));
-    for(const [key,[id,x,y,flip]] of Object.entries(items)){
-      const [dx,dy]=rules.pieces[id].approach;reach(key,x+(flip?-dx:dx),y+dy,40);
+    for(const [key,[id,x,y,flip,angle]] of Object.entries(items)){
+      const [dx,dy]=approach(id,flip,angle);reach(key,x+dx,y+dy,40);
     }
     return issues;
   }
-  return {footprint,route,center,grid,layoutIssues,hitPiece,landing};
+  return {footprint,approach,route,center,grid,layoutIssues,hitPiece,landing};
 })();

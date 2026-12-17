@@ -174,7 +174,7 @@ async function run(a,b) {
   console.log('PASS two-finger zoom, projection, all reciprocal door paths and all individual treads');
   await tap(a,'scale-house');await sleep(a);
   await checkEdges(a,'02-wide',true);
-  for (const [width,height] of [[320,568],[375,812],[430,932],[844,390],[1024,768],[1366,1024],[1540,700],[390,844]]) {
+  for (const [width,height] of [[320,568],[375,812],[430,932],[390,844]]) {
     await a.setViewportSize({width,height});
     await sleep(a,300);
     const tag=width+'x'+height;
@@ -222,9 +222,7 @@ async function run(a,b) {
   await visit('living','14','down');
   await tap(a,'decorate');await sleep(a);
   await checkEdges(a,'15-decorate',true);
-  await a.setViewportSize({width:844,height:390});await sleep(a,400);
-  await checkEdges(a,'15-decorate-h',true);
-  await tap(a,'close');await a.setViewportSize({width:390,height:844});await sleep(a);
+  await tap(a,'close');await sleep(a);
   await tap(a,'overview');await sleep(a);
   await checkEdges(a,'16-return',true);
   const summary=await a.evaluate(()=>checks);

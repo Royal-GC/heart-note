@@ -8,7 +8,7 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
 (async()=>{
   const browser=await chromium.launch({channel:'chromium',headless:true});
   try{
-    const page=await browser.newPage();
+    const page=await browser.newPage({viewport:{width:393,height:852}});
     const errors=[];
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'home.html');

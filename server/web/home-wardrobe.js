@@ -2,6 +2,15 @@
 
 // Preserve the shared outfit protocol. Model code loads only when Home opens.
 window.HomeWardrobe=(()=>{
+  const pairs=[
+    ['榛果与铃兰',['academym','榛果学院',6,'everyday-sneaker'],['academyf','铃兰学院',7,'cocoa-shoes']],
+    ['樱桃周末',['weekendm','海盐单车',8,'cream-slippers'],['weekendf','樱桃周末',9,'blush-steps']],
+    ['橘子球场',['motom','赛道蓝调',6,'varsity-canvas'],['motof','橘子网球',9,'caramel-boots']],
+    ['柠檬海风',['harborm','薄荷海风',6,'cream-slippers'],['harborf','柠檬汽水',7,'blush-steps']],
+    ['午后咖啡',['coffeem','榛子拿铁',8,'everyday-sneaker'],['coffeef','蓝莓摩卡',9,'cocoa-shoes']],
+  ];
+  const designs=pairs.flatMap(([,m,f])=>[m,f]);
+  const studio=designs.map(([key])=>key);
   const catalog = {
     hat: [['straw','奶油渔夫帽'],['moss-beret','松绿贝雷帽'],['berry-bonnet','莓粉针织帽'],['star-cap','夜蓝针织帽'],
       ['honey-wool','蜂蜜针织帽'],['snow-knit','初雪针织帽'],['cherry-beret','樱桃贝雷帽'],['lilac-beret','丁香贝雷帽'],
@@ -12,7 +21,8 @@ window.HomeWardrobe=(()=>{
     bottom: [['linen-trousers','亚麻长裤'],['plum-pleats','梅紫格裙'],['denim-shorts','靛蓝卷边裤'],
       ['check-skirt','红茶格裙'],['sea-pleats','海盐格裙'],['cocoa-cords','可可灯芯绒'],['ice-jeans','水洗牛仔裤'],['petal-pants','藕粉卷边裤']],
     dress: [['daisy-dress','雏菊背带裙'],['indigo-overalls','白衫蓝裤'],
-      ['tartan-dress','森林格裙'],['sky-dress','晴空水玉裙'],['berry-dress','草莓蛋糕裙']],
+      ['tartan-dress','森林格裙'],['sky-dress','晴空水玉裙'],['berry-dress','草莓蛋糕裙'],
+      ...designs.map(([key,name])=>[key,name])],
     shoes: [['cream-slippers','奶油帆布鞋'],['caramel-boots','焦糖皮鞋'],['sage-wellies','青色帆布鞋'],['berry-maryjanes','莓紫皮鞋'],
       ['varsity-canvas','海军帆布鞋'],['cocoa-shoes','栗棕小皮鞋'],['blush-steps','蜜桃小皮鞋'],['everyday-sneaker','日常帆布鞋']],
     accessory: [['wheat-scarf','麦黄小花'],['acorn-bag','花朵胸针'],['cherry-pin','奶油小花'],['lavender','淡紫小花'],
@@ -24,6 +34,7 @@ window.HomeWardrobe=(()=>{
   const chaoItems=new Set([
     'straw','moss-beret','star-cap','honey-wool','snow-knit',
     'mist-jacket','cable-cardigan','navy-sailor','pine-varsity','honey-hoodie','apricot-knit','night-varsity',
+    ...pairs.map(([,m])=>m[0]),
     'linen-trousers','denim-shorts','cocoa-cords','ice-jeans','indigo-overalls',
     'cream-slippers','sage-wellies','varsity-canvas','everyday-sneaker','acorn-bag','mocha-bag'
   ]);
@@ -31,6 +42,14 @@ window.HomeWardrobe=(()=>{
   const sideFor=(model,role=model.role)=>role===model.boyRole?0:1;
   const racks=[0,1].map(side=>Object.fromEntries(Object.entries(catalog)
     .map(([slot,items])=>[slot,items.filter(([id])=>sideOf(id)===side)])));
+  const hairNames=['墨色短发','栗色短卷','茶色短发','蜂蜜波波','蓝黑短发','红棕短卷',
+    '焦糖侧分','茉莉长卷发','栗子碎卷','铃铛双长辫'];
+  // A hand-picked hairstyle always wins. With “随造型” the suggested hair is
+  // derived at render time, so trying on a set cannot overwrite a saved choice.
+  function suggestedHair(g){
+    const item=g.dress&&g.dress!=='default'?g.dress:g.top;
+    return designs.find(([key])=>key===item)?.[2];
+  }
   const sets = [
     ['松林来信',['moss-beret','pine-varsity','cocoa-cords',null,'everyday-sneaker',null],
       ['tea-beret','sage-varsity','check-skirt',null,'cocoa-shoes',null]],
@@ -48,6 +67,8 @@ window.HomeWardrobe=(()=>{
       [null,null,'petal-pants','tartan-dress','cocoa-shoes','plush-bag']],
     ['夜航星星',['star-cap','night-varsity','ice-jeans',null,'varsity-canvas','mocha-bag'],
       [null,'berry-varsity','sea-pleats',null,'berry-maryjanes','lavender']],
+    ...pairs.map(([title,m,f])=>[title,[null,null,'linen-trousers',m[0],m[3],null],
+      [null,null,'petal-pants',f[0],f[3],null]]),
   ];
   const forSet=(index,avatar)=>Object.fromEntries(Object.keys(catalog).map((slot,i)=>[slot,sets[index][1+avatar%2][i]]));
   const normalize=look=>({avatar:look.avatar,garments:{...defaults(),...look.garments},features:{...features(),...look.features}});
@@ -120,12 +141,12 @@ window.HomeWardrobe=(()=>{
   }
   const tiles=[
     ...sets.flatMap((_,i)=>['set-'+i+'-0','set-'+i+'-1']),
-    ...['base','hair','face'].flatMap(slot=>Array.from({length:6},(_,i)=>slot+'-'+i)),
+    ...['base','hair','face'].flatMap(slot=>Array.from({length:slot==='hair'?hairNames.length:6},(_,i)=>slot+'-'+i)),
     ...Object.values(catalog).flat().map(([id])=>id),
   ];
   // The generator and every thumbnail must use the same grid, including the
   // last partial row. The order of the legacy catalog above stays unchanged.
   const columns=10;
   const atlas={columns,rows:Math.ceil(tiles.length/columns),cell:152};
-  return {catalog,sideFor,sideOf,racks,matchTheme,labels,poses,resolve,project,defaults,features,load,sets,forSet,normalize,equal,description,tiles,atlas,wornPieces};
+  return {studio,catalog,hairNames,suggestedHair,sideFor,sideOf,racks,matchTheme,labels,poses,resolve,project,defaults,features,load,sets,forSet,normalize,equal,description,tiles,atlas,wornPieces};
 })();

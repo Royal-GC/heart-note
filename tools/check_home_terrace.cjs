@@ -11,12 +11,12 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
   const browser = await chromium.launch({ channel: 'chromium', headless: true });
   try {
     await fs.mkdir(out, { recursive: true });
-    const page = await browser.newPage();
+    const page = await browser.newPage({viewport:{width:393,height:852}});
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(base + 'home.html');
     const result = await page.evaluate(async () => {
-      const s = HeartScenes, files = [...Object.values(s.artNames), 'garden-view', 'living-view', 'leaves'];
+      const s = HeartScenes, files = [...Object.values(s.artNames), 'garden-view', 'living-view', 'leaves', 'loft'];
       const art = Object.fromEntries(await Promise.all(files.map(async name => {
         const image = new Image();
         image.src = 'home-' + name + '.webp';
@@ -36,13 +36,14 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
       const stats = [];
       for (let offset = 0; offset <= 1000; offset++) {
         const pose = s.standing({gate, offset});
-        if (pose.x > 800 && pose.x < 884) throw Error('hidden saved stop ' + offset);
+        if (pose.x > 667 && pose.x < 834) throw Error('hidden saved stop ' + offset);
       }
       let frames = 0, peak = 0, worst = 0;
       function render(ctx, mode, finish, crossing) {
         const model = {fixtures: {[gate]: finish}}, house = art[s.artNames[s.baseLight(mode)]];
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(house, 0, 0, s.width, s.height);
+        s.upstairs(ctx, art.loft, mode);
         s.sunlight(ctx, mode);
         s.fixtures(ctx, model, crossing, house, views, mode, art.leaves);
         s.foreground(ctx, house, crossing, model);
@@ -57,7 +58,7 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
         render(w, mode, 'oak', [{gate, open: 1}]);
         q.drawImage(wide, row % 2 * 792, Math.floor(row / 2) * 405, 792, 405);
         for (const finish of ['oak', 'cream', 'sage']) {
-          c.setTransform(2, 0, 0, 2, -1550, -278);
+          c.setTransform(2, 0, 0, 2, -1490, -278);
           const sample = crossings => {
             render(c, mode, finish, crossings);
             frames++;

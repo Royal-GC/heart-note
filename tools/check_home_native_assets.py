@@ -45,7 +45,7 @@ photos = native.split('let photoAssets: Set<String> = [', 1)[1].split(']', 1)[0]
 assert 'NativeGame.photoAssets.contains(name)' in native
 assert {'home-'+x+'.webp' for x in re.findall('"([a-z0-9-]+)"', photos)} == {
     'home-manor.webp', 'home-manor-sunset.webp', 'home-manor-night.webp',
-    'home-garden-view.webp', 'home-living-view.webp', 'home-leaves.webp'} <= ios_files
+    'home-garden-view.webp', 'home-living-view.webp', 'home-leaves.webp', 'home-loft.webp'} <= ios_files
 
 for page in ['index.html', 'home.html']:
     parsed = Entry()
@@ -75,6 +75,7 @@ for filename in sys.argv[1:]:
         assert not any(chr(92) in entry.orig_filename for entry in package.infolist()), filename
         bundled = {n[len(prefix):] for n in package.namelist() if n.startswith(prefix) and not n.endswith('/')}
         assert bundled == ios_files, (filename, bundled ^ ios_files)
+        assert not any(n.lower().endswith(('.mp3', '.m4a', '.flac')) for n in package.namelist())
         for name in inventory:
             assert package.read(prefix + name) == (web / name).read_bytes(), name
     print('Package matches the source byte for byte:', Path(filename).name)

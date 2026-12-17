@@ -67,7 +67,7 @@ async function check(){
       const camera=()=>p.locator('.wardrobe-preview canvas').evaluate(c=>[c.dataset.scale,c.dataset.focus]);
       // The native tab strip and the status area leave less room than a
       // full-screen browser. Check the painted silhouettes against both bars.
-      for(const [width,height,inset=0] of [[393,763],[393,763,59],[402,781,62],[393,852],[320,568],[320,920],[568,320],[667,375],[844,390],[1024,768]]){
+      for(const [width,height,inset=0] of [[393,763],[393,763,59],[402,781,62],[393,852],[320,568],[320,920]]){
         await cdp.send('Emulation.setSafeAreaInsetsOverride',{insets:{top:inset}});
         await p.setViewportSize({width,height});
         await p.waitForFunction(()=>{

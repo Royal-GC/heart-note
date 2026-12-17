@@ -155,7 +155,7 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
     console.log('PASS four shortcuts and synchronized movement',trace.length);
     const native=(height,keyboard)=>p.evaluate(detail=>window.dispatchEvent(new CustomEvent('heart-note-native-layout',{detail})),{height,keyboard});
     await resize(844);
-    for(const h of [699,510,433,381,541,844]){
+    for(const h of [699,510,433,400,541,844]){
       await native(h,h<800);await pinned('native resize '+h);
     }
     assert.deepEqual(errors,[]);

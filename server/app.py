@@ -508,7 +508,7 @@ class Store:
                 "CREATE INDEX IF NOT EXISTS chat_by_sender_seq ON messages(room_id, sender_id, seq) "
                 "WHERE kind NOT IN ('voice', 'retracted')"
             )
-        self.home = LittleHomes(self.connect)
+        self.home = LittleHomes(self.connect, Path(path).parent / "records")
 
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
@@ -1333,7 +1333,7 @@ class Handler(BaseHTTPRequestHandler):
             if exc.current is not None:
                 result["current"] = exc.current
             conflicts = {"house_cell_occupied", "house_layout_changed", "house_rug_changed", "house_kitchen_busy",
-                         "house_flowers_wait", "house_seat_taken", "house_seat_changed"}
+                         "house_flowers_wait", "house_seat_taken", "house_seat_changed", "house_device_changed"}
             self.send_json(409 if code in conflicts else 400, result)
         except ValueError:
             self.send_json(400, {"error": "invalid_request"})
@@ -1389,12 +1389,23 @@ class Handler(BaseHTTPRequestHandler):
             if self.command == "POST":
                 return store.update_location(member, self.read_json())
             raise ApiError(405, "method_not_allowed")
+        if path.startswith("/home/records/"):
+            member = self.member()
+            if self.command != "GET":
+                raise ApiError(405, "method_not_allowed")
+            track = re.fullmatch(r"/home/records/(0|[1-9][0-9]?)", path)
+            if not track or route.query:
+                raise ApiError(404, "not_found")
+            audio = store.home.records.audio(store.connect, member, int(track[1]))
+            if not audio:
+                raise ApiError(404, "not_found")
+            return AttachmentPayload("audio/mpeg", audio)
         if path == "/home/notes" and self.command == "GET":
             query = parse_qs(route.query, max_num_fields=2)
             return store.home.notes(self.member(), self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))
         if path == "/home":
             query = parse_qs(route.query, keep_blank_values=True, max_num_fields=4)
-            expanded = query.get("scene") == ["2"]
+            expanded = 3 if query.get("scene") == ["3"] else query.get("scene") == ["2"]
             if self.command == "GET":
                 return store.home.get(self.member(), query.get("live") == ["1"],
                                       self.query_integer(query, "after", -1, SQLITE_MAX_INTEGER),

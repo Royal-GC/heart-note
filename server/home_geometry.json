@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "doors": {
     "living": {
       "bedroom": [
@@ -81,6 +81,10 @@
   },
   "pieces": {
     "loveseat": {
+      "name": "雾蓝沙发",
+      "tile": 0,
+      "slot": "seat",
+      "action": "sit",
       "foot": [
         52,
         40
@@ -88,12 +92,12 @@
       "size": 90,
       "seats": [
         [
-          -0.19,
-          0.36
+          -0.2,
+          0.415
         ],
         [
-          0.18,
-          0.32
+          0.105,
+          0.385
         ]
       ],
       "approach": [
@@ -106,18 +110,48 @@
         1
       ],
       "flip": true,
-      "tablePoint": null
+      "tablePoint": null,
+      "contacts": [
+        [
+          37,
+          289
+        ],
+        [
+          239,
+          315
+        ],
+        [
+          283,
+          283
+        ]
+      ],
+      "facing": -0.31,
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        111,
+        20,
+        0.959,
+        0.93
+      ],
+      "model": "sofa"
     },
     "armchair": {
+      "name": "月牙摇椅",
+      "tile": 1,
+      "slot": "seat",
+      "action": "sit",
       "foot": [
         34,
         33
       ],
-      "size": 57,
+      "size": 67,
       "seats": [
         [
-          0,
-          0.33
+          -0.086,
+          0.384
         ]
       ],
       "approach": [
@@ -130,22 +164,55 @@
         1
       ],
       "flip": true,
-      "tablePoint": null
+      "tablePoint": null,
+      "facing": -0.44,
+      "contacts": [
+        [
+          37,
+          288
+        ],
+        [
+          171,
+          316
+        ],
+        [
+          256,
+          277
+        ]
+      ],
+      "rooms": [
+        "living",
+        "bedroom",
+        "kitchen",
+        "terrace",
+        "balcony"
+      ],
+      "view": [
+        117,
+        21,
+        0.964,
+        0.91
+      ],
+      "model": "moon"
     },
     "bed": {
+      "name": "奶油木床",
+      "tile": 2,
+      "slot": "seat",
+      "action": "sleep",
       "foot": [
         50,
         45
       ],
-      "size": 90,
+      "size": 101,
       "seats": [
         [
-          -0.125,
-          0.46
+          -0.042,
+          0.51
         ],
         [
-          0.06,
-          0.37
+          0.193,
+          0.45
         ]
       ],
       "approach": [
@@ -160,25 +227,54 @@
       "flip": true,
       "tablePoint": null,
       "rest": {
-        "slope": -0.61,
+        "slope": -0.76,
         "facing": -1,
-        "scale": 0.78
-      }
+        "scale": 0.578
+      },
+      "contacts": [
+        [
+          19,
+          281
+        ],
+        [
+          170,
+          315
+        ],
+        [
+          301,
+          250
+        ]
+      ],
+      "rooms": [
+        "bedroom"
+      ],
+      "view": [
+        52,
+        31,
+        0.966,
+        0.9
+      ],
+      "model": "bed",
+      "rotateLimit": 24
     },
     "daybed": {
+      "name": "蜜桃贝壳榻",
+      "tile": 3,
+      "slot": "seat",
+      "action": "sleep",
       "foot": [
         49,
         42
       ],
-      "size": 90,
+      "size": 105,
       "seats": [
         [
-          0.025,
-          0.52
+          0.064,
+          0.449
         ],
         [
-          -0.115,
-          0.41
+          -0.07,
+          0.342
         ]
       ],
       "approach": [
@@ -193,17 +289,48 @@
       "flip": true,
       "tablePoint": null,
       "rest": {
-        "slope": 0.29,
+        "slope": 0.236,
         "facing": 1,
-        "scale": 0.72
-      }
+        "scale": 0.615
+      },
+      "contacts": [
+        [
+          23,
+          258
+        ],
+        [
+          221,
+          317
+        ],
+        [
+          294,
+          269
+        ]
+      ],
+      "rooms": [
+        "bedroom",
+        "living"
+      ],
+      "view": [
+        119,
+        29,
+        0.975,
+        0.954
+      ],
+      "model": "chaise",
+      "rotateLimit": 30
     },
     "coffee": {
+      "name": "双人小舟茶几",
+      "tile": 4,
+      "slot": "table",
+      "action": "notes",
+      "kitchenAction": "cook",
       "foot": [
         38,
         32
       ],
-      "size": 57,
+      "size": 70,
       "seats": [],
       "approach": [
         0,
@@ -216,16 +343,47 @@
       ],
       "flip": true,
       "tablePoint": [
-        0.5,
-        0.42
-      ]
+        0.482,
+        0.578
+      ],
+      "contacts": [
+        [
+          61,
+          292
+        ],
+        [
+          214,
+          314
+        ],
+        [
+          269,
+          278
+        ]
+      ],
+      "rooms": [
+        "living",
+        "balcony",
+        "terrace"
+      ],
+      "view": [
+        107,
+        28,
+        0.958,
+        0.967
+      ],
+      "model": "boat"
     },
     "dining": {
+      "name": "锦鲤荷塘餐桌",
+      "tile": 5,
+      "slot": "table",
+      "action": "notes",
+      "kitchenAction": "cook",
       "foot": [
         52,
         43
       ],
-      "size": 74,
+      "size": 80,
       "seats": [],
       "approach": [
         0,
@@ -239,15 +397,31 @@
       "flip": true,
       "tablePoint": [
         0.5,
-        0.42
-      ]
+        0.253
+      ],
+      "rooms": [
+        "kitchen",
+        "balcony"
+      ],
+      "view": [
+        72,
+        18,
+        0.955,
+        0.941
+      ],
+      "model": "pond"
     },
     "desk": {
+      "name": "远山旅行书桌",
+      "tile": 6,
+      "slot": "table",
+      "action": "notes",
+      "kitchenAction": "cook",
       "foot": [
         42,
         31
       ],
-      "size": 57,
+      "size": 66,
       "seats": [],
       "approach": [
         0,
@@ -260,16 +434,50 @@
       ],
       "flip": true,
       "tablePoint": [
-        0.5,
-        0.42
-      ]
+        0.519,
+        0.438
+      ],
+      "contacts": [
+        [
+          40,
+          288
+        ],
+        [
+          233,
+          318
+        ],
+        [
+          277,
+          279
+        ],
+        [
+          71,
+          248
+        ]
+      ],
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        112,
+        20,
+        0.966,
+        0.95
+      ],
+      "model": "desk"
     },
     "range": {
+      "name": "晨光面包厨房",
+      "tile": 7,
+      "slot": "table",
+      "action": "notes",
+      "kitchenAction": "cook",
       "foot": [
         50,
         41
       ],
-      "size": 74,
+      "size": 78,
       "seats": [],
       "approach": [
         0,
@@ -282,16 +490,45 @@
       ],
       "flip": false,
       "tablePoint": [
-        0.5,
-        0.42
-      ]
+        0.31,
+        0.341
+      ],
+      "contacts": [
+        [
+          19,
+          292
+        ],
+        [
+          226,
+          318
+        ],
+        [
+          301,
+          269
+        ]
+      ],
+      "rooms": [
+        "kitchen"
+      ],
+      "view": [
+        111,
+        20,
+        0.966,
+        0.935
+      ],
+      "model": "bakery",
+      "rotateLimit": 20
     },
     "lamp": {
+      "name": "铃兰夜灯",
+      "tile": 8,
+      "slot": "accent",
+      "action": "light",
       "foot": [
         20,
         22
       ],
-      "size": 57,
+      "size": 64,
       "seats": [],
       "approach": [
         0,
@@ -303,14 +540,42 @@
         1
       ],
       "flip": true,
-      "tablePoint": null
+      "tablePoint": null,
+      "rooms": [
+        "living",
+        "bedroom",
+        "kitchen"
+      ],
+      "view": [
+        98,
+        16,
+        0.95,
+        0.92
+      ],
+      "model": "lily",
+      "bulbs": [
+        [
+          0.67,
+          0.335,
+          0.42
+        ],
+        [
+          0.29,
+          0.48,
+          0.25
+        ]
+      ]
     },
     "plant": {
+      "name": "小龟漫游花园",
+      "tile": 9,
+      "slot": "accent",
+      "action": "water",
       "foot": [
         31,
         26
       ],
-      "size": 57,
+      "size": 64,
       "seats": [],
       "approach": [
         0,
@@ -322,14 +587,46 @@
         1
       ],
       "flip": true,
-      "tablePoint": null
+      "tablePoint": null,
+      "contacts": [
+        [
+          65,
+          293
+        ],
+        [
+          139,
+          318
+        ],
+        [
+          249,
+          289
+        ]
+      ],
+      "rooms": [
+        "living",
+        "balcony",
+        "bedroom",
+        "terrace",
+        "kitchen"
+      ],
+      "view": [
+        115,
+        21,
+        0.956,
+        0.926
+      ],
+      "model": "turtle"
     },
     "flowers": {
+      "name": "天鹅情书花器",
+      "tile": 10,
+      "slot": "accent",
+      "action": "water",
       "foot": [
         25,
         24
       ],
-      "size": 57,
+      "size": 53,
       "seats": [],
       "approach": [
         0,
@@ -341,14 +638,32 @@
         1
       ],
       "flip": true,
-      "tablePoint": null
+      "tablePoint": null,
+      "rooms": [
+        "living",
+        "balcony",
+        "bedroom",
+        "terrace",
+        "kitchen"
+      ],
+      "view": [
+        92,
+        12,
+        0.949,
+        0.917
+      ],
+      "model": "swans"
     },
     "bookcase": {
+      "name": "藏信鸟屋书柜",
+      "tile": 11,
+      "slot": "accent",
+      "action": "notes",
       "foot": [
         39,
         27
       ],
-      "size": 74,
+      "size": 79,
       "seats": [],
       "approach": [
         0,
@@ -360,7 +675,418 @@
         1
       ],
       "flip": true,
-      "tablePoint": null
+      "tablePoint": [
+        0.42,
+        0.815
+      ],
+      "contacts": [
+        [
+          86,
+          305
+        ],
+        [
+          198,
+          319
+        ],
+        [
+          234,
+          294
+        ]
+      ],
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        112,
+        17,
+        0.96,
+        0.956
+      ],
+      "model": "nest"
+    },
+    "swing": {
+      "name": "紫藤双人秋千",
+      "tile": 12,
+      "slot": "seat",
+      "action": "sit",
+      "size": 135,
+      "foot": [
+        61,
+        54
+      ],
+      "seats": [
+        [
+          -0.125,
+          0.319
+        ],
+        [
+          0.11,
+          0.302
+        ]
+      ],
+      "approach": [
+        0,
+        74
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "loveseat",
+      "rooms": [
+        "balcony",
+        "terrace"
+      ],
+      "view": [
+        106,
+        13,
+        0.964,
+        0.877
+      ],
+      "model": "swing",
+      "facing": -0.285,
+      "contacts": [
+        [
+          38,
+          298
+        ],
+        [
+          255,
+          316
+        ],
+        [
+          304,
+          272
+        ]
+      ],
+      "rotateLimit": 32
+    },
+    "gramophone": {
+      "name": "海棠唱片机",
+      "tile": 13,
+      "slot": "accent",
+      "action": "record",
+      "size": 75,
+      "foot": [
+        32,
+        26
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        43
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "bookcase",
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        112,
+        21,
+        0.956,
+        0.931
+      ],
+      "model": "gramophone"
+    },
+    "vanity": {
+      "name": "珍珠贝梳妆台",
+      "tile": 14,
+      "slot": "table",
+      "action": "wardrobe",
+      "size": 82,
+      "foot": [
+        43,
+        29
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        47
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "desk",
+      "rooms": [
+        "bedroom"
+      ],
+      "view": [
+        111,
+        18,
+        0.961,
+        0.928
+      ],
+      "model": "vanity"
+    },
+    "jam": {
+      "name": "野莓果酱推车",
+      "tile": 15,
+      "slot": "table",
+      "action": "cook",
+      "size": 70,
+      "foot": [
+        40,
+        30
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        46
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": [
+        0.485,
+        0.4
+      ],
+      "legacy": "dining",
+      "rooms": [
+        "kitchen"
+      ],
+      "view": [
+        110,
+        19,
+        0.958,
+        0.931
+      ],
+      "model": "jam"
+    },
+    "flowershelf": {
+      "name": "雨靴花阶",
+      "tile": 16,
+      "slot": "accent",
+      "action": "water",
+      "size": 77,
+      "foot": [
+        31,
+        28
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        46
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "plant",
+      "rooms": [
+        "balcony",
+        "terrace"
+      ],
+      "view": [
+        113,
+        16,
+        0.956,
+        0.94
+      ],
+      "model": "flowershelf"
+    },
+    "scope": {
+      "name": "流星观星镜",
+      "tile": 17,
+      "slot": "accent",
+      "action": "sky",
+      "size": 75,
+      "foot": [
+        30,
+        29
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        49
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "lamp",
+      "rooms": [
+        "terrace"
+      ],
+      "view": [
+        62,
+        15,
+        0.955,
+        0.95
+      ],
+      "model": "scope"
+    },
+    "hearth": {
+      "name": "栗子暖炉",
+      "tile": 18,
+      "slot": "accent",
+      "action": "fire",
+      "size": 85,
+      "foot": [
+        46,
+        32
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        51
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "lamp",
+      "rooms": [
+        "living"
+      ],
+      "view": [
+        109,
+        14,
+        0.966,
+        0.927
+      ],
+      "model": "hearth",
+      "rotateLimit": 18
+    },
+    "catbed": {
+      "name": "云朵猫窝",
+      "tile": 19,
+      "slot": "accent",
+      "action": "nest",
+      "size": 56,
+      "foot": [
+        34,
+        29
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        47
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "flowers",
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        109,
+        16,
+        0.955,
+        0.936
+      ],
+      "model": "catbed"
+    },
+    "taskchair": {
+      "name": "归燕转椅",
+      "tile": 20,
+      "slot": "seat",
+      "action": "sit",
+      "size": 57,
+      "foot": [
+        29,
+        29
+      ],
+      "seats": [
+        [
+          -0.037,
+          0.524
+        ]
+      ],
+      "approach": [
+        0,
+        48
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "armchair",
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        112,
+        19,
+        0.955,
+        0.935
+      ],
+      "model": "taskchair",
+      "facing": -0.395
+    },
+    "workstation": {
+      "name": "燕尾电脑桌",
+      "tile": 21,
+      "slot": "table",
+      "action": "computer",
+      "size": 89,
+      "foot": [
+        46,
+        32
+      ],
+      "seats": [],
+      "approach": [
+        0,
+        50
+      ],
+      "touch": 8,
+      "anchor": [
+        0.5,
+        1
+      ],
+      "flip": true,
+      "tablePoint": null,
+      "legacy": "desk",
+      "rooms": [
+        "living",
+        "bedroom"
+      ],
+      "view": [
+        113,
+        20,
+        0.938,
+        0.944
+      ],
+      "model": "writingdesk"
     }
-  }
+  },
+  "rotateLimit": 40,
+  "atlasRows": 6
 }

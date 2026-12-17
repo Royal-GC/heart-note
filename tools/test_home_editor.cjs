@@ -10,7 +10,7 @@ const room=(p,name)=>p.locator('[data-room="'+name+'"]:visible').first().tap();
 const pause=(p,ms)=>p.waitForTimeout(ms);
 async function api(p,body){
   return p.evaluate(async action=>{
-    const response=await fetch('/heart-note/api/home?scene=2',{method:action?'POST':'GET',
+    const response=await fetch('/heart-note/api/home?scene=3',{method:action?'POST':'GET',
       headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session'),'Content-Type':'application/json'},
       body:action?JSON.stringify(action):undefined});
     if(!response.ok)throw Error(await response.text());
@@ -27,7 +27,7 @@ async function run(browser){
     const draw=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(img,...args){
       if(this.canvas.closest('.house-stage') && img.src?.endsWith('/home-props.webp') && args.length===8 &&
-          args[0]===0 && args[1]===img.naturalHeight/3){
+          args[0]===0 && args[1]===img.naturalHeight/window.HeartGeometry.atlasRows){
         const [dx,dy,dw,dh]=args.slice(4), rect=this.canvas.getBoundingClientRect();
         const point=new DOMPoint(dx+dw*.52,dy+dh*.53).matrixTransform(this.getTransform());
         window.coffeePoint={x:rect.left+point.x*rect.width/this.canvas.width,y:rect.top+point.y*rect.height/this.canvas.height};

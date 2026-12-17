@@ -120,7 +120,29 @@ class WardrobeTests(unittest.TestCase):
         return self.store.home.change(member or (self.a if side == 0 else self.b), {
             "action": "outfit", "avatar": side, "bodyAvatar": side, "closet": side,
             "garments": style, "features": {"hair": None, "face": None}, "outfit": project_garments(style)
-        }, expanded=True)
+        }, expanded=3)
+
+    def test_studio_favorites_stay_private_and_an_older_client_cannot_erase_them(self):
+        home = self.store.home
+        style = dict.fromkeys(WARDROBE, "default")
+        style["dress"] = "motom"
+        look = dict(avatar=0, features={"hair": 8, "face": None}, garments=style)
+        payload = dict(action="outfit", bodyAvatar=0, closet=0, outfit=project_garments(style), **look)
+        for hair in (10, 11, 7, -1, True):
+            with self.assertRaises(HomeError):
+                home.change(self.a, dict(payload, features=dict(hair=hair, face=None)), expanded=3)
+        home.change(self.a, payload, expanded=3)
+        home.change(self.a, dict(action="lookbook", closet=0, look=look, save=True), expanded=3)
+        self.assertEqual(home.get(self.a, expanded=3)["lookbook"], [look])
+        self.assertEqual(home.get(self.b, expanded=3)["lookbook"], [])
+        old = home.get(self.a, expanded=True)
+        self.assertEqual(old["lookbook"], [])
+        self.assertEqual(old["garments"]["1"]["dress"], "default")
+        self.assertIsNone(old["features"]["1"]["hair"])
+        with self.assertRaises(HomeError):
+            home.change(self.a, dict(payload, garments=old["garments"]["1"], features=old["features"]["1"]),
+                        expanded=True)
+        self.assertEqual(home.get(self.b, expanded=3)["garments"]["1"]["dress"], "motom")
 
     def test_every_new_slot_round_trips_after_a_legacy_write(self):
         self.save(self.style)

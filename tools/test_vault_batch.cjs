@@ -78,7 +78,7 @@ const base = 'http://127.0.0.1:' + Number(process.argv[2] || 8318) + '/heart-not
     assert.deepEqual(posts, [posts[0], posts[1], posts[0]]);
     assert.equal(await page.locator('#vault-list li').count(), 2);
     console.log('PASS mixed files, first upload failed, second succeeded, stable retry ID, two unique photos');
-    const peer = await open(b, await browser.newContext());
+    const peer = await open(b, await browser.newContext({viewport:{width:393,height:852}}));
     await peer.locator('#vault-list li').nth(1).waitFor();
     assert.equal(await peer.locator('#vault-list li').count(), 2);
     assert.equal(await peer.getByText('删除', { exact: true }).filter({ visible: true }).count(), 0);

@@ -48,7 +48,7 @@ async function check(browser){
   const self=await (await api.post(base+'api/rooms',{data:{}})).json();
   const other=await (await api.post(base+'api/join',{data:{invite:self.invite}})).json();
   const a=await start(browser,self.token,'ios',{width:375,height:800});
-  const b=await start(browser,other.token,'android',{width:1240,height:670});
+  const b=await start(browser,other.token,'android',{width:393,height:852});
   try{
     await tap(b,'scale-house');await tap(a,'self');await arrived(a,'living');
     const instant=async (at,mode)=>{

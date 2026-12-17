@@ -27,13 +27,21 @@ struct NativeGame: UIViewRepresentable {
     let didLoad: (Bool) -> Void
     private static let handler = "heartHomeAPI"
     private static let widgetActions: Set<String> = ["note", "read", "cook", "enjoy"]
-    private static let photoAssets: Set<String> = ["manor", "manor-sunset", "manor-night", "garden-view", "living-view", "leaves"]
+    private static let photoAssets: Set<String> = ["manor", "manor-sunset", "manor-night", "garden-view", "living-view", "leaves", "loft"]
     private static let modelAssets: Set<String> = [
-        "bob", "chao-base", "chao-beanie", "chao-beret",
-        "chao-bucket", "chao-rig-body", "flower", "honey", "knit-chao",
-        "mary-jane", "pants", "pinafore", "plaid", "shirt",
-        "sneaker", "sock", "teddy", "tuft", "varsity", "xuan-base",
-        "xuan-beanie", "xuan-beret", "xuan-bucket", "xuan-rig-body"
+        "bob", "chao-base", "chao-beanie", "chao-beret", "chao-bucket",
+        "chao-rig-body", "flower", "hair-6", "hair-7", "hair-8",
+        "hair-9", "honey", "knit-chao", "look-academyf", "look-academym",
+        "look-coffeef", "look-coffeem", "look-harborf", "look-harborm", "look-motof",
+        "look-motom", "look-weekendf", "look-weekendm", "mary-jane", "pants",
+        "pinafore", "plaid", "prop-bakery", "prop-bed", "prop-boat",
+        "prop-catbed", "prop-chaise", "prop-clicker", "prop-desk", "prop-flowershelf",
+        "prop-gramophone", "prop-hearth", "prop-jam", "prop-keycaps", "prop-lily",
+        "prop-moon", "prop-nest", "prop-pond", "prop-scope", "prop-sofa",
+        "prop-swans", "prop-swing", "prop-taskchair", "prop-terminal", "prop-turtle",
+        "prop-vanity", "prop-writingdesk", "shirt", "sneaker", "sock",
+        "teddy", "tuft", "varsity", "xuan-base", "xuan-beanie",
+        "xuan-beret", "xuan-bucket", "xuan-rig-body"
     ]
     fileprivate static var page: URL? {
         Bundle.main.url(forResource: "home", withExtension: "html", subdirectory: "HomeScene")
@@ -44,6 +52,10 @@ struct NativeGame: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        // The bundled player only starts on a local tap. Authorization and
+        // the transfer of a private track can outlive that tap.
+        configuration.allowsInlineMediaPlayback = true
+        configuration.mediaTypesRequiringUserActionForPlayback = []
         let scripts = configuration.userContentController
         scripts.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: Self.handler)
         scripts.addUserScript(WKUserScript(source: Self.bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -89,7 +101,12 @@ struct NativeGame: UIViewRepresentable {
                 const result = await native.postMessage({id, path:path.slice('/heart-note/api'.length),
                     method:options.method || 'GET', body:options.body || ''});
                 if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-                const bytes = result.image ? Uint8Array.from(atob(result.data), c => c.charCodeAt(0)) : result.data;
+                let bytes = result.data;
+                if (result.binary) {
+                    const raw = atob(result.data);
+                    bytes = new Uint8Array(raw.length);
+                    for (let i=0; i<raw.length; i++) bytes[i] = raw.charCodeAt(i);
+                }
                 return new Response(bytes, {status:result.status, headers:{'Content-Type':result.mime}});
             } finally { signal?.removeEventListener('abort', stop); }
         };
@@ -166,11 +183,12 @@ struct NativeGame: UIViewRepresentable {
             let upload = method == "POST" && path == "/vault" && arguments.count == 4
             guard body.utf8.count <= (upload ? 2_097_152 : 32_768) else { replyHandler(nil, "Request too large"); return }
             let photo = parts.path.range(of: "^/vault/photos/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil
-            let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo)
+            let audio = parts.query == nil && path.range(of: "^/home/records/(0|[1-9][0-9]?)$", options: .regularExpression) != nil
+            let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo || audio)
             let write = method == "POST" && parts.path == "/home"
-                && (parts.query == nil || parts.query == "scene=2") && !body.isEmpty
+                && (parts.query == nil || parts.query == "scene=2" || parts.query == "scene=3") && !body.isEmpty
             guard read || write || upload, let url = URL(string: NativeAPI.base + path) else { replyHandler(nil, "Unknown operation"); return }
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: audio ? 75 : 35)
             request.httpMethod = method
             request.setValue("Bearer " + owner.token, forHTTPHeaderField: "Authorization")
             var refreshWidget = false
@@ -190,9 +208,9 @@ struct NativeGame: UIViewRepresentable {
                     let (data, response) = try await session.data(for: request)
                     guard !Task.isCancelled, let http = response as? HTTPURLResponse else { throw URLError(.cancelled) }
                     if refreshWidget && (200..<300).contains(http.statusCode) { owner.didWrite() }
-                    let image = photo && http.statusCode == 200
-                    replyHandler(["status": http.statusCode, "image": image, "mime": http.mimeType ?? "application/json",
-                                  "data": image ? data.base64EncodedString() : String(decoding: data, as: UTF8.self)], nil)
+                    let binary = (photo || audio) && http.statusCode == 200
+                    replyHandler(["status": http.statusCode, "binary": binary, "mime": http.mimeType ?? "application/json",
+                                  "data": binary ? data.base64EncodedString() : String(decoding: data, as: UTF8.self)], nil)
                 } catch { replyHandler(nil, "Request interrupted") }
             }
         }

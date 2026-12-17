@@ -10,8 +10,8 @@ window.HeartScenes=(()=>{
     balcony:{floor:[99,567,87,0,-3,47],focus:[260,618],bounds:[0,397,481,788],size:110,mark:[300,491],view:412,photo:[278,588,2.75]},
     kitchen:{floor:[667,620,60,0,-29,40],spread:14.5,focus:[787,609],bounds:[481,396,1083,790],size:111,mark:[790,493],view:475,photo:[788,599,2.42]},
     living:{floor:[1116,607,75,-.2,0,39],focus:[1264,624],bounds:[1083,397,1443,790],size:115,mark:[1255,453],view:387,photo:[1261,607,2.85]},
-    bedroom:{floor:[932,298,134,0,-1,18],focus:[1184,281],bounds:[876,129,1616,382],size:106,mark:[1163,214],view:396,photo:[1166,246,2.68]},
-    terrace:{floor:[116,268,166,0,-3,25],focus:[441,264],bounds:[6,128,876,393],size:105,mark:[430,191],view:431,photo:[463,232,2.57]},
+    bedroom:{floor:[932,298,134,0,-1,18],focus:[1184,281],bounds:[846,129,1616,382],size:106,mark:[1163,214],view:396,photo:[1166,246,2.68]},
+    terrace:{floor:[80,268,149,0,-3,25],focus:[378,264],bounds:[6,128,846,393],size:105,mark:[390,191],view:431,photo:[395,232,2.57]},
   };
   const frames={living:[1259,436,57,42],bedroom:[1488,244,66,48],balcony:[307,534,57,42]};
   function project(place,x,y,z=0){
@@ -43,7 +43,7 @@ window.HeartScenes=(()=>{
   const links={
     'balcony-kitchen':{start:'balcony',focus:[561,600],path:[[450,674],[479,675],[532,678],[580,680],[591,701],[586,747]],at:[588,682],hit:[559,460,57,245]},
     'kitchen-living':{start:'kitchen',focus:[1000,600],path:[[986,748],[974,715],[982,688],[1031,689],[1085,690],[1110,691],[1117,713],[1125,746]],at:[982,694],hit:[951,458,60,261]},
-    'bedroom-terrace':{start:'bedroom',focus:[891,268],path:[[952,353],[913,350],[890,339],[847,333],[790,327]],at:[890,339],hit:[858,170,62,197]},
+    'bedroom-terrace':{start:'bedroom',focus:[824,270],path:[[928,349],[895,346],[846,338],[800,330],[739,326],[659,325]],at:[846,338],hit:[791,190,110,174]},
     'bedroom-living':{start:'living',path:[[1422,744],[1491,734],[1550,715],...stairs,[1485,368]],at:[1564,546],hit:[1420,374,244,338]}
   };
   // Every passage has a single hinge or stairwell in both directions.
@@ -82,8 +82,8 @@ window.HeartScenes=(()=>{
       const gait=rise*rise*(3-2*rise);
       const x=a[0]+dx*ratio,y=a[1]+dy*(climbing?gait:ratio);
       const stop=marker(climbing?cumulative[ratio<.5?i-1:i]:at);
-      if(key==='bedroom-terrace'&&x>800&&x<884){
-        const target=x<842?790:890;
+      if(key==='bedroom-terrace'&&x>667&&x<834){
+        const target=x<753?659:846;
         stop.offset=marker(cumulative[nodes.findIndex(p=>p[0]===target)]).offset;
       }else if(hinged&&key!=='bedroom-terrace'){
         // The front cut of the wall is opaque. If stopped behind it, settle
@@ -122,6 +122,24 @@ window.HeartScenes=(()=>{
   const lamps={bedroom:[1391,216],living:[1333,450],kitchen:[789,551]};
   const artNames={day:'manor',sunset:'manor-sunset',night:'manor-night'};
   const baseLight=mode=>mode==='morning'||mode==='afternoon'?'day':mode;
+  // Keep the ground floor on its original WebP. All three new upper scenes
+  // share one sheet, with edge padding to avoid sampling an adjacent sky.
+  const upperOutline=new Path2D('M0 0H1672V374H1396V384H0Z');
+  function upstairs(c,sheet,mode){
+    const m=c.getTransform();
+    if(m.f+384*m.d<=0||!sheet)return;
+    const weights=typeof mode==='string'
+      ?['day','sunset','night'].map(key=>Number(baseLight(mode)===key))
+      :[mode.morning+mode.afternoon,mode.sunset,mode.night];
+    c.save();c.clip(upperOutline);
+    let total=0;
+    for(let i=0;i<3;i++){
+      if(!weights[i])continue;
+      total+=weights[i];c.globalAlpha=weights[i]/total;
+      c.drawImage(sheet,0,4+392*i,i===2?1671:1672,384,0,0,width,384);
+    }
+    c.restore();
+  }
   // Project window panes and the balustrade onto the floor before placing furniture.
   // Both daylight phases use the same detailed cutaway, so the geometry stays fixed.
   function sunlight(c,mode,morning=Number(mode==='morning'),afternoon=Number(mode==='afternoon')){
@@ -133,6 +151,9 @@ window.HeartScenes=(()=>{
       c.globalAlpha=weight;
       c.globalCompositeOperation='source-over';
       // The lake reflects the low sun. Disperse the cool morning haze by noon.
+      c.save();
+      path(c,[[0,0],[873,0],[833,113],[693,209],[693,381],[0,381]]);
+      c.clip();
       const sky=c.createLinearGradient(0,0,0,400);
       sky.addColorStop(0,early?'#a1e4ff1e':'#ffb14120');
       sky.addColorStop(.49,early?'#cdf6ff45':'#ffce621b');
@@ -141,6 +162,8 @@ window.HeartScenes=(()=>{
       c.globalCompositeOperation='screen';
       glow(c,early?215:640,early?136:83,early?202:254,early?'#fff6d2c8':'#ffcf63bb',undefined,.85);
       glow(c,early?240:602,249,161,early?'#feffdc91':'#ffd2677e',undefined,.24);
+      c.restore();
+      c.globalCompositeOperation='screen';
       // Draw narrow shafts from the actual windows. The curtains, furniture and
       // residents are painted after this layer so that the room stays legible.
       for(const [x,y,w,h,drift] of [[1095,165,139,178,81],[736,466,104,222,85],
@@ -159,10 +182,12 @@ window.HeartScenes=(()=>{
         c.restore();
       }
       // Sunset and night keep their own painted shadows and window reflections.
-      for(const [x,y,w,h,panes,rows] of [[168,261,644,early?107:69,27,1],
+      for(const [x,y,w,h,panes,rows] of [[168,261,521,early?107:69,22,1],
         [1091,294,162,early?79:61,9,4],[1124,604,73,102,4,3],
         [1335,604,72,102,4,3],[684,623,204,104,8,3]]){
-        c.save();c.translate(x,y);
+        c.save();
+        if(rows===1){c.beginPath();c.rect(56,259,642,121);c.clip();}
+        c.translate(x,y);
         const shear=direction*(x===168?.74:x===684?.6:.93);
         c.transform(1,0,shear,1,0,0);
         const sun=c.createLinearGradient(0,0,0,h);
@@ -196,7 +221,7 @@ window.HeartScenes=(()=>{
     // Use only local bounced light. Never recolor a bounding box around the stairs.
     c.save();
     c.globalCompositeOperation='screen';
-    if(evening)for(const [x,y] of [[935,216],[1391,216],[1185,450],[1333,450]]){
+    if(evening)for(const [x,y] of [[1391,216],[1185,450],[1333,450]]){
       c.globalAlpha=night+sunset*.55;glow(c,x,y,33+night*15,'#ffc06461');
     }
     c.globalAlpha=1;
@@ -266,7 +291,7 @@ window.HeartScenes=(()=>{
   function panelPath(info){
     return info.path||(info.path=new Path2D(info.arch));
   }
-  function doorway(c,info,views,sky,image){
+  function doorway(c,info,views,sky){
     const glass=info.side<0,view=glass?views.garden:views.living;
     const shape=panelPath(info);
     c.save();c.clip(shape);
@@ -278,10 +303,6 @@ window.HeartScenes=(()=>{
       c.drawImage(view,Math.round(i*view.naturalWidth/3)+x,...rest);
     }
     c.globalAlpha=1;
-    if(info===terrace){
-      // The railing meets the boards at the same horizon as the terrace.
-      c.drawImage(image,610,260,62,109,859,260,62,109);
-    }
     const shade=c.createLinearGradient(info.hinge,0,info.tip,0);
     shade.addColorStop(0,'#35160078');shade.addColorStop(.19,'#35160008');
     shade.addColorStop(.75,'#29140a00');shade.addColorStop(1,'#29140a51');
@@ -443,7 +464,7 @@ window.HeartScenes=(()=>{
       c.lineWidth=.52;c.strokeStyle='#74431d';c.stroke();c.restore();
     }
   }
-  function door(c,opening,info,finish,amount,art,sky,image){
+  function door(c,opening,info,finish,amount,art,sky){
     const {hinge,base,tip,foot,side}=info;
     const open=amount*amount*(3-2*amount);
     // Project the swinging edge of a rigid panel into the room. Its vertical
@@ -451,7 +472,7 @@ window.HeartScenes=(()=>{
     const angle=open*1.62,co=Math.cos(angle),si=Math.sin(angle);
     const dx=tip-hinge,dy=foot-base,depth=.56;
     const edgeX=dx*co-side*(dy/depth)*si,edgeY=dy*co+Math.abs(dx)*depth*si;
-    doorway(c,info,opening,sky,image);
+    doorway(c,info,opening,sky);
     // Project the bottom of the leaf onto the local floor instead of darkening the wall.
     c.save();
     path(c,info.floor||[[516,790],[656,615],[917,615],[1055,790]]);c.clip();
@@ -459,9 +480,7 @@ window.HeartScenes=(()=>{
       [hinge-side*4,base+7]]);
     c.fillStyle='rgba(60,29,15,'+.27*si+')';c.fill();c.restore();
     const evening=sky.sunset+sky.night;
-    if(info===terrace && si>0){
-      c.save();c.globalAlpha=si;glow(c,917,349,68,sky.night>.5?'#ffb34650':'#fff7be45',undefined,.31);c.restore();
-    }else if(side<0 && evening>0 && si>0){
+    if(side<0 && evening>0 && si>0){
       c.save();c.globalAlpha=si*evening;c.globalCompositeOperation='screen';
       glow(c,442,679,84,'#ffad4b54',undefined,.39);
       if(sky.sunset>0){
@@ -476,50 +495,85 @@ window.HeartScenes=(()=>{
     }
     paintLeaf(c,art,info,finish,edgeX,edgeY,si,sky);
   }
-  // The upper storey is shallower than the kitchen. Its side wall runs from
-  // the cut timber post to the bookcase. The sill lies on that same line.
-  const terrace={
-    hinge:914,base:319,tip:866,foot:363,side:-1,height:144,rim:'#335040',
-    arch:'M866 363 L866 217 C866 197 878 177 890 177 C903 177 914 190 914 206 L914 319 Z',
-    reveal:[43,8,328,523,862,174,56,88],
-    floor:[[848,379],[945,292],[1100,292],[1100,379]]
-  };
-  function upperWall(c,image,front){
-    c.save();
-    // Use the same timber, plaster and skirting as the lower floor, sampled
-    // from the active light plate. Only the near jamb occludes a crossing.
-    if(front){
-      path(c,[[825,198],[850,187],[862,181],[862,365],[847,380],[825,380]]);
-      c.clip();
-    }else{
-      // Continue the bedroom boards underneath the old painted open leaves.
-      c.save();c.translate(942,0);c.scale(-1,1);
-      c.drawImage(image,942,295,107,83,0,295,107,83);c.restore();
-    }
-    const wall=[[842,192],[944,143],[944,294],[846,381]];
-    c.save();path(c,wall);c.clip();
-    c.drawImage(image,524,478,32,155,842,142,103,238);
-    c.save();c.translate(844,327);c.transform(1,-.85,0,1,0,0);
-    c.drawImage(image,528,667,27,81,0,0,106,61);
-    c.restore();
-    const shade=c.createLinearGradient(842,0,945,0);
-    shade.addColorStop(0,'#461d0ba6');shade.addColorStop(.28,'#64300d14');
-    shade.addColorStop(.8,'#a9521000');shade.addColorStop(1,'#46180666');
-    c.fillStyle=shade;c.fillRect(842,142,105,240);
-    c.restore();
-    c.save();c.translate(843,189);c.transform(1,-.48,0,1,0,0);
-    c.drawImage(image,530,388,145,11,0,0,102,10);
-    c.restore();
-    if(!front){
-      c.drawImage(image,482,409,36,333,940,146,7,147);
+  // The upstairs artwork contains the complete opening, including its view,
+  // reveals and sill. The two glazed leaves occupy the last cell of the atlas.
+  const frenchPanels=new WeakMap();
+  function frenchFaces(art,finish){
+    const saved=frenchPanels.get(art);
+    if(saved?.finish===finish)return saved.panels;
+    const panels=[true,false].map(near=>{
+      const w=382,h=1000;
+      const surface=makeCanvas(w,h),g=surface.getContext('2d');
+      // Local u=0 is always the hinge. The fanlight matches the taller arch
+      // in the painted wall. The clear panes show the actual lake behind it.
+      if(!near){g.translate(w,0);g.scale(-1,1);}
+      const start=near?1258:1640;
+      g.drawImage(art,start,16,w,365,0,0,w,400);
+      g.drawImage(art,start,381,w,854,0,400,w,600);
+      g.globalCompositeOperation='source-atop';
+      const wash={oak:'#b4732d86',cream:'#fff0c2bf',sage:'#3d7e6d79'}[finish];
+      g.fillStyle=wash;
+      g.beginPath();g.rect(0,0,w,h);
+      g.rect(near?269:0,598,113,80);
+      g.fill('evenodd');
+      g.globalCompositeOperation='destination-over';
+      const glass=g.createLinearGradient(0,290,w,590);
+      for(const [p,v] of [[0,.05],[.28,.08],[.29,.29],[.37,.17],[.38,.04],[.50,.07],[.51,.21],[.54,.12],[.55,.04],[1,.14]])
+        glass.addColorStop(p,'rgba(193,237,255,'+v+')');
+      g.fillStyle=glass;
+      g.beginPath();
+      g.moveTo(20,850);g.lineTo(20,391);
+      if(near)g.quadraticCurveTo(51,72,362,23);
+      else {g.lineTo(20,23);g.quadraticCurveTo(331,72,362,391);}
+      g.lineTo(362,850);g.closePath();g.fill();
+      return surface;
+    });
+    frenchPanels.set(art,{finish,panels});
+    return panels;
+  }
+  function frenchDoors(c,art,finish,amount,sky){
+    const [front,back]=frenchFaces(art,finish);
+    const open=amount*amount*(3-2*amount);
+    const turn=open*2.18,co=Math.cos(turn),si=Math.sin(turn);
+    const half=45.5,rise=15.5,depth=.39,h=135.5;
+    // Rotate the two half-widths in the floor plane. Both handles start at
+    // the exact same point. The near leaf swings toward the cutaway edge.
+    function leaf(surface,side){
+      const x=845.5-half*side,y=338+rise*side;
+      const dx=side*half*co+rise/depth*si,dy=-side*rise*co+half*depth*si;
+      const thickness=side*3.25*si;
       c.save();
-      path(c,[[933,191],[951,207],[946,213],[944,229],[934,234],[926,229],[925,211],[922,207]]);
-      c.clip();c.drawImage(image,0,0,width,height);c.restore();
+      if(si>0){
+        c.save();
+        path(c,[[745,379],[939,294],[1000,294],[1000,379]]);c.clip();
+        path(c,[[x,y],[x+dx,y+dy],[x+dx+5*si,y+dy+4*si],[x+2,y+1]]);
+        c.fillStyle='rgba(65,30,15,'+(.26*si)+')';c.fill();c.restore();
+        const edge=c.createLinearGradient(x+dx,0,x+dx+thickness,0);
+        edge.addColorStop(0,'#382314');edge.addColorStop(.38,finishes[finish][0]);
+        edge.addColorStop(.82,finishes[finish][1]);edge.addColorStop(1,'#382314');
+        c.fillStyle=edge;
+        c.fillRect(x+dx,y+dy-h,thickness,h);
+      }
+      if(Math.abs(dx)>.012){
+        c.transform(dx/surface.width,dy/surface.width,0,h/surface.height,x,y-h);
+        c.imageSmoothingQuality='high';
+        c.drawImage(surface,0,0);
+      }
+      c.restore();
     }
-    c.drawImage(image,481,406,39,339,825,200,24,159);
-    c.drawImage(image,476,744,48,43,822,356,29,24);
-    c.drawImage(image,476,396,52,16,822,196,32,10);
-    c.restore();
+    if(open>0){
+      c.save();c.globalAlpha=open*.67;
+      glow(c,869,351,63,sky.night>.5?'#ffb34644':'#fff7be57',undefined,.24);
+      c.restore();
+    }
+    leaf(back,-1);leaf(front,1);
+  }
+  // Occlude only where there is real plaster or timber between camera and
+  // resident. The narrow gap at the jamb is the actual opening in the art.
+  const terraceMask=new Path2D('M695 210 L841 154 L846 204 C824 210 803 235 802 266 L802 357 L745 380 L695 383 L695 353 L701 352 L701 226 L695 226Z');
+  terraceMask.rect(0,0,width,height);
+  function clipPassage(c,gate){
+    if(gate==='bedroom-terrace')c.clip(terraceMask,'evenodd');
   }
   function fixtures(c,model,crossings,image,opening,mode,art,sky={night:Number(mode==='night'),sunset:Number(mode==='sunset')}){
     for(const [key,info] of Object.entries(doors)){
@@ -532,11 +586,10 @@ window.HeartScenes=(()=>{
     }
     stairDetails(c,model);
     const m=c.getTransform();
-    if(m.e+1010*m.a>=0 && m.e+816*m.a<c.canvas.width && m.f+380*m.d>=0 && m.f+138*m.d<c.canvas.height){
+    if(m.e+962*m.a>=0 && m.e+791*m.a<c.canvas.width && m.f+380*m.d>=0 && m.f+184*m.d<c.canvas.height){
       const key='bedroom-terrace',finish=model.fixtures?.[key]||'oak';
       const amount=crossings.reduce((s,p)=>p.gate===key?Math.max(s,p.still?1:p.open):s,0);
-      upperWall(c,image,false);
-      door(c,opening,terrace,finish,amount,art,sky,image);
+      frenchDoors(c,art,finish,amount,sky);
     }
   }
   function foreground(c,image,crossings,model){
@@ -545,7 +598,6 @@ window.HeartScenes=(()=>{
     const active=new Set(crossings.map(p=>p.gate));
     for(const key of active){
       if(doors[key])layer(c,image,doors[key].near);
-      else if(key==='bedroom-terrace')upperWall(c,image,true);
       else if(key==='bedroom-living'){
         layer(c,image,rail);
         c.save();path(c,rail);c.clip();stairDetails(c,model);c.restore();
@@ -662,5 +714,5 @@ window.HeartScenes=(()=>{
     c.restore();
   }
 
-  return {width,height,rooms,frames,artNames,baseLight,sunlight,project,unproject,stairs,onStairs,links,course,standing,light,lamps,fixtures,foreground,motes,rug,paintRug};
+  return {width,height,rooms,frames,artNames,baseLight,upstairs,sunlight,project,unproject,stairs,onStairs,links,course,standing,light,lamps,fixtures,clipPassage,foreground,motes,rug,paintRug};
 })();

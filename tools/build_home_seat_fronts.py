@@ -7,30 +7,35 @@ web = Path(__file__).resolve().parents[1] / 'server' / 'web'
 source = Image.open(web / 'home-props.webp').convert('RGBA')
 atlas = Image.new('RGBA', (1280, 320))
 
-# The first two retain the sitting surfaces of the installed chair and sofa.
+# The loose throw and the rolled arms overlap the seated pair. Keep the
+# cushion front open so their legs can hang over it.
 seats = [
-    [(0,131),(32,128),(44,205),(173,237),(205,176),(253,154),(307,157),(320,214),(282,320),(13,320)],
-    [(13,163),(58,144),(70,211),(160,240),(182,192),(214,173),(262,157),(291,182),(278,301),(80,320)],
-    # Wood footboard, both finials, near-side rail. The fabric above the rail
-    # belongs to the mattress behind the sleeper.
-    [(0,156),(15,156),(20,155),(27,156),(32,159),(35,164),(35,171),(31,179),(28,181),
-     (33,185),(31,191),(30,195),(40,194),(50,190),(59,187),(73,184),(85,185),
-     (97,188),(108,193),(118,200),(129,209),(142,224),(149,231),(150,224),(154,218),
-     (159,215),(166,215),(171,217),(175,222),(176,228),(174,234),(171,237),
-     (176,240),(177,280),(187,275),(205,259),(231,238),(250,223),(271,204),
-     (285,191),(286,208),(304,209),(306,320),(0,320)],
-    # The chaise's right arm is in front of the feet. Follow the actual angled
-    # top instead of carrying the far backrest across a reclining body.
-    [(0,127),(13,128),(21,126),(26,130),(30,136),(30,143),(25,152),(26,158),
-     (29,162),(29,194),(53,203),(80,215),(116,229),(152,242),(185,253),(210,259),
-     (209,225),(211,221),(213,218),(211,213),(212,206),(216,200),(221,198),
-     (227,199),(232,203),(235,208),(247,189),(264,165),(282,137),(286,126),
-     (292,124),(295,118),(310,115),(312,320),(0,320)],
+    [(2,155),(20,153),(35,160),(42,174),(39,238),(34,246),(0,248)],
+    # Crescent rocker. Leave the legs and the cloud cushion visible between rails.
+    [(146,320),(146,292),(160,286),(175,244),(184,236),(200,222),
+     (219,201),(232,181),(242,154),(245,132),(244,111),(237,91),
+     (227,77),(226,69),(233,63),(320,54),(320,320)],
+    # The white turned-down edge of the duvet lies in front of both sleepers.
+    # Leave their pillows, the headboard and all the space above the quilt open.
+    [(0,164),(85,144),(90,141),(96,135),(101,132),(113,128),(123,125),
+     (132,125),(153,129),(173,134),(199,141),(222,146),(239,151),(255,157),
+     (263,163),(268,170),(274,189),(274,207),(320,207),(320,320),(0,320)],
+    # Front edge of the scalloped seat. Both pillows sit behind the heads.
+    [(0,210),(11,207),(15,211),(25,211),(29,222),(45,232),(55,231),
+     (60,239),(75,247),(93,248),(100,244),(118,258),(139,262),(148,258),
+     (160,268),(190,272),(202,266),(222,273),(248,270),(258,261),(269,261),
+     (292,250),(302,235),(313,232),(320,220),(320,320),(0,320)],
 ]
 for index, outline in enumerate(seats):
     tile = source.crop((index * 320, 0, (index + 1) * 320, 320))
     mask = Image.new('L', (1280, 1280))
-    ImageDraw.Draw(mask).polygon([(4*x, 4*y) for x, y in outline], fill=255)
+    brush = ImageDraw.Draw(mask)
+    brush.polygon([(4*x, 4*y) for x, y in outline], fill=255)
+    if index == 0:
+        throw = [(191,224),(195,213),(220,181),(242,161),(261,150),(283,151),
+                 (307,167),(310,208),(290,226),(294,270),(225,278),(228,261),
+                 (193,251)]
+        brush.polygon([(4*x, 4*y) for x, y in throw], fill=255)
     tile.putalpha(ImageChops.multiply(tile.getchannel('A'), mask.resize(tile.size, Image.Resampling.LANCZOS)))
     atlas.paste(tile, (index * 320, 0))
 atlas.save(web / 'home-seat-fronts.webp', quality=90, method=6)

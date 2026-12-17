@@ -88,7 +88,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const nativeFetch=window.fetch, seats=[];
       window.fetch=(path,options={})=>{
         const reply=nativeFetch(path,options);
-        if(options.method==='POST' && path==='/heart-note/api/home?scene=2'){
+        if(options.method==='POST' && path==='/heart-note/api/home?scene=3'){
           const body=JSON.parse(options.body);
           if(body.action==='walk' && body.pose==='sit')seats.push({body,reply});
         }
@@ -101,13 +101,13 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       document.querySelector('.house-drawer [data-command=rest]').click();
       await until('seat POST',()=>seats.length>0);
       if(!(await seats[0].reply).ok)throw Error('Seat write rejected');
-      const confirmed=await read('home?scene=2');
+      const confirmed=await read('home?scene=3');
       const seat=seats[0].body, actor=confirmed.actors[confirmed.role];
       if(seats.length!==1 || seat.place!=='living' || seat.seat!=='seat' ||
           seat.version!==(confirmed.layoutVersions.living || 0) || actor?.seat!=='seat' || actor.pose!=='sit')
         throw Error('First room entry seat request mismatch');
       window.fetch=nativeFetch;
-      const write = await fetch('/heart-note/api/home?scene=2',{method:'POST',body:JSON.stringify({action:'note',id:noteID,text:'WebKit 回环验证'})});
+      const write = await fetch('/heart-note/api/home?scene=3',{method:'POST',body:JSON.stringify({action:'note',id:noteID,text:'WebKit 回环验证'})});
       if(!write.ok) throw Error('write '+write.status);
       const notes=await read('home/notes?before=9999');
       const list=await read('vault');
@@ -133,7 +133,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const upload=(fields,path='vault')=>fetch('/heart-note/api/'+path,{method:'POST',body:JSON.stringify(fields)});
       const capture={id:photoID,mime:'image/jpeg',data:booth.toDataURL('image/jpeg',.92).split(',')[1]};
       if(capture.data.length<32768)throw Error('Expected a photo larger than the ordinary write limit');
-      await rejected(upload(capture,'home?scene=2'),'oversize home request');
+      await rejected(upload(capture,'home?scene=3'),'oversize home request');
       await rejected(upload(capture,'vault?extra=1'),'query in upload path');
       await rejected(upload({...capture,mime:'image/png'}),'wrong MIME');
       await rejected(upload({...capture,id:'00000000-0000-0000-0000-000000000000'}),'non-v4 UUID');

@@ -27,6 +27,7 @@ $files = @(
     'server/app.py',
     'server/heart_push.py',
     'server/heart_home.py',
+    'server/heart_records.py',
     'server/home_geometry.py',
     'server/home_geometry.json',
     'server/heart_vault.py',

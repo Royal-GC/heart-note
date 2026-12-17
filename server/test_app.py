@@ -321,6 +321,58 @@ class ApiTests(unittest.TestCase):
             }))
         self.assertEqual(self.request("GET", "/home", token=first)[1]["online"], [])
 
+    def test_private_turntable_checks_the_current_pair_before_every_download(self):
+        import hashlib
+        from heart_records import PairRecords, record_pair
+
+        a, b, _ = self.create_pair()
+        stranger, _, _ = self.create_pair()
+        room = self.store.authenticate(a)["room_id"]
+        root = self.db_path.parent / "records"
+        root.mkdir()
+        with closing(self.store.connect()) as db:
+            binding = record_pair(db, room)
+        (root / "pair.sha256").write_text(binding, "ascii")
+        audio = b"ID3" + bytes(range(256))
+        meta = dict(title="Example", artist="Test", ms=12000)
+        (root / "tracks.json").write_text(json.dumps([dict(meta, sha256=hashlib.sha256(audio).hexdigest())]))
+        (root / "0.mp3").write_bytes(audio)
+        self.store.home.records = PairRecords(root)
+        path, track = "/home?scene=3", "/home/records/0"
+        self.assertEqual(self.request("GET", track)[0], 401)
+        self.assertEqual(self.request("GET", path, token=stranger)[1]["records"], [])
+        self.assertEqual(self.request("GET", track, token=stranger)[0], 404)
+        for user in (a, b):
+            self.assertEqual(self.request("GET", path, token=user)[1]["records"], [meta])
+            self.assertEqual(self.request("GET", track, token=user), (200, audio))
+            self.assertNotIn("records", self.request("GET", "/home?scene=2", token=user)[1])
+        for bad in ("1", "00", "-1", "0?room=1", "0.mp3", "%2e%2e", "0/1"):
+            self.assertEqual(self.request("GET", "/home/records/" + bad, token=a)[0], 404)
+        self.assertEqual(self.request("POST", track, token=a, body={})[0], 405)
+        # A corrupt file cannot be mistaken for the named track.
+        (root / "0.mp3").write_bytes(audio + b"altered")
+        self.assertEqual(self.request("GET", track, token=a)[0], 404)
+        (root / "0.mp3").write_bytes(audio)
+        arrange = dict(action="arrange", version=0, place="living",
+                       pieces={"accent": ["gramophone", 220, 162, False, -28]})
+        play = dict(action="device", place="living", slot="accent", item="gramophone", serial=0,
+                    version=1, on=True, track=0, cursor=2500)
+        for user in (a, stranger):
+            self.assertEqual(self.request("POST", path, token=user, body=arrange)[0], 200)
+        self.assertEqual(self.request("POST", path, token=stranger, body=play)[0], 400)
+        for inval in (dict(track=True), dict(track=1), dict(cursor=-1), dict(cursor=12000), dict(cursor=False)):
+            self.assertEqual(self.request("POST", path, token=a, body={**play, **inval})[0], 400)
+        self.assertEqual(self.request("POST", path, token=a, body=play)[0], 200)
+        self.assertEqual(self.request("POST", path, token=a, body=play), (409, {"error": "house_device_changed"}))
+        snapshot = self.request("GET", path, token=b)[1]
+        self.assertTrue(snapshot["devices"]["living"]["accent"]["on"])
+        self.assertEqual(snapshot["devices"]["living"]["accent"]["cursor"], 2500)
+        # A new member in a restored database must not inherit the pair binding.
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE members SET token_hash=? WHERE room_id=? AND role=2", ("0" * 64, room))
+        self.assertEqual(self.request("GET", track, token=a)[0], 404)
+        self.assertEqual(self.request("GET", path, token=a)[1]["records"], [])
+
     def test_home_scene_opt_in_exposes_terrace_without_changing_legacy_view(self):
         first, second, _ = self.create_pair()
         walk = {"action": "walk", "place": "terrace", "x": 9, "y": 5, "pose": "idle"}

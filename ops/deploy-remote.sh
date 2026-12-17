@@ -67,7 +67,7 @@ trap rollback ERR
 install -d -m 0755 "$home" "$home/releases" "$target" "$target/web"
 install -m 0644 "$stage/server/app.py" "$target/app.py"
 install -m 0644 "$stage/server/heart_push.py" "$target/heart_push.py"
-install -m 0644 "$stage/server/heart_home.py" "$target/heart_home.py"
+install -m 0644 "$stage/server/heart_home.py" "$stage/server/heart_records.py" "$target/"
 install -m 0644 "$stage/server/home_geometry.py" "$stage/server/home_geometry.json" "$target/"
 install -m 0644 "$stage/server/heart_vault.py" "$target/heart_vault.py"
 install -m 0644 "$stage/server/heart_apns.py" "$target/heart_apns.py"

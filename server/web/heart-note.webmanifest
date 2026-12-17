@@ -6,6 +6,7 @@
   "start_url": "/heart-note/",
   "scope": "/heart-note/",
   "display": "standalone",
+  "orientation": "portrait",
   "background_color": "#fff8f3",
   "theme_color": "#fff8f3",
   "icons": [

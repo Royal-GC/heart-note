@@ -10,7 +10,7 @@ const dest=process.argv[3]||path.join(process.cwd(),'output/playwright/passages'
 const command=(p,c)=>p.locator('[data-command="'+c+'"]:visible').first().tap();
 
 async function check(browser){
-  const ctx=await browser.newContext({viewport:{width:1450,height:805},deviceScaleFactor:1,hasTouch:true,isMobile:true,reducedMotion:'reduce'});
+  const ctx=await browser.newContext({viewport:{width:393,height:852},deviceScaleFactor:1,hasTouch:true,isMobile:true,reducedMotion:'reduce'});
   const page=await ctx.newPage();
   page.setDefaultTimeout(22000);
   const errors=[],missing=new Set(['home-manor.webp','home-chao-base.glb']),attempts=[];
@@ -56,10 +56,10 @@ async function check(browser){
   async function enter(place,point){
     let pos=await locate(point);
     if(!pos.ok){
-      for(let n=0;n<4&&!pos.ok;n++){
-        const dx=Math.max(-360,Math.min(360,730-pos.x)),dy=Math.max(-205,Math.min(205,408-pos.y));
-        await page.mouse.move(720,422);
-        await page.mouse.down();await page.mouse.move(720+dx,422+dy,{steps:6});await page.mouse.up();
+      for(let n=0;n<12&&!pos.ok;n++){
+        const dx=Math.max(-141,Math.min(141,194-pos.x)),dy=Math.max(-205,Math.min(205,405-pos.y));
+        await page.mouse.move(194,405);
+        await page.mouse.down();await page.mouse.move(194+dx,405+dy,{steps:6});await page.mouse.up();
         await page.waitForTimeout(150);
         pos=await locate(point);
       }
@@ -81,8 +81,8 @@ async function check(browser){
   await command(page,'close');
   await enter('kitchen',[981,546]);await enter('balcony',[582,554]);
   await enter('kitchen',[582,554]);await enter('living',[981,546]);
-  await enter('bedroom',[1561,530]);await enter('terrace',[883,313]);
-  await enter('bedroom',[883,313]);await enter('living',[1561,530]);
+  await enter('bedroom',[1561,530]);await enter('terrace',[846,292]);
+  await enter('bedroom',[846,292]);await enter('living',[1561,530]);
   assert.deepEqual(errors,[]);
   await ctx.close();
 }

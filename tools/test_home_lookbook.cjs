@@ -18,7 +18,7 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     p.on('pageerror',e=>errors.push(e.message));
     p.on('console',m=>{if(m.type()==='error'&&/shader|webgl|three\.|uncaught/i.test(m.text()))errors.push(m.text());});
     const home=async(user,body)=>{
-      const result=await context.request.fetch(url+'api/home?scene=2',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+user.token},data:body});
+      const result=await context.request.fetch(url+'api/home?scene=3',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+user.token},data:body});
       assert.equal(result.status(),200);
       return result.json();
     };
@@ -138,13 +138,13 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     await tab('sets');await active('[data-wardrobe-set="2"]');
     await cmd('wardrobe-save',false);await p.locator('.wardrobe-closet').waitFor({state:'hidden'});
     assert.deepEqual((await home(second)).garments['1'],favorite.garments);
-    console.log('PASS 8 paired previews, separate favorites, undo, persist and apply without touching peer');
+    console.log('PASS paired previews, separate favorites, undo, persist and apply without touching peer');
     await cmd('wardrobe');await tab('saved');await cmd('wardrobe-favorite');
     await p.waitForFunction(()=>document.querySelector('.closet-message')?.textContent.includes('已取消收藏'));
     assert.deepEqual((await home(first)).lookbook,[]);
     await cmd('wardrobe-match');await tab('sets');await set(4);
     await cmd('wardrobe-duo');
-    for(const [width,height] of [[320,568],[375,667],[430,932],[844,390],[1024,768],[1440,900]]){
+    for(const [width,height] of [[320,568],[375,667],[430,932]]){
       await p.setViewportSize({width,height});await p.waitForTimeout(280);
       await snap('size-'+width);
       const layout=await p.evaluate(()=>{
@@ -158,6 +158,6 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
       assert(Math.abs(layout.ratio-layout.expected)<.02,'preview should keep its aspect ratio on rotation '+JSON.stringify({width,layout}));
     }
     assert.deepEqual(errors,[]);
-    console.log('PASS removal, matching and rotation on narrow phones, landscape and tablet');
+    console.log('PASS removal, matching and rotation on portrait phones');
   }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -38,6 +38,7 @@ export function prepareWardrobe(role) {
     const material = mesh.material;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
+        studioMask: { value:new THREE.Vector2(role.studio?.leg||0,role.motionScale) },
         outerLayer: { value: role.outer ? 1 : 0 }, toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
         toShirt: { value: shirtInverse }, toDress: { value: dressInverse }, extra: role.extra,
         shoeEdge: { value: fit['mary-jane'].position[1] + fit['mary-jane'].scale * .015 },
@@ -59,6 +60,7 @@ export function prepareWardrobe(role) {
         knitPoint = (toKnit * vec4(bodyPoint, 1.0)).xyz;
       `);
       shader.fragmentShader = `
+        uniform vec2 studioMask;
         uniform vec4 clothes, edges;
         uniform mat4 toShirt, toDress;
         uniform vec3 extra;
@@ -67,6 +69,13 @@ export function prepareWardrobe(role) {
         varying vec3 bodyPoint, knitPoint;
       ` + shader.fragmentShader.replace('#include <map_fragment>', `
         #include <map_fragment>
+        if (studioMask.x > 0.) {
+          vec3 p=bodyPoint/studioMask.y;
+          float ax=abs(p.x);
+          float arm=dot(vec2(ax-.077,.457-p.y),vec2(.53,.848));
+          if((p.y<.492 || ax>.038) && p.y>studioMask.x &&
+            (ax<.102 || (p.y>.295 && arm<.156))) discard;
+        }
         if (abs(bodyPoint.x) < 0.098) {
           float y = bodyPoint.y;
           if (clothes.y > 0.5 && y > edges.y) {

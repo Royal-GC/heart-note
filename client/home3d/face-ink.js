@@ -231,8 +231,9 @@ export function applyFace(headObject, sheets, options = {}) {
     mesh.receiveShadow = true;
     mesh.castShadow = true;
   });
-  function setHair(hair) {
-    const tone = new THREE.Color(hair==='crop'?0x3b2a2a:0x724437);
+  function setHair(hair,index) {
+    const roots={6:0x38212a,7:0x7d3628,8:0x9e422b,9:0x8e351c};
+    const tone = new THREE.Color(roots[index]??(hair==='crop'?0x3b2a2a:0x724437));
     uniforms.underHair.value.set(tone.r,tone.g,tone.b,hair==='none'?0:1);
   }
   return { set, tune, setHair, selected, params };
