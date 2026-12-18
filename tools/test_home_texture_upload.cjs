@@ -37,9 +37,18 @@ async function render(browser,bridge) {
       canvas.width = 360;canvas.height = 450;
       const c = canvas.getContext('2d',{willReadFrequently:true});
       const samples = [];
-      for(const side of [0,1])for(const index of [-1,5,0,2,8,9,10,11,12]) {
-        const look={avatar:side,garments:index<0?HomeWardrobe.defaults():HomeWardrobe.forSet(index,side),
-          features:{hair:null,face:index===2?side+4:index===0?side+2:null}};
+      const samplesBySide=[
+        [[null,null],['cable-cardigan','linen-trousers'],['pine-varsity','cocoa-cords'],['honey-hoodie','ice-jeans'],
+          ['academym-top','weekendm-bottom'],['weekendm-top','motom-bottom'],['motom-top','harborm-bottom'],
+          ['harborm-top','coffeem-bottom'],['coffeem-top','academym-bottom']],
+        [[null,null],['lilac-cable','plum-pleats'],['sage-varsity','check-skirt'],['peach-hoodie','sea-pleats'],
+          ['academyf-top','weekendf-bottom'],['weekendf-top','motof-bottom'],['motof-top','harborf-bottom'],
+          ['harborf-top','coffeef-bottom'],['coffeef-top','academyf-bottom']]
+      ];
+      for(const side of [0,1])for(const [index,[top,bottom]] of samplesBySide[side].entries()) {
+        const garments=HomeWardrobe.defaults();
+        if(top!==null)Object.assign(garments,{top,bottom});
+        const look={avatar:side,garments,features:{hair:null,face:index===2?side+4:index===0?side+2:null}};
         await engine.ensure('test',look);
         c.clearRect(0,0,360,450);
         if(!engine.paint(c,'test',180,420,385,{detail:true,pose:'idle',yaw:.15}))throw Error('resident not painted');

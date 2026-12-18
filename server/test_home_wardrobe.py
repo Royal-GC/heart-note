@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from app import Store
-from heart_home import CHAO_ITEMS, HomeError, WARDROBE, project_garments
+from heart_home import CHAO_ITEMS, HomeError, SEPARATE_WARDROBE, WARDROBE, project_garments
 
 
 class WardrobeTests(unittest.TestCase):
@@ -79,50 +79,88 @@ class WardrobeTests(unittest.TestCase):
                     "outfit": project_garments(self.style), "garments": self.style, **change}, expanded=True)
         self.assertEqual(self.store.home.get(self.b, expanded=True)["revision"], view["revision"])
 
-    def test_lookbook_is_private_idempotent_and_independent_of_equipped_outfit(self):
-        before = self.store.home.get(self.a, expanded=True)
-        look = {"avatar": 0, "features": {"hair": 2, "face": None},
-                "garments": dict(self.style, hat="honey-wool", accessory="mocha-bag", top="pine-varsity",
-                                 bottom="cocoa-cords", shoes="varsity-canvas", dress="default")}
-        def toggle(save):
-            return self.store.home.change(self.a, {"action": "lookbook", "closet": 0, "look": look, "save": save}, expanded=True)
-        saved = toggle(True)
-        self.assertEqual(saved["lookbook"], [look])
-        self.assertEqual(toggle(True)["revision"], saved["revision"])
-        self.assertEqual(self.store.home.get(self.b, expanded=True)["lookbook"], [])
-        self.assertNotIn("lookbook", self.store.home.get(self.a))
-        self.assertEqual(saved["garments"], before["garments"])
-        self.assertEqual(Store(self.path).home.get(self.a, expanded=True)["lookbook"], [look])
-        self.write_closet(0, look["garments"])
-        worn = self.store.home.get(self.b, expanded=True)
-        self.assertEqual(worn["garments"]["1"], look["garments"])
-        self.assertEqual(set(worn["outfits"]["1"].values()), {None})
-        removed = toggle(False)
-        self.assertEqual(removed["lookbook"], [])
-        self.assertEqual(removed["garments"], worn["garments"])
-        self.assertEqual(toggle(False)["revision"], removed["revision"])
+    def test_removed_favorites_stay_in_storage_and_leave_the_api(self):
+        view = self.save(self.style)
+        look = {"avatar": 0, "features": {"hair": 2, "face": None}, "garments": self.style}
+        with closing(self.store.connect()) as db, db:
+            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.a["room_id"],)).fetchone()
+            model = json.loads(row["model"])
+            model["lookbooks"] = {"1": [look]}
+            db.execute("UPDATE little_homes SET model=? WHERE room_id=?", (json.dumps(model), self.a["room_id"]))
 
-    def test_lookbook_validates_before_writing_and_never_evicts(self):
-        look = {"avatar": 0, "features": {"hair": 2, "face": None}, "garments": dict(self.style, dress=None)}
-        def add(value):
-            return self.store.home.change(self.a, {"action": "lookbook", "closet": 0, "look": value, "save": True}, expanded=True)
-        for bad in [None, {"garments": {}}, dict(look, avatar=True), dict(look, role="2"),
-                    dict(look, features={"face": 6, "hair": 1}), dict(look, garments=dict(self.style, top="bad"))]:
-            with self.assertRaises(HomeError):
-                add(bad)
-        for i in range(8):
-            view = add(dict(look, features={"hair": 2 * (i % 3), "face": 2 * (i // 3)}))
-        with self.assertRaisesRegex(HomeError, "house_lookbook_full"):
-            add(look)
-        self.assertEqual(self.store.home.get(self.a, expanded=True)["revision"], view["revision"])
+        for expanded, separates in ((False, False), (True, False), (3, False), (3, True)):
+            for member in (self.a, self.b):
+                state = self.store.home.get(member, expanded=expanded, separates=separates)
+                self.assertNotIn("lookbook", state)
+                self.assertEqual(state["revision"], view["revision"])
+            for save in (False, True):
+                with self.assertRaises(HomeError):
+                    self.store.home.change(self.a, {"action": "lookbook", "closet": 0, "look": look, "save": save},
+                                           expanded=expanded, separates=separates)
 
-    def write_closet(self, side, style, member=None):
+        new_style = self.store.home.get(self.a, expanded=3, separates=True)["garments"]["1"]
+        self.write_closet(0, new_style, separates=True)
+        with closing(self.store.connect()) as db:
+            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.a["room_id"],)).fetchone()
+            self.assertEqual(json.loads(row["model"])["lookbooks"], {"1": [look]})
+
+    def test_every_old_dress_migrates_lazily_as_two_visible_pieces(self):
+        for dress in WARDROBE["dress"]:
+            side = int(dress not in CHAO_ITEMS)
+            role = str(side + 1)
+            old_style = dict.fromkeys(WARDROBE, "default")
+            old_style.update(dress=dress, hat="straw" if side == 0 else "tea-beret")
+            self.write_closet(side, old_style)
+            modern = self.store.home.get(self.a, expanded=3, separates=True)
+            self.assertEqual(modern["garments"][role],
+                             dict(hat=old_style["hat"], top=dress + "-top", bottom=dress + "-bottom",
+                                  shoes="default", accessory="default"))
+            legacy = self.store.home.get(self.b, expanded=3)
+            self.assertEqual(legacy["revision"], modern["revision"])
+            self.assertEqual(legacy["garments"][role], old_style)
+
+    def test_mixed_pieces_survive_legacy_writes_and_stay_in_their_closet(self):
+        style = dict.fromkeys(SEPARATE_WARDROBE, "default")
+        style.update(top="academym-top", bottom="motom-bottom")
+        modern = self.write_closet(0, style, separates=True)
+        self.assertEqual(modern["garments"]["1"], style)
+        with self.assertRaises(HomeError):
+            self.write_closet(1, style, separates=True)
+        with self.assertRaises(HomeError):
+            self.write_closet(0, dict(style, bottom="academym"), separates=True)
+
+        old = self.store.home.get(self.a, expanded=3)["garments"]["1"]
+        self.assertEqual(old, dict.fromkeys(WARDROBE, "default"))
+        self.write_closet(0, dict(old, hat="straw"))
+        old = self.store.home.get(self.a, expanded=True)["garments"]["1"]
+        self.write_closet(0, dict(old, shoes="cream-slippers"), expanded=True)
+        current = self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"]
+        self.assertEqual(current, dict(style, hat="straw", shoes="cream-slippers"))
+        old = self.store.home.get(self.a, expanded=3)["garments"]["1"]
+        self.write_closet(0, dict(old, top="pine-varsity"))
+        self.assertEqual(self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"],
+                         dict(current, top="pine-varsity"))
+
+    def test_same_source_pair_projects_back_to_an_old_dress(self):
+        style = dict.fromkeys(SEPARATE_WARDROBE, "default")
+        style.update(top="motom-top", bottom="motom-bottom")
+        self.write_closet(0, style, separates=True)
+        old = self.store.home.get(self.a, expanded=3)["garments"]["1"]
+        self.assertEqual(old, dict.fromkeys(WARDROBE, "default") | {"dress": "motom"})
+        self.write_closet(0, dict(old, hat="straw"))
+        self.assertEqual(self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"],
+                         dict(style, hat="straw"))
+        self.write_closet(0, dict(old, dress="default", top="pine-varsity"))
+        self.assertEqual(self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"],
+                         dict(style, top="pine-varsity"))
+
+    def write_closet(self, side, style, member=None, expanded=3, separates=False):
         return self.store.home.change(member or (self.a if side == 0 else self.b), {
             "action": "outfit", "avatar": side, "bodyAvatar": side, "closet": side,
             "garments": style, "features": {"hair": None, "face": None}, "outfit": project_garments(style)
-        }, expanded=3)
+        }, expanded=expanded, separates=separates)
 
-    def test_studio_favorites_stay_private_and_an_older_client_cannot_erase_them(self):
+    def test_an_older_client_cannot_erase_a_studio_outfit_or_hair(self):
         home = self.store.home
         style = dict.fromkeys(WARDROBE, "default")
         style["dress"] = "motom"
@@ -132,11 +170,7 @@ class WardrobeTests(unittest.TestCase):
             with self.assertRaises(HomeError):
                 home.change(self.a, dict(payload, features=dict(hair=hair, face=None)), expanded=3)
         home.change(self.a, payload, expanded=3)
-        home.change(self.a, dict(action="lookbook", closet=0, look=look, save=True), expanded=3)
-        self.assertEqual(home.get(self.a, expanded=3)["lookbook"], [look])
-        self.assertEqual(home.get(self.b, expanded=3)["lookbook"], [])
         old = home.get(self.a, expanded=True)
-        self.assertEqual(old["lookbook"], [])
         self.assertEqual(old["garments"]["1"]["dress"], "default")
         self.assertIsNone(old["features"]["1"]["hair"])
         with self.assertRaises(HomeError):
@@ -157,7 +191,7 @@ class WardrobeTests(unittest.TestCase):
                 self.assertEqual(project_garments(style), view["outfits"][role])
                 self.assertTrue(all(i is None or i < 4 for i in view["outfits"][role].values()))
 
-    def test_resident_identity_controls_both_closets_and_favorites(self):
+    def test_resident_identity_controls_both_closets(self):
         initial = self.store.home.change(self.b, {"action": "resident", "platform": "ios"}, expanded=True)
         self.assertEqual(initial["boyRole"], "2")
         chao = dict.fromkeys(WARDROBE, "default")
@@ -171,12 +205,4 @@ class WardrobeTests(unittest.TestCase):
                 self.write_closet(side, wrong, member)
             with self.assertRaises(HomeError):
                 self.write_closet(1 - side, wrong, member)
-            for tagged in (True, False):
-                data = {"action": "lookbook", "save": True, "look": {"avatar": side, "garments": wrong,
-                        "features": {"hair": None, "face": None}}}
-                if tagged:
-                    data["closet"] = side
-                with self.assertRaises(HomeError):
-                    self.store.home.change(member, data, expanded=True)
-            self.assertEqual(self.store.home.get(member, expanded=True)["lookbook"], [])
         self.assertEqual(self.store.home.get(self.a, expanded=True)["revision"], view["revision"])

@@ -100,6 +100,12 @@ const hairFits = {
 };
 const chaoCrop = [-.004,.019,-.185,1.298,1.285,1.412,-Math.PI/2-.077,.170];
 const clips={chaoCrop:[-.353,.665,.353],crop:[-.353,.635,.339],bob:[-.302,.647,.320]};
+const legacyPinafores=['daisy-dress','tartan-dress','sky-dress','berry-dress'];
+const halfId=(id,slot)=>typeof id==='string'&&id.endsWith('-'+slot)?id.slice(0,-slot.length-1):null;
+function tailoredPiece(id){
+  const fit=patternFor(id);
+  return fit?{...fit,id}:null;
+}
 function mount(source,fit){
   const [x,y,z,w,h,d,yaw=-Math.PI/2,pitch=0]=fit;
   const pivot=new THREE.Group(), frame=new THREE.Group();
@@ -112,7 +118,12 @@ function mount(source,fit){
   return pivot;
 }
 function resolve(look){
-  const a=look.avatar||0, g=look.garments;
+  const a=look.avatar||0, saved=look.garments;
+  const g=a===1&&!Object.prototype.hasOwnProperty.call(saved,'dress')?{
+    ...saved,
+    top:saved.top==='default'?'daisy-dress-top':saved.top,
+    bottom:saved.bottom==='default'?'daisy-dress-bottom':saved.bottom
+  }:saved;
   const id=a%2?'xuan':'chao', f=look.features?.face??a;
   const source=f%2?'xuan':'chao';
   const hairIndex=look.features?.hair??window.HomeWardrobe?.suggestedHair?.(g)??a;
@@ -122,17 +133,32 @@ function resolve(look){
   const clip=g.accessory==='default'?a===1?'cherry-pin':null:g.accessory;
   const color=({'mist-jacket':'sky','sage-vest':'mint','cable-cardigan':'oat','rose-cape':'rose','lilac-cable':'violet','apricot-knit':'honey','cherry-knit':'cherry'})[g.top]
       ||['sky','oat','oat','violet','honey','mint'][a];
-  const single=g.dress && g.dress!=='default';
-  const separate=!single&&['plum-pleats','check-skirt','sea-pleats'].includes(g.bottom);
-  const studio=single&&patternFor(g.dress);
-  const skirt=studio?studio.skirt:separate||(single?g.dress!=='indigo-overalls':g.bottom==='default'&&a===1&&g.top==='default');
-  const shirtOnly=single||skirt&&!separate||g.top===null||['navy-sailor','lagoon-sailor'].includes(g.top);
+  const single=Boolean(g.dress&&g.dress!=='default');
+  const topId=halfId(g.top,'top'),bottomId=halfId(g.bottom,'bottom');
+  const studioTop=!single&&tailoredPiece(topId),studioBottom=!single&&tailoredPiece(bottomId);
+  const fullStudio=single&&tailoredPiece(g.dress);
+  const tailored=fullStudio?{studio:fullStudio}:{
+    ...(studioTop&&{studioTop}),...(studioBottom&&{studioBottom})
+  };
+  const legacyBib=legacyPinafores.includes(topId)?topId:null;
+  const legacySkirt=legacyPinafores.includes(bottomId)?bottomId:null;
+  const indigo=single?g.dress==='indigo-overalls':bottomId==='indigo-overalls';
+  const plaid=!single&&['plum-pleats','check-skirt','sea-pleats'].includes(g.bottom);
+  const skirt=fullStudio?fullStudio.skirt:studioBottom?studioBottom.skirt:plaid||Boolean(legacySkirt)||
+    (single?!indigo:g.bottom==='default'&&a===1&&g.top==='default');
+  const shirtOnly=single||legacyBib||topId==='indigo-overalls'||skirt&&!plaid&&!legacySkirt&&!studioBottom||
+    g.top===null||['navy-sailor','lagoon-sailor'].includes(g.top);
   const shoe=g.shoes==='default'?(a%2?'mary-jane':'sneaker'):
     g.shoes===null?null:['berry-maryjanes','caramel-boots','blush-steps','cocoa-shoes'].includes(g.shoes)?'mary-jane':'sneaker';
-  const outer=!shirtOnly && ({'honey-hoodie':'honey','pine-varsity':'varsity','night-varsity':'varsity','peach-hoodie':'honey','sage-varsity':'varsity','berry-varsity':'varsity'}[g.top]||null);
-  const worn=studio?['sock',...(shoe?[shoe]:[])]:[...(outer?[]:['shirt']),...(!shirtOnly?['knit']:[]),skirt?'pinafore':'pants','sock',...(shoe?[shoe]:[])];
-  return {id,studio,hat,hair,clip,outer,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
-    hairIndex,shoe,g,skirt,separate,single,bottom:g.bottom};
+  const outer=!shirtOnly&&!studioTop && ({'honey-hoodie':'honey','pine-varsity':'varsity','night-varsity':'varsity','peach-hoodie':'honey','sage-varsity':'varsity','berry-varsity':'varsity'}[g.top]||null);
+  const worn=[];
+  if(!fullStudio&&!studioTop&&!outer)worn.push('shirt');
+  if(!fullStudio&&!studioTop&&!shirtOnly)worn.push('knit');
+  if(legacyBib)worn.push('bib');
+  if(!fullStudio&&!studioBottom)worn.push(skirt?'pinafore':'pants');
+  worn.push('sock',...(shoe?[shoe]:[]));
+  return {id,tailored,hat,hair,clip,outer,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
+    hairIndex,g,skirt,plaid,single,legacyBib,legacySkirt,indigo};
 }
 function tint(node,rgb){
   if(rgb)node?.traverse(m=>{if(m.isMesh)m.material.color.setRGB(...rgb);});
@@ -172,19 +198,21 @@ function init(){
 }
 
 async function assemble(look){
-  const {id,studio,hat,hair,hairIndex,clip,outer,worn,color,eye,source,g,single,separate,skirt}=resolve(look);
-  const [rig,base,wig,cap,pin,pouch,suit,...layers]=await Promise.all([
+  const {id,tailored,hat,hair,hairIndex,clip,outer,worn,color,eye,source,g,single,plaid,skirt,legacyBib,legacySkirt,indigo}=resolve(look);
+  const fits=Object.entries(tailored);
+  const [rig,base,wig,cap,pin,pouch,layers,cloth]=await Promise.all([
     get(id+'-rig-body'),get(id+'-base'),get(hairIndex>=6?'hair-'+hairIndex:hair==='crop'?'tuft':'bob'),
     hat==='none'?null:get(id+'-'+hat),['lavender','cherry-pin','wheat-scarf','acorn-bag'].includes(clip)?get('flower'):null,
     ['plush-bag','mocha-bag'].includes(clip)?get('teddy'):null,
-    studio?get('look-'+g.dress):null,
-    ...worn.map(s=>get(s==='knit'?(outer||'knit-chao'):s==='pinafore'&&separate?'plaid':s))
+    Promise.all(worn.map(s=>get(s==='knit'?(outer||'knit-chao'):s==='bib'?'pinafore':s==='pinafore'&&plaid?'plaid':s))),
+    Promise.all(fits.map(([,fit])=>get('look-'+fit.id)))
   ]);
   const root=new THREE.Group(),head=new THREE.Group(),body=cloneRig(rig);
   const knitFit={...outfit[id]};
   if(outer)knitFit.fitted=knitFit[outer];
-  if(separate)knitFit.pinafore=knitFit.plaid;
-  const role={id,studio,root,body,head,outer,knitFit,g,single,separate,color,features:{eyes:eye,mouth:eye}};
+  knitFit.bib=knitFit.pinafore;
+  if(plaid)knitFit.pinafore=knitFit.plaid;
+  const role={id,tailored,root,body,head,outer,knitFit,g,single,legacyBib,legacySkirt,color,features:{eyes:eye,mouth:eye}};
   const scale=id==='chao'?.238:.236;
   const f=fit[id];
   body.rotation.y=f.yaw;
@@ -212,16 +240,16 @@ async function assemble(look){
     if(hair==='crop'&&!cap)locks.rotation.z=-.02;
     head.add(applyHair(locks,hair,hat,hairIndex));
   }
-  let ornament;
+  let hatLayer,accessoryLayer;
   if(cap){
     const hatModel=cap.clone();
     hatModel.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
     hatModel.scale.set(1.405,1.15,1.41);hatModel.position.set(0,-.032,.015);
     tint(hatModel,{'moss-beret':[.48,1.12,.59],'cherry-beret':[1.25,.29,.39],'star-cap':[.71,.7,1.36],'berry-bonnet':[1.21,.46,.61],'honey-wool':[1.07,.48,.18],'snow-knit':[.42,.81,1.66],'vanilla-wool':[1.32,1.08,.72],'tea-beret':[.72,1.39,.85]}[g.hat]);
-    head.add(hatModel);ornament=hatModel;
+    head.add(hatModel);hatLayer=hatModel;
   }
   if(pin){
-    const badge=pin.clone();ornament=badge;
+    const badge=pin.clone();accessoryLayer=badge;
     badge.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
     const badgeOnHead=!cap&&clip!=='acorn-bag';
     if(badgeOnHead){
@@ -247,30 +275,32 @@ async function assemble(look){
     bag.rotation.y=-Math.PI/2;
     bag.scale.setScalar(.107);
     bag.position.y=-.067;
-    pivot.add(bag);root.add(pivot);ornament=pivot;
-    role.pouch={pivot,ratio,x:.064,y:skirt?(separate?.294:.334):.305,
-      z:skirt?(separate?.115:.135):outer?.107:.097,
-      pitch:skirt?(separate?-.375:-.32):-.07};
+    pivot.add(bag);root.add(pivot);accessoryLayer=pivot;
+    role.pouch={pivot,ratio,x:.064,y:skirt?(plaid?.294:.334):.305,
+      z:skirt?(plaid?.115:.135):outer?.107:.097,
+      pitch:skirt?(plaid?-.375:-.32):-.07};
   }
   worn.forEach((item,i)=>{
     addLayer(role,item,layers[i]);role.worn.add(item);
     attachGarment(role,item);
   });
-  if(studio){tailor(role,suit,studio);attachGarment(role,'studio');}
+  fits.forEach(([slot,fit],i)=>{
+    tailor(role,cloth[i],fit,slot);attachGarment(role,slot);
+  });
   dress(role,'fitted',false);
-  if(separate)role.extra.value.y=.25;
-  tint(role.layers.pants,single?[.25,.38,.67]:g.bottom==='denim-shorts'?[.37,.69,1.22]:g.bottom==='petal-pants'?[1.23,.71,.93]:g.bottom===null?[.92,.9,.98]:null);
+  if(plaid||legacySkirt)role.extra.value.y=.25;
+  tint(role.layers.pants,indigo?[.25,.38,.67]:g.bottom==='denim-shorts'?[.37,.69,1.22]:g.bottom==='petal-pants'?[1.23,.71,.93]:g.bottom===null?[.92,.9,.98]:null);
   tint(role.layers.sneaker,{'cream-slippers':[1.52,1.29,1.05],'sage-wellies':[.76,1.35,.77]}[g.shoes]);
   tint(role.layers['mary-jane'],g.shoes==='berry-maryjanes'?[1.39,.62,1.43]:null);
   // The catalog renderer uses the very same objects, fits and materials.
   // Visibility is scoped to its own disposable actor; cached GLBs stay intact.
   if(look.isolate){
     const l=role.layers;
-    const items={top:[l.knit||l.shirt],bottom:[l.pants||l.pinafore],
-      dress:studio?[l.studio]:[l.shirt,l.pinafore||l.pants],shoes:[l.sneaker||l['mary-jane']],
-      hat:[ornament],accessory:[ornament]}[look.isolate];
+    const items={top:[l.studioTop||l.knit||l.shirt,l.bib],bottom:[l.studioBottom||l.pants||l.pinafore],
+      dress:l.studio?[l.studio]:[l.shirt,l.pinafore||l.pants],shoes:[l.sneaker||l['mary-jane']],
+      hat:[hatLayer],accessory:[accessoryLayer]}[look.isolate]||[];
     root.traverse(mesh=>{if(mesh.isMesh)mesh.visible=false;});
-    for(const item of items)item.traverse(mesh=>{if(mesh.isMesh)mesh.visible=true;});
+    for(const item of items)item?.traverse(mesh=>{if(mesh.isMesh)mesh.visible=true;});
   }
   return role;
 }

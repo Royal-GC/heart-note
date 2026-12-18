@@ -132,7 +132,7 @@
   let timer=0, poll=null, writing=false, intent=0;
   let motion=null, motionFlight=null, arrivalTimer=0, floorMark=null, actionEffect=null;
   let travel=null;
-  let draft=null, wardrobeDraft=null, wardrobeTab='hat';
+  let draft=null, wardrobeDraft=null, wardrobeTab='top';
   let noteText='', reply=null, noteKey='', olderNotes=[], moreNotes=false;
   let gallery=[], galleryNext=null, galleryBusy=false, galleryError='', galleryChoosing=false;
   const framePhotos=new Map();
@@ -993,7 +993,8 @@
   }
 
   async function fetchAPI(path,body,signal) {
-    const route=path==='home'?'home?scene=3':path.startsWith('home?')?path+'&scene=3':path;
+    const homeProtocol='scene=3&wardrobe=separates';
+    const route=path==='home'?'home?'+homeProtocol:path.startsWith('home?')?path+'&'+homeProtocol:path;
     const response=await fetch('/heart-note/api/'+route,{
       method:body?'POST':'GET',headers:{...(credential==='native-session'?{}:{Authorization:'Bearer '+credential}),...(body?{'Content-Type':'application/json'}:{})},
       body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',signal
@@ -1136,7 +1137,7 @@
     }
     if(switched){
       // The first native login can resolve an unknown role during a web fitting.
-      wardrobeBase=savedOutfit();wardrobeDraft=savedOutfit();wardrobeTab='sets';
+      wardrobeBase=savedOutfit();wardrobeDraft=savedOutfit();wardrobeTab='top';
       comparing=false;duo=false;focusY=null;closeUp=false;
       fittingHistory=[];fittingMessage='已切换到'+memberName(model.role)+'的衣橱';
     }
@@ -1176,7 +1177,7 @@
     }
   }
   const errors={house_geometry_angle:'超出了这件家具的旋转范围。',house_geometry_room:'这个房间不适合摆这件家具。',
-    house_device_changed:'这件家具的状态刚刚变了，请再看一下。',house_lookbook_full:'收藏已满 8 套，先取消一套收藏再试。',house_geometry_route:'家具挡住了必经路线，请给站位或出入口留一条路。',
+    house_device_changed:'这件家具的状态刚刚变了，请再看一下。',house_geometry_route:'家具挡住了必经路线，请给站位或出入口留一条路。',
     house_geometry_overlap:'家具脚印重叠，请挪开一点。',house_geometry_door:'这里是出入口，请挪开一点。',
     house_geometry_edge:'家具超出了地板边缘。',house_layout_changed:'对方刚刚保存了布置，你的草稿还在。',
     house_rug_changed:'对方刚换了地毯，已取回新款式，请重新选择。',
@@ -1781,8 +1782,9 @@
       const cached=readDraft(kind);
       const kept=cached?.closet===undefined||cached.closet===wardrobe.sideFor(model)?cached:null;
       fittingHistory=[];duo=false;comparing=false;fittingMessage='';
-      wardrobeBase=kept?.wardrobeBase||savedOutfit();
-      wardrobeDraft=kept?.wardrobeDraft||savedOutfit();wardrobeTab=Object.prototype.hasOwnProperty.call(tabsFor(wardrobe.sideFor(model)),kept?.wardrobeTab)?kept.wardrobeTab:'sets';
+      wardrobeBase=kept?.wardrobeBase?wardrobe.normalize(kept.wardrobeBase):savedOutfit();
+      wardrobeDraft=kept?.wardrobeDraft?wardrobe.normalize(kept.wardrobeDraft):savedOutfit();
+      wardrobeTab=Object.hasOwn(wardrobeTabs,kept?.wardrobeTab)?kept.wardrobeTab:'top';
       if(kept)notice='已恢复上次的试穿。';
     }
     if(kind==='notes'){olderNotes=[];moreNotes=model.olderNotes;}
@@ -2076,7 +2078,7 @@
     if(previewPose==='sleep')return .07;
     const {accessory,hat}=wardrobe.wornPieces(wardrobeDraft);
     const flower=!hat&&['wheat-scarf','cherry-pin','lavender'].includes(accessory);
-    const line=({hat:.88,hair:.81,face:.74,top:.472,bottom:.254,dress:.39,shoes:.118,
+    const line=({hat:.88,hair:.81,face:.74,top:.472,bottom:.254,shoes:.118,
       accessory:['plush-bag','mocha-bag'].includes(accessory)?.345:flower?.85:.51})[wardrobeTab]??.482;
     return previewPose==='sit'?line-.275:line;
   }
@@ -2085,7 +2087,7 @@
     // Reserve the same room for both looks when comparing. A bucket hat
     // projects further out than a beret, especially on a three-quarter turn.
     const looks=[wardrobeDraft,savedOutfit()];
-    if(duo)looks.push(pairPreview(),wardrobe.resolve(model,peer()));
+    if(duo)looks.push(pairPreview());
     const brim=looks.some(look=>wardrobe.wornPieces(look).hat==='straw');
     return (brim?1.49:1.70)/(duo?2:1);
   }
@@ -2145,13 +2147,8 @@
     preview.dataset.view=comparing?'original':'draft';
     if(animated)previewTick=setTimeout(drawWardrobePreview,52);
   }
-  function currentSet(look){
-    return wardrobe.sets.findIndex((_,i)=>wardrobe.equal(look,{...look,garments:wardrobe.forSet(i,wardrobe.sideFor(model))}));
-  }
   function pairPreview(){
-    const paired=wardrobe.resolve(model,peer()),theme=currentSet(wardrobeDraft);
-    if(theme>=0)paired.garments=wardrobe.forSet(theme,wardrobe.sideFor(model,peer()));
-    return paired;
+    return wardrobe.resolve(model,peer());
   }
   async function updateFitting(){
     const ticket=++previewTicket,waiting=drawer.querySelector('.wardrobe-progress');
@@ -2171,10 +2168,7 @@
       previewReady=true;previewError=false;
       if(waiting)waiting.hidden=true;
       if(save)save.disabled=comparing||wardrobe.equal(wardrobeDraft,savedOutfit());
-      const mark=drawer.querySelector('[data-command="wardrobe-favorite"]');
-      if(mark)mark.disabled=comparing||!Array.isArray(model.lookbook);
       drawWardrobePreview();
-      if(wardrobeTab==='saved')void showSavedThumbnails(ticket);
     }catch{
       if(ticket!==previewTicket||!wardrobeDraft)return;
       previewError=true;
@@ -2240,54 +2234,27 @@
     for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,finish);
   }
   function iconTile(button,key){
-    const index=wardrobe.tiles.indexOf(key);
+    const split=wardrobe.splitTiles.indexOf(key);
+    const index=split<0?wardrobe.tiles.indexOf(key):split;
     if(index<0)return;
-    const {columns,rows}=wardrobe.atlas;
+    const {columns,rows}=split<0?wardrobe.atlas:wardrobe.splitAtlas;
     const frame=el('span',undefined,'closet-picture');
-    thumb(frame,'closet-tile',index,columns,rows);
+    thumb(frame,split<0?'closet-tile':'closet-tile closet-split-tile',index,columns,rows);
     button.prepend(frame);
   }
-  const miniatures=new Map();
-  async function showSavedThumbnails(ticket){
-    const engine=window.HomeResidents;
-    for(const mini of drawer.querySelectorAll('[data-wardrobe-saved] canvas')){
-      const look=model.lookbook?.[Number(mini.parentNode.dataset.wardrobeSaved)];
-      if(!look||ticket!==previewTicket)return;
-      const key=JSON.stringify(look);
-      if(!miniatures.has(key)){
-        try{
-          await wait(25);
-          if(ticket!==previewTicket)return;
-          await engine.ensure('saved-mini',look);
-          if(ticket!==previewTicket)return;
-          const icon=el('canvas');icon.width=icon.height=152;
-          if(engine.paint(icon.getContext('2d'),'saved-mini',76,144,130,{detail:true,yaw:.18,pose:'idle'})){
-            if(miniatures.size>=12)miniatures.delete(miniatures.keys().next().value);
-            miniatures.set(key,icon);
-          }
-        }catch{ /* the name still loads a complete editable look */ }
-        finally{if(ticket===previewTicket)engine.drop('saved-mini');}
-      }
-      if(miniatures.has(key))mini.getContext('2d').drawImage(miniatures.get(key),0,0);
-    }
-  }
-  const commonTabs={sets:'套装',wearing:'身上',saved:'收藏',top:'上装',bottom:'下装',dress:'连体衣',hat:'帽饰',
+  const wardrobeTabs={top:'上装',bottom:'下装',wearing:'身上',hat:'帽饰',
     shoes:'鞋子',accessory:'配饰',base:'造型',hair:'发型',face:'面部'};
-  function tabsFor(side){
-    return {...commonTabs,bottom:side?'裙裤':'裤装',dress:side?'裙装与连体衣':'全身装'};
-  }
-  const tailored=new Set(wardrobe.studio);
+  const tailored=new Set(wardrobe.splitTiles);
   const featuredPieces=new Set(['honey-hoodie','peach-hoodie','pine-varsity','night-varsity','sage-varsity','berry-varsity','check-skirt','plush-bag','mocha-bag']);
   function renderWardrobe(){
     recordDraft();
     if(!wardrobeDraft)return;
     if(!model.paired)duo=false;
-    const side=wardrobe.sideFor(model),closetTabs=tabsFor(side);
-    const changed=!wardrobe.equal(savedOutfit(),wardrobeDraft), looks=model.lookbook||[];
+    const side=wardrobe.sideFor(model);
+    const changed=!wardrobe.equal(savedOutfit(),wardrobeDraft);
     if(!changed)comparing=false;
-    const saved=looks.some(look=>wardrobe.equal(look,wardrobeDraft));
     const key=JSON.stringify([wardrobeTab,wardrobeDraft,changed,previewPose,previewYaw,model.boyRole,model.role,
-      previewError,closeUp,duo,comparing,comparing&&savedOutfit(),duo&&pairPreview(),looks,fittingMessage,fittingHistory.length]);
+      previewError,closeUp,duo,comparing,comparing&&savedOutfit(),duo&&pairPreview(),fittingMessage,fittingHistory.length]);
     if(drawer.dataset.wardrobe===key)return;
     const focused=drawer.contains(document.activeElement) && document.activeElement.matches(':focus-visible')?
       {...document.activeElement.dataset}:null;
@@ -2310,7 +2277,7 @@
       command(controls,'试穿','wardrobe-draft',!comparing);
       heading.lastElementChild.before(controls);
     }else{
-      const guide=el('span',closeUp?'左右转身 · 上下移动':duo?(currentSet(wardrobeDraft)>=0?'情侣装 · 只保存自己':'左边是我 · 右边是对方'):'拖动转身 · 双击细看','wardrobe-studio');
+      const guide=el('span',closeUp?'左右转身 · 上下移动':duo?'左边是我 · 右边是对方':'拖动转身 · 双击细看','wardrobe-studio');
       heading.lastElementChild.before(guide);
     }
     preview.append(heading);
@@ -2340,7 +2307,7 @@
     const closet=el('div',undefined,'wardrobe-closet');
     const tabs=el('nav',undefined,'wardrobe-tabs');
     tabs.setAttribute('aria-label','衣橱分类');
-    for(const [name,label] of Object.entries(closetTabs)){
+    for(const [name,label] of Object.entries(wardrobeTabs)){
       addButton(tabs,label,wardrobeTab===name,{wardrobeTab:name});
     }
     const categories=el('div',undefined,'closet-categories');
@@ -2348,7 +2315,7 @@
     const more=el('label','全部','closet-more');
     const picker=el('select');
     picker.setAttribute('aria-label','全部分类');
-    for(const [id,name] of Object.entries(closetTabs)){
+    for(const [id,name] of Object.entries(wardrobeTabs)){
       const option=el('option',name);option.value=id;option.selected=wardrobeTab===id;picker.append(option);
     }
     picker.addEventListener('change',()=>{void changeWardrobe({wardrobeTab:picker.value});});
@@ -2360,42 +2327,25 @@
       const btn=addButton(choices,label,active,{[code]:kind});
       btn.prepend(el('span',icon,'wardrobe-blank'));return btn;
     };
-    if(wardrobeTab==='sets'){
-      const active=currentSet(wardrobeDraft);
-      const order=wardrobe.sets.map((_,i)=>i);
-      for(const i of [...order.slice(8),...order.slice(0,8)]){
-        const [name]=wardrobe.sets[i];
-        const item=addButton(choices,name,active===i,{wardrobeSet:String(i)});
-        iconTile(item,'set-'+i+'-'+side);
-      }
-    }else if(wardrobeTab==='wearing'){
+    if(wardrobeTab==='wearing'){
       const look=comparing?savedOutfit():wardrobeDraft;
       const worn=wardrobe.wornPieces(look);
-      const slots=['hat',...(worn.dress?['dress']:['top','bottom']),'shoes','accessory'];
+      const slots=['top','bottom','hat','shoes','accessory'];
       for(const slot of slots){
         const id=worn[slot],dest=slot;
         const item=wardrobe.catalog[slot]?.find(([key])=>key===id);
-        const name=item?.[1]||({top:'基础衬衫',bottom:'基础长裤',shoes:'袜子',hat:'加帽饰',accessory:'加配饰'})[slot]||closetTabs[dest];
+        const name=item?.[1]||({top:'基础衬衫',bottom:'基础长裤',shoes:'袜子',hat:'加帽饰',accessory:'加配饰'})[slot];
         const piece=addButton(choices,name,false,{wardrobeJump:dest});
         piece.removeAttribute('aria-pressed');
-        piece.setAttribute('aria-label',name+'，前往'+closetTabs[dest]);
+        piece.setAttribute('aria-label',name+'，前往'+wardrobeTabs[dest]);
         if(item)iconTile(piece,id);
         else piece.prepend(el('span',slot==='hat'||slot==='accessory'?'＋':'↗','wardrobe-blank'));
       }
-      choices.append(el('p','点单件，直接换这一处。','closet-empty'));
-    }else if(wardrobeTab==='saved'){
-      if(model.paired)clearItem('配对方一套','command','wardrobe-match','♡');
-      looks.forEach((look,i)=>{
-        const item=addButton(choices,wardrobe.description(look,side),wardrobe.equal(look,wardrobeDraft),{wardrobeSaved:String(i)});
-        const mini=el('canvas');mini.width=mini.height=152;mini.setAttribute('aria-hidden','true');item.prepend(mini);
-      });
-      if(!looks.length)choices.append(el('p','搭配好后点下方的「收藏」，可以保存 8 套。','closet-empty'));
     }else if(wardrobeTab==='base'){
       styles.forEach((label,avatar)=>{
         if(avatar%2!==side)return;
         iconTile(addButton(choices,label,wardrobeDraft.avatar===avatar,{wardrobeBase:String(avatar)}),'base-'+avatar);
       });
-      clearItem('恢复默认','command','wardrobe-default','↺');
     }else if(['hair','face'].includes(wardrobeTab)){
       const selected=wardrobeDraft.features[wardrobeTab];
       const names=wardrobeTab==='hair'?wardrobe.hairNames:['清朗','温柔','圆眼清朗','圆眼温柔','笑眼清朗','笑眼温柔'];
@@ -2407,16 +2357,14 @@
       clearItem('随造型','wardrobeFeature','default','↺',selected===null);
     }else{
       const equipped=wardrobeDraft.garments[wardrobeTab];
-      const clear=clearItem(({top:'只穿衬衫',bottom:'基础长裤',dress:'穿回分件',shoes:'只穿袜子',accessory:'摘下配饰',hat:'摘下帽子'})[wardrobeTab],
+      const clear=clearItem(({top:'基础衬衫',bottom:'基础长裤',shoes:'只穿袜子',accessory:'摘下配饰',hat:'摘下帽子'})[wardrobeTab],
         'command','wardrobe-remove','−',equipped===null);
-      clear.disabled=equipped===null&&!(['top','bottom'].includes(wardrobeTab)&&wardrobeDraft.garments.dress);
+      clear.disabled=equipped===null;
       // Sort a copy. The catalog's original index order maps the legacy save.
       const rank=id=>tailored.has(id)?2:Number(featuredPieces.has(id));
       const items=[...wardrobe.racks[side][wardrobeTab]].sort(([a],[b])=>rank(b)-rank(a));
-      const onePiece=wardrobeDraft.garments.dress;
       items.forEach(([id,label])=>{
-        const active=equipped===id&&!(onePiece&&onePiece!=='default'&&['top','bottom'].includes(wardrobeTab));
-        iconTile(addButton(choices,label,active,{wardrobeItem:id}),id);
+        iconTile(addButton(choices,label,equipped===id,{wardrobeItem:id}),id);
       });
       choices.append(clear);
       clearItem('随造型','wardrobeItem','default','↺',equipped==='default');
@@ -2426,10 +2374,8 @@
     const actions=el('div',undefined,'wardrobe-actions');
     command(actions,'撤销','wardrobe-undo').disabled=!fittingHistory.length;
     command(actions,'穿回原搭','wardrobe-reset').disabled=!changed;
-    const favorite=command(actions,saved?'取消收藏':'♡ 收藏','wardrobe-favorite',saved);
-    favorite.disabled=true;
-    command(actions,comparing?'返回试穿':'穿这套',comparing?'wardrobe-draft':'wardrobe-save').disabled=!comparing;
-    for(const b of actions.querySelectorAll('button:not([data-command="wardrobe-favorite"])'))b.removeAttribute('aria-pressed');
+    command(actions,comparing?'返回试穿':'保存穿着',comparing?'wardrobe-draft':'wardrobe-save').disabled=!comparing;
+    for(const b of actions.querySelectorAll('button'))b.removeAttribute('aria-pressed');
     closet.append(actions);
     if(fittingMessage){
       const feedback=el('div',fittingMessage,'closet-message');
@@ -2454,13 +2400,13 @@
   async function changeWardrobe(data) {
     const draft=wardrobeDraft;
     if(!draft)return;
-    const before=wardrobe.normalize(draft),side=wardrobe.sideFor(model),closetTabs=tabsFor(side);
+    const before=wardrobe.normalize(draft),side=wardrobe.sideFor(model);
     fittingMessage='';
     if(data.command==='wardrobe-original'||data.command==='wardrobe-draft'){
       comparing=data.command==='wardrobe-original'&&!wardrobe.equal(draft,savedOutfit());
       renderWardrobe();return;
     }
-    if(data.wardrobeJump&&Object.prototype.hasOwnProperty.call(closetTabs,data.wardrobeJump)){
+    if(data.wardrobeJump&&Object.hasOwn(wardrobeTabs,data.wardrobeJump)){
       comparing=false;wardrobeTab=data.wardrobeJump;focusY=null;
       if(previewPose!=='sleep')closeUp=true;
       renderWardrobe();
@@ -2468,19 +2414,12 @@
       if(item)grid.scrollTop+=item.getBoundingClientRect().top-grid.getBoundingClientRect().top;
       return;
     }
-    if(data.wardrobeTab && Object.prototype.hasOwnProperty.call(closetTabs,data.wardrobeTab)){
-      if(wardrobeTab!==data.wardrobeTab && ['sets','wearing','base','saved'].includes(data.wardrobeTab))closeUp=false;
+    if(data.wardrobeTab && Object.hasOwn(wardrobeTabs,data.wardrobeTab)){
+      if(wardrobeTab!==data.wardrobeTab && ['wearing','base'].includes(data.wardrobeTab))closeUp=false;
       wardrobeTab=data.wardrobeTab;focusY=null;
     }else if(data.wardrobeBase!==undefined){
       if(!styles[Number(data.wardrobeBase)]||Number(data.wardrobeBase)%2!==side)return;
       draft.avatar=Number(data.wardrobeBase);
-      draft.garments=wardrobe.defaults();draft.features=wardrobe.features();
-    }else if(data.wardrobeSet!==undefined){
-      if(!wardrobe.sets[Number(data.wardrobeSet)])return;
-      draft.garments=wardrobe.forSet(Number(data.wardrobeSet),side);
-    }else if(data.wardrobeSaved!==undefined){
-      const look=model.lookbook?.[Number(data.wardrobeSaved)];
-      if(look)wardrobeDraft=wardrobe.normalize(look);
     }else if(data.wardrobeFeature!==undefined && ['hair','face'].includes(wardrobeTab)){
       const choices=wardrobeTab==='hair'?wardrobe.hairNames:styles;
       if(data.wardrobeFeature!=='default'&&(!choices[Number(data.wardrobeFeature)]||Number(data.wardrobeFeature)%2!==side))return;
@@ -2490,25 +2429,10 @@
       const slot=wardrobeTab;
       if(id!=='default'&&!wardrobe.racks[side][slot].some(([key])=>id===key))return;
       draft.garments[slot]=id;
-      if(['top','bottom'].includes(slot))draft.garments.dress='default';
-    }else if(data.command==='wardrobe-remove'){
+    }else if(data.command==='wardrobe-remove' && Object.hasOwn(wardrobe.catalog,wardrobeTab)){
       draft.garments[wardrobeTab]=null;
-      if(['top','bottom'].includes(wardrobeTab))draft.garments.dress='default';
-    }else if(data.command==='wardrobe-default'){
-      draft.garments=wardrobe.defaults();draft.features=wardrobe.features();
     }else if(data.command==='wardrobe-duo'){
       duo=!duo;
-    }else if(data.command==='wardrobe-match'){
-      const other=wardrobe.resolve(model,peer());
-      const theme=wardrobe.matchTheme(other,1-side);
-      draft.garments=wardrobe.forSet(theme,side);
-      fittingMessage='和'+memberName(peer())+'搭配 · '+wardrobe.sets[theme][0];
-    }else if(data.command==='wardrobe-favorite'){
-      if(!previewReady||comparing)return;
-      const save=!model.lookbook.some(look=>wardrobe.equal(look,draft));
-      const ok=await update({action:'lookbook',look:before,save,closet:side});
-      if(wardrobeDraft!==draft)return;
-      fittingMessage=ok?(save?'已收藏 · '+model.lookbook.length+' / 8':'已取消收藏'):(notice||'保存失败，请重试');
     }else if(data.command==='wardrobe-detail'){
       closeUp=!closeUp;focusY=null;
     }else if(data.command==='wardrobe-turn'){

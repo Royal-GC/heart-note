@@ -499,7 +499,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 }
 [data-heart-home] [data-owner=xuan] .wardrobe-compare button[aria-pressed=true] {background:#92485a;}
 [data-heart-home] .wardrobe-actions [data-command="wardrobe-draft"] {background:#496749; color:#fff;}
-.wardrobe-choices[data-tab=wearing] .closet-empty { grid-column:span 2; color:#6d513e; font-size:12px; }
 .wardrobe-preview .house-panel-head strong {
   white-space: nowrap;
   font-size: clamp(13px, 3.85vw, 16px);
@@ -676,6 +675,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   height:100%;width:auto;max-width:none;flex:none;margin:0;
   background-image:url('home-catalog.webp');
 }
+.closet-split-tile {background-image:url('home-catalog-separates.webp');}
 .wardrobe-blank {
   display:grid;
   place-items:center;
@@ -683,9 +683,8 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   font-size:1.62rem;
 }
 .closet-empty {grid-column:span 3;align-self:center;color:#85634b;font-size:.85rem;padding:0 10px;margin:0;}
-.wardrobe-actions {display:grid;grid-template-columns:.78fr 1.09fr 1.07fr 1.22fr;gap:6px;}
+.wardrobe-actions {display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:6px;}
 [data-heart-home] .wardrobe-actions button {min-width:44px;padding-inline:3px;font-size:clamp(12px,.8125rem,16px);}
-[data-heart-home] .wardrobe-actions [data-command="wardrobe-favorite"] {color:#943d52;background:#ffe3df;border-color:#cb937e;box-shadow:0 2px 0 #bd8973;}
 .wardrobe-actions [data-command="wardrobe-save"] {font-weight:750;}
 .closet-message {position:absolute;z-index:3;top:calc(52px + max(9px, env(safe-area-inset-top)));max-width:90%;font-size:.825rem;line-height:1.4;color:#fffce9;background:#453220e6;padding:7px 13px;border-radius:12px;pointer-events:none;}
 

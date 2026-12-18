@@ -32,13 +32,15 @@ export function prepareWardrobe(role) {
   role.shirtToDress.value.premultiply(dressInverse);
   role.body.updateWorldMatrix(true, true);
   const rootInverse = role.root.matrixWorld.clone().invert();
+  const {studio,studioTop,studioBottom}=role.tailored;
   role.body.traverse(mesh => {
     if (!mesh.isMesh) return;
     const toBody = rootInverse.clone().multiply(mesh.matrixWorld);
     const material = mesh.material;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
-        studioMask: { value:new THREE.Vector2(role.studio?.leg||0,role.motionScale) },
+        studioMask: { value:new THREE.Vector4(studioBottom?.leg||0,role.motionScale,
+          studio?.leg||(studioTop?.leg? .303:0),studioBottom?.leg? .310:0) },
         outerLayer: { value: role.outer ? 1 : 0 }, toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
         toShirt: { value: shirtInverse }, toDress: { value: dressInverse }, extra: role.extra,
         shoeEdge: { value: fit['mary-jane'].position[1] + fit['mary-jane'].scale * .015 },
@@ -60,7 +62,7 @@ export function prepareWardrobe(role) {
         knitPoint = (toKnit * vec4(bodyPoint, 1.0)).xyz;
       `);
       shader.fragmentShader = `
-        uniform vec2 studioMask;
+        uniform vec4 studioMask;
         uniform vec4 clothes, edges;
         uniform mat4 toShirt, toDress;
         uniform vec3 extra;
@@ -69,12 +71,14 @@ export function prepareWardrobe(role) {
         varying vec3 bodyPoint, knitPoint;
       ` + shader.fragmentShader.replace('#include <map_fragment>', `
         #include <map_fragment>
-        if (studioMask.x > 0.) {
+        if (studioMask.x > 0. || studioMask.z > 0.) {
           vec3 p=bodyPoint/studioMask.y;
           float ax=abs(p.x);
           float arm=dot(vec2(ax-.077,.457-p.y),vec2(.53,.848));
-          if((p.y<.492 || ax>.038) && p.y>studioMask.x &&
-            (ax<.102 || (p.y>.295 && arm<.156))) discard;
+          bool top = studioMask.z > 0. && p.y > studioMask.z &&
+            (p.y < .492 || ax > .038) && (ax < .102 || (p.y > .295 && arm < .156));
+          bool bottom = studioMask.x > 0. && p.y > studioMask.x && p.y < studioMask.w && ax < .102;
+          if(top || bottom) discard;
         }
         if (abs(bodyPoint.x) < 0.098) {
           float y = bodyPoint.y;
@@ -152,11 +156,13 @@ export function addLayer(role, slot, source) {
       shader.uniforms.shirtToDress = role.shirtToDress;
       shader.uniforms.dye = role.dye;
       const g=role.g;
-      const design=role.single?g.dress:slot==='pants'||slot==='pinafore'?g.bottom:g.top;
+      const style=slot==='bib'?'pinafore':slot;
+      const design=role.single?g.dress:slot==='bib'?role.legacyBib:slot==='pinafore'?role.legacySkirt||g.bottom:slot==='pants'?g.bottom:g.top;
       const ids={knit:['night-varsity','sage-varsity','berry-varsity','peach-hoodie'],shirt:['navy-sailor','lagoon-sailor'],
         pants:['ice-jeans','cocoa-cords'],pinafore:['tartan-dress','sky-dress','berry-dress','check-skirt','sea-pleats','plum-pleats'],
         sneaker:['varsity-canvas'],'mary-jane':['cocoa-shoes','blush-steps']};
-      shader.uniforms.pattern={value:(ids[slot]||[]).indexOf(['mary-jane','sneaker'].includes(slot)?g.shoes:design)+1};
+      shader.uniforms.pattern={value:(ids[style]||[]).indexOf(['mary-jane','sneaker'].includes(slot)?g.shoes:design)+1};
+      shader.uniforms.pinaforeHalf={value:slot==='bib'||slot==='shirt'&&role.legacyBib?1:slot==='pinafore'&&role.legacySkirt?-1:0};
       shader.vertexShader = 'varying vec3 itemPoint;\n' + shader.vertexShader.replace(
         '#include <begin_vertex>', '#include <begin_vertex>\nitemPoint = position;');
       const details = {
@@ -202,6 +208,7 @@ export function addLayer(role, slot, source) {
             if (!collar && !tail) discard;
           }
           if (extra.y > .1 && extra.y < .5 && itemPoint.y < -.205 && abs(itemPoint.z)<.27) discard;
+          if (pinaforeHalf>.5 && itemPoint.y < -.20 && abs(itemPoint.z)<.26) discard;
           if (extra.y > .5) {
             vec3 d = (shirtToDress * vec4(itemPoint, 1.0)).xyz;
             float underArm = smoothstep(.53, .72, d.y);
@@ -220,6 +227,7 @@ export function addLayer(role, slot, source) {
           }
         `,
         pinafore: `
+          if (pinaforeHalf * (itemPoint.y - .515) < 0.) discard;
           if (pattern>3.5) {
             // Keep the woven waistband in front of tucked tops. Fade the
             // layer priority below the waist to preserve the depth of the pleats.
@@ -279,8 +287,8 @@ export function addLayer(role, slot, source) {
           }
         `,
       };
-      shader.fragmentShader = 'uniform float pattern; uniform vec4 clothes; uniform vec3 dye, extra; uniform mat4 shirtToDress; varying vec3 itemPoint;\n' +
-        shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + (slot==='knit' && role.outer ? details.outer : details[slot]));
+      shader.fragmentShader = 'uniform float pattern, pinaforeHalf; uniform vec4 clothes; uniform vec3 dye, extra; uniform mat4 shirtToDress; varying vec3 itemPoint;\n' +
+        shader.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n' + (slot==='knit' && role.outer ? details.outer : details[style]));
     };
   });
   for (const side of pair ? [1, -1] : [1]) {
@@ -305,4 +313,5 @@ export function dress(role, fitMode, bare) {
     layer.visible = worn;
     if (slot === 'knit' && worn) place(layer.children[0], role.knitFit[fitMode]);
   }
+  if(role.layers.bib)role.layers.bib.visible=!bare&&role.worn.has('bib');
 }

@@ -146,7 +146,7 @@ export function attachGarment(person, slot) {
   const layer=person.layers[slot];
   const leg=slot==='pants', skirt=slot==='pinafore';
   const footwear=['sock','sneaker','mary-jane'].includes(slot);
-  const studio=slot==='studio';
+  const studio=person.tailored[slot];
   const joints=studio?['Upperarm','Forearm','Thigh','Calf']:footwear?['Foot']:leg?['Thigh','Calf']:skirt?['Thigh']:['Upperarm','Forearm'];
   const uniforms={};
   for(const name of joints) for(const side of ['L','R']) {
@@ -163,7 +163,7 @@ export function attachGarment(person, slot) {
     moved=mix(rest,sleeve,fabricWeight.x);
     vec3 armN=mix(mat3(shoulder)*normal,mat3(elbow)*normal,smoothstep(-.033,.036,axle));
     vec3 suitN=mix(normal,armN,fabricWeight.x);
-    ${person.studio.skirt?`
+    ${studio.skirt?`
     vec4 hem=mix(R_Thigh*rest,L_Thigh*rest,smoothstep(-.082,.082,at.x));
     float fold=clamp((hem.y-rest.y)/ratio*6.,0.,1.);
     float facing=smoothstep(-.07,.10,at.z);
@@ -207,7 +207,7 @@ export function attachGarment(person, slot) {
     // Each shoe/sock has a different origin, even when geometry is shared.
     mesh.material=mesh.material.clone();
     mesh.frustumCulled=false;
-    const key='home-motion-'+slot+(studio&&person.studio.skirt?'-skirt':'')+(person.outer&&slot==='knit'?'-outer':'');
+    const key='home-motion-'+slot+(studio?.skirt?'-skirt':'')+(person.outer&&slot==='knit'?'-outer':'');
     mesh.material.customProgramCacheKey=()=>key;
     mesh.material.onBeforeCompile=shader=>{
       previous(shader);

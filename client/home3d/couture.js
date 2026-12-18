@@ -56,9 +56,14 @@ const smooth=t=>(t=clamp(t),t*t*(3-2*t));
 const mix=(a,b,t)=>a+(b-a)*t;
 export const patternFor=id=>profiles[id];
 
-export function tailor(role,source,fit){
-  const layer=role.layers.studio=new Group();
+const waistHeights={academym:.304,academyf:.325,weekendm:.312,weekendf:.322};
+
+export function tailor(role,source,fit,slot){
+  const layer=role.layers[slot]=new Group();
   layer.scale.setScalar(role.motionScale);
+  const half=slot==='studioTop'?1:slot==='studioBottom'?-1:0;
+  const waist=waistHeights[fit.id]??(fit.skirt?.327:.304);
+  const overlap=role.tailored.studioTop?.id===role.tailored.studioBottom?.id?0:.009;
   const frame=new Group();
   frame.add(source.clone());
   frame.rotation.y=-Math.PI/2;
@@ -74,6 +79,7 @@ export function tailor(role,source,fit){
     const srcNormals=geo.getAttribute('normal'),normals=new Float32Array(position.count*3);
     const normalMatrix=new Matrix3().getNormalMatrix(part.matrixWorld);
     const adjusted=new Float32Array(position.count*3),weights=new Float32Array(position.count*2);
+    const cut=half?new Float32Array(position.count):null;
     const v=new Vector3();
     for(let i=0;i<position.count;i++){
       v.fromBufferAttribute(position,i).applyMatrix4(part.matrixWorld);
@@ -94,7 +100,12 @@ export function tailor(role,source,fit){
       const X=Math.sign(x)*mix(x0,x1,sleeveWeight);
       const Y=mix(y0,y1,sleeveWeight);
       const Z=mix(z0,z*sz+sz0*(1-.64*u),sleeveWeight);
-      adjusted.set([X,Y,Z],i*3);
+      // Keep the puffed sleeves with the bodice even when a cuff dips into
+      // the waist band. Put each cut at the same rig height for mixing.
+      const lowerEdge=Y+.085*arm-waist;
+      const yFit=half?Y+(.307-waist)*smooth(1-Math.abs(lowerEdge)/.068)*(1-arm):Y;
+      adjusted.set([X,yFit,Z],i*3);
+      if(cut)cut[i]=lowerEdge*half+overlap;
       v.fromBufferAttribute(srcNormals,i).applyNormalMatrix(normalMatrix);
       v.x/=mix(value(2),sx,sleeveWeight);
       v.y/=mix((hi[1]-lo[1])/(hi[0]-lo[0]),.35,sleeveWeight);
@@ -106,8 +117,27 @@ export function tailor(role,source,fit){
     geo.setAttribute('normal',new BufferAttribute(normals,3));
     geo.deleteAttribute('tangent');
     geo.setAttribute('fabricWeight',new BufferAttribute(weights,2));
+    const material=part.material.clone();
+    if(cut){
+      const sourceIndices=geo.index;
+      const count=sourceIndices?.count??position.count,indices=[];
+      for(let i=0;i<count;i+=3){
+        const a=sourceIndices?sourceIndices.getX(i):i;
+        const b=sourceIndices?sourceIndices.getX(i+1):i+1;
+        const c=sourceIndices?sourceIndices.getX(i+2):i+2;
+        if(cut[a]>=0||cut[b]>=0||cut[c]>=0)indices.push(a,b,c);
+      }
+      geo.setIndex(indices);
+      geo.setAttribute('waistCut',new BufferAttribute(cut,1));
+      material.onBeforeCompile=shader=>{
+        shader.vertexShader='attribute float waistCut; varying float clothHalf;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>','#include <begin_vertex>\nclothHalf=waistCut;');
+        shader.fragmentShader='varying float clothHalf;\n'+shader.fragmentShader.replace(
+          '#include <map_fragment>','#include <map_fragment>\nif(clothHalf<0.) discard;');
+      };
+    }
     geo.computeBoundingBox();geo.computeBoundingSphere();
-    const mesh=new Mesh(geo,part.material);
+    const mesh=new Mesh(geo,material);
     mesh.userData.tailored=true;
     layer.add(mesh);
   });

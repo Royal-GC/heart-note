@@ -35,23 +35,29 @@ WARDROBE = {
     "shoes": LEGACY_GARMENTS["shoes"] + ("varsity-canvas", "cocoa-shoes", "blush-steps", "everyday-sneaker"),
     "accessory": LEGACY_GARMENTS["accessory"] + ("plush-bag", "mocha-bag"),
 }
-# Keep the six old slots and their IDs, but partition the selection by the
-# established resident identity, independently of login device or avatar choice.
+DRESS_PIECES = {slot: {f"{dress}-{slot}": dress for dress in WARDROBE["dress"]}
+                for slot in ("top", "bottom")}
+SEPARATE_WARDROBE = {slot: items + tuple(DRESS_PIECES.get(slot, ()))
+                     for slot, items in WARDROBE.items() if slot != "dress"}
+
+# Keep the original wardrobe IDs for old clients. Both halves of a split
+# garment belong to the same resident as the original dress.
 CHAO_ITEMS = frozenset((
     "straw", "moss-beret", "star-cap", "honey-wool", "snow-knit",
     "mist-jacket", "cable-cardigan", "navy-sailor", "pine-varsity", "honey-hoodie", "apricot-knit", "night-varsity",
     "linen-trousers", "denim-shorts", "cocoa-cords", "ice-jeans", "indigo-overalls",
     "cream-slippers", "sage-wellies", "varsity-canvas", "everyday-sneaker", "acorn-bag", "mocha-bag",
 )) | frozenset(STUDIO_WEAR[::2])
+CHAO_ITEMS |= frozenset(piece for group in DRESS_PIECES.values()
+                        for piece, dress in group.items() if dress in CHAO_ITEMS)
 PRE_SPLIT_ITEMS = frozenset(item for group in LEGACY_GARMENTS.values() for item in group) | {
     "linen-trousers", "plum-pleats", "denim-shorts", "daisy-dress", "indigo-overalls", None, "default",
 }
-LOOKBOOK_LIMIT = 8
 
 
-def validate_garments(garments):
-    if not isinstance(garments, dict) or set(garments) != set(WARDROBE) or any(
-            item not in (*WARDROBE[slot], "default", None) for slot, item in garments.items()):
+def validate_garments(garments, catalog):
+    if not isinstance(garments, dict) or set(garments) != set(catalog) or any(
+            item not in (*catalog[slot], "default", None) for slot, item in garments.items()):
         raise HomeError()
 
 
@@ -62,20 +68,10 @@ def validate_features(features):
         raise HomeError()
 
 
-def validate_look(look):
-    if (not isinstance(look, dict) or set(look) != {"avatar", "garments", "features"}
-            or type(look["avatar"]) is not int or not 0 <= look["avatar"] < 6):
-        raise HomeError()
-    validate_garments(look["garments"])
-    validate_features(look["features"])
-
-
-def validate_closet(side, role, view, look):
+def validate_closet(side, role, view, look, wearing):
     """Allow retaining a pre-upgrade piece, without offering it for new outfits."""
     if type(side) is not int or side != int(role != view["boyRole"]):
         raise HomeError()
-    if look in view["lookbook"]:
-        return
     avatar = look["avatar"]
     if avatar % 2 != side and avatar != view["bodyAvatars"][role]:
         raise HomeError()
@@ -83,7 +79,7 @@ def validate_closet(side, role, view, look):
         if feature is not None and feature % 2 != side and feature != view["features"].get(role, {}).get(key):
             raise HomeError()
     for slot, item in look["garments"].items():
-        if item in (None, "default") or item == view["garments"][role][slot]:
+        if item in (None, "default") or item == wearing[slot]:
             continue
         if (item in CHAO_ITEMS) != (side == 0):
             raise HomeError()
@@ -112,6 +108,42 @@ def read_garments(model, role, legacy=None):
         if slot == "top":
             result["dress"] = "default"
     return result
+
+
+def separate_garments(garments):
+    """Expose a worn dress as its two visible pieces without rewriting the save."""
+    result = {slot: garments[slot] for slot in SEPARATE_WARDROBE}
+    dress = garments["dress"]
+    if dress in WARDROBE["dress"]:
+        result.update(top=f"{dress}-top", bottom=f"{dress}-bottom")
+    return result
+
+
+def legacy_wardrobe(garments):
+    """Project only model IDs understood by the previous six-slot wardrobe."""
+    result = dict(garments)
+    dress = DRESS_PIECES["top"].get(result["top"])
+    if dress and DRESS_PIECES["bottom"].get(result["bottom"]) == dress:
+        result["dress"] = dress
+    for slot, pieces in DRESS_PIECES.items():
+        if result[slot] in pieces:
+            result[slot] = "default"
+    return result
+
+
+def merge_legacy_wardrobe(incoming, stored, shown):
+    """Preserve a split piece when an old client echoes its display fallback."""
+    if incoming["dress"] != shown["dress"] and incoming["dress"] in WARDROBE["dress"]:
+        return incoming
+    result = dict(incoming)
+    if result["dress"] == shown["dress"]:
+        result["dress"] = stored["dress"]
+    for slot, pieces in DRESS_PIECES.items():
+        if stored[slot] in pieces and result[slot] == shown[slot]:
+            result[slot] = stored[slot]
+    return result
+
+
 FRAME_ROOMS = {"living": "客厅", "bedroom": "卧室", "balcony": "花园"}
 FURNITURE = {
     slot: tuple(name for name, profile in PIECES.items() if profile["slot"] == slot)
@@ -255,7 +287,6 @@ class LittleHomes:
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
-            "lookbook": model.get("lookbooks", {}).get(role, []),
             "bodyAvatars": bodies, "features": model.get("features", {}),
             "garments": {member_role: read_garments(model, member_role) for member_role in avatars},
             "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
@@ -284,7 +315,9 @@ class LittleHomes:
         return sorted(role for role in ("1", "2") if self.seen.get((room, role), 0) > now)
 
     @staticmethod
-    def _scene_view(view, expanded):
+    def _scene_view(view, expanded, separates=False):
+        adapt = separate_garments if separates else legacy_wardrobe
+        view["garments"] = {role: adapt(garments) for role, garments in view["garments"].items()}
         if expanded == 3:
             view["serverTime"] = round(time.time()*1000)
         if expanded != 3:
@@ -304,8 +337,6 @@ class LittleHomes:
             view["garments"] = {k: ({**v, "dress": "default", "top": "default", "bottom": "default"}
                                      if v["dress"] in STUDIO_WEAR else v)
                                 for k, v in view["garments"].items()}
-            view["lookbook"] = [look for look in view["lookbook"] if look["garments"]["dress"] not in STUDIO_WEAR
-                                and (look["features"].get("hair") or 0) < 6]
             view.pop("devices", None)
             view.pop("records", None)
             view.pop("swings", None)
@@ -330,11 +361,10 @@ class LittleHomes:
         view.pop("garments")
         view.pop("features")
         view.pop("bodyAvatars")
-        view.pop("lookbook")
         view.pop("rugs")
         return view
 
-    def get(self, member, live=False, after=None, online=None, expanded=False):
+    def get(self, member, live=False, after=None, online=None, expanded=False, separates=False):
         room = member["room_id"]
         # Hold the condition across the snapshot check and wait to avoid missing a commit.
         with self.changed:
@@ -351,7 +381,7 @@ class LittleHomes:
                     self.changed.wait(9)
                     with closing(self.connect()) as db:
                         view = self._view(db, room, role)[1]
-            return {**self._scene_view(view, expanded), "online": self._live(room)}
+            return {**self._scene_view(view, expanded, separates), "online": self._live(room)}
 
     @staticmethod
     def _relay(db, room, role, model, body, day):
@@ -491,10 +521,10 @@ class LittleHomes:
         model.setdefault("flips", {})[place] = flips
         model.setdefault("layoutVersions", {})[place] = body["version"] + 1
 
-    def change(self, member, body, expanded=False):
+    def change(self, member, body, expanded=False, separates=False):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "outfit", "lookbook", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug", "device"):
+        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug", "device"):
             raise HomeError()
         if kind == "device" and (expanded != 3 or place not in ROOMS):
             raise HomeError()
@@ -544,11 +574,9 @@ class LittleHomes:
             raise HomeError()
         if kind in ("avatar", "outfit") and (type(body.get("avatar")) is not int or not 0 <= body["avatar"] < 6):
             raise HomeError()
-        if kind == "lookbook":
-            if not expanded or set(body) != {"action", "look", "save", "closet"} or type(body["save"]) is not bool:
-                raise HomeError()
-            validate_look(body["look"])
         if kind == "outfit":
+            if separates and not {"closet", "bodyAvatar", "features", "garments"} <= body.keys():
+                raise HomeError()
             outfit = body.get("outfit")
             if (not isinstance(outfit, dict) or set(outfit) != set(GARMENTS) or
                     any(item is not None and (type(item) is not int or not 0 <= item < 4) for item in outfit.values())):
@@ -559,7 +587,7 @@ class LittleHomes:
                 validate_features(body["features"])
             if "garments" in body:
                 garments = body["garments"]
-                validate_garments(garments)
+                validate_garments(garments, SEPARATE_WARDROBE if separates else WARDROBE)
                 if project_garments(garments) != outfit:
                     raise HomeError()
         if kind == "invite" and (not isinstance(body.get("id"), str) or not re.fullmatch("[a-f0-9-]{36}", body["id"])):
@@ -570,37 +598,36 @@ class LittleHomes:
             role = self._role(db, member["id"], room)
             model, snapshot = self._view(db, room, role)
             before = json.dumps(model, sort_keys=True)
-            if kind == "lookbook" or (kind == "outfit" and "closet" in body):
-                if kind == "outfit" and not {"bodyAvatar", "features", "garments"} <= body.keys():
-                    raise HomeError()
-                look = body["look"] if kind == "lookbook" else {
-                    "avatar": body["bodyAvatar"], "features": body["features"], "garments": body["garments"]}
-                validate_closet(body["closet"], role, snapshot, look)
-                if expanded != 3 and (look["garments"].get("dress") in STUDIO_WEAR
-                                      or (look["features"].get("hair") or 0) >= 6):
-                    raise HomeError()
-                # In a new web-only pair, freeze the same identity used to
-                # display the first saved wardrobe before another device joins.
-                model.setdefault("boyRole", snapshot["boyRole"])
-            elif kind == "outfit" and "garments" in body:
-                # Old builds can change their original items or leave an
-                # existing new item untouched when changing another slot.
-                if any(item not in PRE_SPLIT_ITEMS and item != snapshot["garments"][role][slot]
-                       for slot, item in body["garments"].items()):
-                    raise HomeError()
-            if kind == "outfit" and "closet" not in body:
-                hair = body.get("features", {}).get("hair")
-                if hair is not None and hair >= 6 and hair != snapshot["features"].get(role, {}).get("hair"):
+            if kind == "outfit":
+                stored_garments = snapshot["garments"][role]
+                wearing = (separate_garments(stored_garments) if separates
+                          else legacy_wardrobe(stored_garments))
+                if "closet" in body:
+                    if not {"bodyAvatar", "features", "garments"} <= body.keys():
+                        raise HomeError()
+                    look = {"avatar": body["bodyAvatar"], "features": body["features"], "garments": body["garments"]}
+                    validate_closet(body["closet"], role, snapshot, look, wearing)
+                    if expanded != 3 and (look["garments"].get("dress") in STUDIO_WEAR
+                                          or (look["features"].get("hair") or 0) >= 6):
+                        raise HomeError()
+                    # Freeze the identity used to display this wardrobe.
+                    model.setdefault("boyRole", snapshot["boyRole"])
+                else:
+                    # Old builds can retain a newer piece already on the resident.
+                    if any(item not in PRE_SPLIT_ITEMS and item != wearing[slot]
+                           for slot, item in body.get("garments", {}).items()):
+                        raise HomeError()
+                    hair = body.get("features", {}).get("hair")
+                    if hair is not None and hair >= 6 and hair != snapshot["features"].get(role, {}).get("hair"):
+                        raise HomeError()
+                if expanded != 3 and (wearing.get("dress") in STUDIO_WEAR
+                                      or (snapshot["features"].get(role, {}).get("hair") or 0) >= 6):
                     raise HomeError()
             old_seats = self._seats(snapshot, place) if kind in ("layout", "furnish", "arrange") else {}
             old_layout = placements(snapshot, place, DEFAULT_FURNITURE) if kind in ("layout","furnish","arrange") else None
             if expanded != 3 and old_layout is not None and any(
                     "legacy" in PIECES[row[0]] or len(row) > 4 for row in old_layout.values()):
                 raise HomeError("house_layout_changed")
-            if expanded != 3 and kind == "outfit" and (
-                    snapshot["garments"][role]["dress"] in STUDIO_WEAR
-                    or (snapshot["features"].get(role, {}).get("hair") or 0) >= 6):
-                raise HomeError()
             mutated = False
             if kind in ("move", "walk"):
                 previous = model["positions"][role]
@@ -733,17 +760,6 @@ class LittleHomes:
                     raise HomeError()
                 suggestion = role if body["platform"] == "ios" else ("2" if role == "1" else "1")
                 model.setdefault("boyRole", snapshot["boyRole"] if snapshot["identityKnown"] else suggestion)
-            elif kind == "lookbook":
-                # Change one entry for the authenticated role. Retries and other
-                # devices adding a different outfit cannot overwrite the collection.
-                looks = snapshot["lookbook"]
-                look = body["look"]
-                if body["save"] and look not in looks:
-                    if len(looks) >= LOOKBOOK_LIMIT:
-                        raise HomeError("house_lookbook_full")
-                    model.setdefault("lookbooks", {})[role] = [look, *looks]
-                elif not body["save"] and look in looks:
-                    model["lookbooks"][role] = [item for item in looks if item != look]
             elif kind in ("avatar", "outfit"):
                 if (kind == "outfit" or "boyRole" in model) and (body["avatar"] % 2 == 0) != (role == snapshot["boyRole"]):
                     raise HomeError()
@@ -755,9 +771,14 @@ class LittleHomes:
                 if kind == "outfit":
                     if "features" in body:
                         model.setdefault("features", {})[role] = body["features"]
-                    model.setdefault("garments", {})[role] = (body["garments"] if "garments" in body
-                                                              else read_garments(model, role, outfit))
-                    model.setdefault("outfits", {})[role] = outfit
+                    if separates:
+                        garments = {**body["garments"], "dress": "default"}
+                    elif "garments" in body:
+                        garments = merge_legacy_wardrobe(body["garments"], stored_garments, wearing)
+                    else:
+                        garments = read_garments(model, role, outfit)
+                    model.setdefault("garments", {})[role] = garments
+                    model.setdefault("outfits", {})[role] = project_garments(garments)
             elif kind == "water":
                 if not snapshot["wateredToday"]:
                     model["care"][role] = snapshot["today"]
@@ -868,4 +889,4 @@ class LittleHomes:
         with self.changed:
             if mutated or before != updated:
                 self.changed.notify_all()
-            return {**self._scene_view(view, expanded), "online": self._live(room)}
+            return {**self._scene_view(view, expanded, separates), "online": self._live(room)}

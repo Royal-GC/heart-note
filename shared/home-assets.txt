@@ -18,6 +18,7 @@ home-leaves.webp
 home-loft.webp
 home-dressing-room.webp
 home-catalog.webp
+home-catalog-separates.webp
 home-cook.webp
 home-props.webp
 home-seat-fronts.webp
