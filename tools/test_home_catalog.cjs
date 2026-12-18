@@ -88,7 +88,13 @@ async function check(){
               group.variants.map(({id})=>id));
             checkSamples(await samplesFor('.wardrobe-variants .closet-tile'));
             assert(await p.locator('.wardrobe-variants').evaluate(row=>row.scrollWidth<=row.clientWidth+1),group.name);
-            assert(await p.locator('.wardrobe-choices').evaluate(grid=>grid.scrollHeight<=grid.clientHeight+1),group.name);
+            assert(await p.locator('.wardrobe-choices').evaluate(grid=>{
+              const selected=grid.querySelector('[aria-pressed=true]').getBoundingClientRect();
+              const bounds=grid.getBoundingClientRect();
+              return selected.top>=bounds.top-1 && selected.bottom<=bounds.bottom+1 &&
+                (grid.children.length<=8?grid.scrollHeight<=grid.clientHeight+1:
+                  getComputedStyle(grid).overflowY==='auto');
+            }),group.name);
             const last=group.variants.at(-1).id.replace(/^hair-/,'');
             await tap('.wardrobe-variants ['+attr+'="'+last+'"]');
             await tap('[data-wardrobe-group="'+group.id+'"]');
@@ -208,7 +214,7 @@ async function check(){
       assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item="'+shoe+'"]').getAttribute('aria-pressed'),'true');
     }
     assert.deepEqual(errors,[]);
-    assert.equal(styles.size,32);
+    assert.equal(styles.size,54);
     console.log('PASS '+styles.size+' styles, all '+seen.size+' garment and feature thumbnails, color selection, persistence, both owners and portrait sizing');
   }finally{await browser.close();}
 }

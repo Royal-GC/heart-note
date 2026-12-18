@@ -49,8 +49,17 @@ RETIRED_DRESSES = frozenset(dress for group in DRESS_PIECES.values()
                            for piece, dress in group.items() if piece in RETIRED_PIECES)
 LEGACY_WARDROBE = {slot: tuple(item for item in items if item not in RETIRED_PIECES | RETIRED_DRESSES)
                    for slot, items in WARDROBE.items()}
+# Separate assets have no legacy dress counterpart. Keep their IDs out of
+# the old six-slot protocol and preserve them when older clients echo defaults.
+NEW_PIECES = {
+    "top": tuple(f"{code}-top" for code in ("c05", "c08", "c09", "c10", "x02", "x04", "x05", "x06")),
+    "bottom": tuple(f"{code}-bottom" for code in (
+        "ck02", "ck03", "ck05", "ck08", "ck09", "xk01", "xk02", "xk04", "xk05",
+        "xk06", "xk07", "xk08", "xk09", "xk10",
+    )),
+}
 SEPARATE_WARDROBE = {
-    slot: tuple(item for item in (*items, *DRESS_PIECES.get(slot, ())) if item not in RETIRED_PIECES)
+    slot: tuple(item for item in (*items, *DRESS_PIECES.get(slot, ()), *NEW_PIECES.get(slot, ())) if item not in RETIRED_PIECES)
     for slot, items in WARDROBE.items() if slot != "dress"
 }
 
@@ -64,6 +73,7 @@ CHAO_ITEMS = frozenset((
 )) | frozenset(STUDIO_WEAR[::2])
 CHAO_ITEMS |= frozenset(piece for group in DRESS_PIECES.values()
                         for piece, dress in group.items() if dress in CHAO_ITEMS)
+CHAO_ITEMS |= frozenset(piece for group in NEW_PIECES.values() for piece in group if piece.startswith("c"))
 PRE_SPLIT_ITEMS = frozenset(item for group in LEGACY_GARMENTS.values() for item in group) | {
     "linen-trousers", "plum-pleats", "denim-shorts", "daisy-dress", "indigo-overalls", None, "default",
 }
@@ -157,7 +167,7 @@ def legacy_wardrobe(garments):
     if dress and DRESS_PIECES["bottom"].get(result["bottom"]) == dress:
         result["dress"] = dress
     for slot, pieces in DRESS_PIECES.items():
-        if result[slot] in pieces:
+        if result[slot] in pieces or result[slot] in NEW_PIECES[slot]:
             result[slot] = "default"
     return result
 
@@ -170,7 +180,7 @@ def merge_legacy_wardrobe(incoming, stored, shown):
     if result["dress"] == shown["dress"]:
         result["dress"] = stored["dress"]
     for slot, pieces in DRESS_PIECES.items():
-        if stored[slot] in pieces and result[slot] == shown[slot]:
+        if (stored[slot] in pieces or stored[slot] in NEW_PIECES[slot]) and result[slot] == shown[slot]:
             result[slot] = stored[slot]
     return result
 
@@ -807,6 +817,12 @@ class LittleHomes:
                         model.setdefault("features", {})[role] = body["features"]
                     if separates:
                         garments = {**body["garments"], "dress": "default"}
+                        # The first separates client normalizes unknown IDs to
+                        # default, even when saving just a hat or a hairstyle.
+                        if body.get("collection") != 2:
+                            for slot, pieces in NEW_PIECES.items():
+                                if garments[slot] == "default" and wearing[slot] in pieces:
+                                    garments[slot] = wearing[slot]
                     elif "garments" in body:
                         garments = merge_legacy_wardrobe(body["garments"], stored_garments, wearing)
                     else:

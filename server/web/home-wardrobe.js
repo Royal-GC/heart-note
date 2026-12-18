@@ -10,7 +10,33 @@ window.HomeWardrobe=(()=>{
     ['coffeef','蓝莓摩卡上衣',null,1],
   ];
   const formerDresses=new Set([...designs.map(([id])=>id),'academym','weekendm','weekendf','motom','motof','harborm','coffeem']);
-  const splitOwners=new Map(designs.flatMap(([id,top,bottom,side])=>[
+  // Standalone pieces have their own tiles, never a legacy whole-dress ID.
+  const separates=[
+    ['c05','竹影盘扣',null,0],
+    ['c08','栗子学院',null,0],
+    ['c09','小熊邮差',null,0],
+    ['c10','星轨赛车',null,0],
+    ['x02','月湾水手',null,1],
+    ['x04','白兔云朵',null,1],
+    ['x05','紫藤来信',null,1],
+    ['x06','法式山茶',null,1],
+    ['ck02',null,'栗子短裤',0],
+    ['ck03',null,'邮差口袋',0],
+    ['ck05',null,'云纹阔腿',0],
+    ['ck08',null,'闪电冲刺',0],
+    ['ck09',null,'墨竹对襟',0],
+    ['xk01',null,'紫藤叠香',1],
+    ['xk02',null,'月湾百褶',1],
+    ['xk04',null,'山茶方格',1],
+    ['xk05',null,'月白风帆',1],
+    ['xk06',null,'香芋风琴',1],
+    ['xk07',null,'绒雪兔兜',1],
+    ['xk08',null,'海盐裙裤',1],
+    ['xk09',null,'鸢尾流苏',1],
+    ['xk10',null,'黑茶褶边',1],
+  ];
+  const pieces=[...designs,...separates];
+  const splitOwners=new Map(pieces.flatMap(([id,top,bottom,side])=>[
     ...(top?[[id+'-top',side]]:[]),...(bottom?[[id+'-bottom',side]]:[])
   ]));
   const splitTiles=[...splitOwners.keys()];
@@ -30,8 +56,8 @@ window.HomeWardrobe=(()=>{
       ['plush-bag','小熊腰包'],['mocha-bag','摩卡熊包']],
   };
   const originalTiles=Object.values(catalog).flat().map(([id])=>id);
-  catalog.top.push(...designs.filter(([,name])=>name).map(([id,label])=>[id+'-top',label]));
-  catalog.bottom.push(...designs.filter(([,,name])=>name).map(([id,,label])=>[id+'-bottom',label]));
+  catalog.top.push(...pieces.filter(([,name])=>name).map(([id,label])=>[id+'-top',label]));
+  catalog.bottom.push(...pieces.filter(([,,name])=>name).map(([id,,label])=>[id+'-bottom',label]));
   // The paired identity is stable across handset and body changes. Keep the
   // full catalog in its original order so pre-2.12 outfits still decode.
   const chaoItems=new Set([
@@ -164,5 +190,6 @@ window.HomeWardrobe=(()=>{
   // last partial row. The order of the legacy catalog above stays unchanged.
   const columns=10;
   const atlas={columns,rows:Math.ceil(tiles.length/columns),cell:152};
-  return {catalog,hairNames,sideFor,sideOf,racks,groups,poses,resolve,project,defaults,features,load,normalize,equal,tiles,atlas,splitTiles,splitAtlas,wornPieces};
+  const newPieces=new Set(separates.map(([id,top])=>id+(top?'-top':'-bottom')));
+  return {newPieces,catalog,hairNames,sideFor,sideOf,racks,groups,poses,resolve,project,defaults,features,load,normalize,equal,tiles,atlas,splitTiles,splitAtlas,wornPieces};
 })();

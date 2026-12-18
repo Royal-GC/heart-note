@@ -76,7 +76,7 @@ export function prepareWardrobe(role) {
           float ax=abs(p.x);
           float arm=dot(vec2(ax-.077,.457-p.y),vec2(.53,.848));
           bool top = studioMask.z > 0. && p.y > studioMask.z &&
-            (p.y < .492 || ax > .038) && (ax < .102 || (p.y > .295 && arm < .156));
+            (p.y < .477 + .016 * smoothstep(.0,.040,ax) || ax > .038) && (ax < .102 || (p.y > .295 && arm < .156));
           bool bottom = studioMask.x > 0. && p.y > studioMask.x && p.y < studioMask.w && ax < .102;
           if(top || bottom) discard;
         }

@@ -207,7 +207,7 @@ export function attachGarment(person, slot) {
     // Each shoe/sock has a different origin, even when geometry is shared.
     mesh.material=mesh.material.clone();
     mesh.frustumCulled=false;
-    const key='home-motion-'+slot+(studio?.skirt?'-skirt':'')+(person.outer&&slot==='knit'?'-outer':'');
+    const key='home-motion-'+slot+(studio?.rows?'-split':'')+(studio?.skirt?'-skirt':'')+(person.outer&&slot==='knit'?'-outer':'');
     mesh.material.customProgramCacheKey=()=>key;
     mesh.material.onBeforeCompile=shader=>{
       previous(shader);

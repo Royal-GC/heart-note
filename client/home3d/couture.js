@@ -23,7 +23,31 @@ const profiles={
 const clamp=t=>Math.max(0,Math.min(t,1));
 const smooth=t=>(t=clamp(t),t*t*(3-2*t));
 const mix=(a,b,t)=>a+(b-a)*t;
+// Individual Tripo exports fill their own bounding box. Align each waist
+// with the same rig line, independently of sleeve, trouser or skirt length.
+// Top: hem, collar, hem width, depth, cuff Z,
+// then the midpoint of each sleeve gap at 16%, 40% and 50% of height.
+const tops={
+  c05:[.081,.786,.422,.348,.015,.267,.222,.212], c08:[.080,.780,.436,.331,0,.259,.222,.206],
+  c09:[.016,.719,.512,.428,-.014,.281,.234,.213], c10:[.097,.846,.454,.328,-.004,.268,.229,.216],
+  x02:[.165,.877,.402,.299,.032,.282,.204,.194], x04:[.081,.835,.471,.353,.092,.280,.198,.188],
+  x05:[.144,.806,.389,.305,.017,.293,.200,.192], x06:[.171,.861,.474,.392,.011,.310,.233,.212],
+};
+// Bottom: waistband width and depth, hem height in rig space, skirt.
+const bottoms={
+  ck02:[.705,.437,.174], ck03:[.501,.371,.087], ck05:[.552,.465,.120],
+  ck08:[.633,.489,.161], ck09:[.597,.392,.173],
+  xk01:[.548,.513,.152,true], xk02:[.566,.413,.169,true],
+  xk04:[.618,.476,.177,true], xk05:[.513,.387,.127],
+  xk06:[.542,.538,.159,true], xk07:[.574,.526,.171,true],
+  xk08:[.602,.495,.171], xk09:[.485,.346,.126], xk10:[.515,.432,.153,true],
+};
 export function patternFor(id,slot){
+  if(slot==='studioTop'&&Object.hasOwn(tops,id))return {top:tops[id]};
+  if(slot==='studioBottom'&&Object.hasOwn(bottoms,id)){
+    const bottom=bottoms[id],skirt=!!bottom[3];
+    return {bottom,skirt,leg:bottom[2]+(skirt?.009:.015)};
+  }
   // These are the approved independent pieces. The unused half of a
   // source model must never be made into an equipable or renderable option.
   if((slot==='studioTop'&&['harborf','coffeef'].includes(id))||
@@ -51,7 +75,8 @@ export function tailor(role,source,fit,slot){
     bounds.min.y=sourceFrame[0];mid.x=sourceFrame[1];mid.z=sourceFrame[2];
   }
   const {rows,sleeve}=fit;
-  const [cuff,cx,sx,sz,sz0]=sleeve;
+  const [cuff,cx,sx,sz,sz0]=sleeve||[];
+  const height=bounds.max.y-bounds.min.y;
   frame.traverse(part=>{
     if(!part.isMesh)return;
     // GLB positions may be quantized. Read the decoded values into floats
@@ -65,6 +90,41 @@ export function tailor(role,source,fit,slot){
     for(let i=0;i<position.count;i++){
       v.fromBufferAttribute(position,i).applyMatrix4(part.matrixWorld);
       const x=v.x-mid.x,ax=Math.abs(x),y=v.y-bounds.min.y,z=v.z-mid.z;
+      if(fit.top||fit.bottom){
+        let X,Y,Z,arm=0,leg=0,dx,dy,dz;
+        if(fit.top){
+          const [hem,collar,width,depth,cuffZ,outer,middle,inner]=fit.top;
+          // Blend to the sleeve frame only outside the torso. The same
+          // continuous weight drives the shoulder and elbow while moving.
+          const level=y/height;
+          const edge=level<.4?mix(outer,middle,clamp((level-.16)/.24)):mix(middle,inner,clamp((level-.4)/.10));
+          arm=mix(smooth((ax-edge+.019)/.038),smooth((ax-.125)/.16),smooth((level-.39)/.32));
+          // Raised pockets and the curved hem of the hoodie sit forward of the arm.
+          if(fit.id==='x04')arm*=smooth((level-.22)/.15)+
+            (1-smooth((level-.22)/.15))*smooth((ax-.249)/.037);
+          const sleeveFit=arm*(1-smooth((level-.40)/.42));
+          dx=.181/width;dy=.214/(collar-hem);dz=.148/depth;
+          X=Math.sign(x)*mix(ax*dx,.162+(ax-.411)*.402,sleeveFit);
+          Y=mix(.293+(y-hem)*dy,.311+y*.333,sleeveFit);
+          const back=fit.id==='x04'?.023:fit.id==='x02'?.014:0;
+          Z=mix(z*dz+.011-back*(1-smooth((level-.5)/.24)),(z-cuffZ)*.401+.024,sleeveFit);
+          dx=mix(dx,.402,sleeveFit);dy=mix(dy,.333,sleeveFit);dz=mix(dz,.401,sleeveFit);
+        }else{
+          const [width,depth,hem]=fit.bottom;
+          dx=.151/width;dy=(.339-hem)/height;dz=.124/depth;
+          // Keep the high waistband under the shirt without narrowing the hem.
+          Y=hem+y*dy;
+          const tuck=smooth((Y-.286)/.041);
+          dx*=1-.08*tuck;dz*=1-.13*tuck;
+          X=x*dx;Z=z*dz+.011;
+          leg=1-smooth((Y-(fit.skirt?.176:.216))/(fit.skirt?.126:.072));
+        }
+        adjusted.set([X,Y,Z],i*3);
+        v.fromBufferAttribute(srcNormals,i).applyNormalMatrix(normalMatrix);
+        v.set(v.x/dx,v.y/dy,v.z/dz).normalize().toArray(normals,i*3);
+        weights.set([arm,leg],i*2);
+        continue;
+      }
       let band=1;
       while(band<rows.length-1&&rows[band][0]<y)band++;
       const lo=rows[band-1],hi=rows[band],t=clamp((y-lo[0])/(hi[0]-lo[0]));
@@ -99,7 +159,7 @@ export function tailor(role,source,fit,slot){
     geo.deleteAttribute('tangent');
     geo.setAttribute('fabricWeight',new BufferAttribute(weights,2));
     const material=part.material.clone();
-    {
+    if(rows){
       const sourceIndices=geo.index;
       const count=sourceIndices?.count??position.count,indices=[];
       for(let i=0;i<count;i+=3){

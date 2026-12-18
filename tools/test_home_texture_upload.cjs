@@ -40,10 +40,10 @@ async function render(browser,bridge) {
       const samplesBySide=[
         [[null,null],['cable-cardigan','linen-trousers'],['pine-varsity','cocoa-cords'],['honey-hoodie','ice-jeans'],
           ['indigo-overalls-top','indigo-overalls-bottom'],['navy-sailor','cocoa-cords'],['mist-jacket','denim-shorts'],
-          ['night-varsity','linen-trousers'],['apricot-knit','ice-jeans']],
+          ['night-varsity','linen-trousers'],['apricot-knit','ice-jeans'],['c09-top','ck03-bottom']],
         [[null,null],['lilac-cable','plum-pleats'],['sage-varsity','check-skirt'],['peach-hoodie','sea-pleats'],
           ['daisy-dress-top','sky-dress-bottom'],['tartan-dress-top','berry-dress-bottom'],['sky-dress-top','sea-pleats'],
-          ['harborf-top','petal-pants'],['coffeef-top','academyf-bottom']]
+          ['harborf-top','petal-pants'],['coffeef-top','academyf-bottom'],['x06-top','xk10-bottom']]
       ];
       for(const side of [0,1])for(const [index,[top,bottom]] of samplesBySide[side].entries()) {
         const garments=HomeWardrobe.defaults();
@@ -91,6 +91,6 @@ async function render(browser,bridge) {
       worst=Math.max(worst,diff);
       assert(diff<15,JSON.stringify({side:r.side,index:r.index,diff}));
     }
-    console.log('PASS eighteen full-colour renders with both texture upload paths',native.counters,'max block delta',worst);
+    console.log('PASS twenty full-colour renders with both texture upload paths',native.counters,'max block delta',worst);
   } finally { await browser.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

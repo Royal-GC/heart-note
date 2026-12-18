@@ -2342,7 +2342,7 @@
       const hair=wardrobeTab==='hair',equipped=selectedTile(wardrobeDraft);
       const choice=id=>hair?{wardrobeFeature:id.slice(5)}:{wardrobeItem:id};
       // Sort a copy. The catalog's original index order maps the legacy save.
-      const rank=id=>hair?Number(id.slice(5)>=6):tailored.has(id)?2:Number(featuredPieces.has(id));
+      const rank=id=>hair?Number(id.slice(5)>=6):wardrobe.newPieces.has(id)?3:tailored.has(id)?2:Number(featuredPieces.has(id));
       const groups=[...wardrobe.groups[side][wardrobeTab]].sort((a,b)=>rank(b.id)-rank(a.id));
       for(const group of groups){
         const variant=group.variants.find(({id})=>id===equipped);
@@ -2395,6 +2395,16 @@
       tabs.scrollLeft+=Math.min(0,b.left-a.left)+Math.max(0,b.right-a.right);
     }
     choices.scrollTop=gridTop;
+    // A selected cut can move to another row when its color strip opens.
+    // Keep that card in view without shifting the stage or scrolling the page.
+    const selectedCard=choices.querySelector('[aria-pressed="true"]');
+    if(selectedCard && (lastGrid?.dataset.tab===wardrobeTab ||
+        wardrobeDraft.garments[wardrobeTab]!=='default')){
+      const box=choices.getBoundingClientRect(),card=selectedCard.getBoundingClientRect();
+      if(card.top<box.top || card.bottom>box.bottom){
+        choices.scrollTop+=card.top-box.top-1;
+      }
+    }
     if(colors&&colors.scrollWidth>colors.clientWidth){
       const active=colors.querySelector('[aria-pressed="true"]');
       colors.scrollLeft=active.offsetLeft-colors.offsetLeft-(colors.clientWidth-active.offsetWidth)/2;
@@ -2453,7 +2463,7 @@
     }else if(data.command==='wardrobe-save'){
       if(!previewReady||comparing)return;
       const legacyAvatar=(draft.avatar%2===0)===(model.role===model.boyRole)?draft.avatar:model.avatars[model.role];
-      const payload={action:'outfit',...draft,closet:side,avatar:legacyAvatar,bodyAvatar:draft.avatar,outfit:wardrobe.project(draft.garments)};
+      const payload={action:'outfit',collection:2,...draft,closet:side,avatar:legacyAvatar,bodyAvatar:draft.avatar,outfit:wardrobe.project(draft.garments)};
       if(await update(payload) && wardrobeDraft===draft){
         recordDraft(true);closePanel();render();draw();
       }else if(wardrobeDraft===draft){

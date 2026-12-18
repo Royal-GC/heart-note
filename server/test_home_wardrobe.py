@@ -136,6 +136,30 @@ class WardrobeTests(unittest.TestCase):
                 row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.a["room_id"],)).fetchone()
                 self.assertEqual(json.loads(row["model"])["garments"][role], old_style)
 
+    def test_independent_models_use_only_their_own_slot_and_owner(self):
+        for side, top, bottom in [(0, "c09-top", "ck03-bottom"), (1, "x06-top", "xk10-bottom")]:
+            role = str(side + 1)
+            style = dict.fromkeys(SEPARATE_WARDROBE, "default")
+            style.update(top=top, bottom=bottom)
+            self.write_closet(side, style, separates=True)
+            for invalid in (dict(style, top=bottom), dict(style, bottom=top)):
+                with self.assertRaises(HomeError):
+                    self.write_closet(side, invalid, separates=True)
+            with self.assertRaises(HomeError):
+                self.write_closet(1-side, style, separates=True)
+            old = self.store.home.get(self.b, expanded=3)["garments"][role]
+            self.assertEqual(old, dict.fromkeys(WARDROBE, "default"))
+            hat = "tea-beret" if side else "straw"
+            self.write_closet(side, dict(old, hat=hat))
+            view = self.store.home.get(self.b, expanded=3, separates=True)
+            self.assertEqual(view["garments"][role], dict(style, hat=hat))
+
+            fallback = dict(style, top="default", bottom="default")
+            view = self.write_closet(side, fallback, separates=True, collection=None)
+            self.assertEqual(view["garments"][role], style)
+            view = self.write_closet(side, fallback, separates=True)
+            self.assertEqual(view["garments"][role], fallback)
+
     def test_mixed_pieces_survive_legacy_writes_and_stay_in_their_closet(self):
         style = dict.fromkeys(SEPARATE_WARDROBE, "default")
         style.update(top="harborf-top", bottom="academyf-bottom")
@@ -174,7 +198,7 @@ class WardrobeTests(unittest.TestCase):
     def test_retired_ids_reject_new_writes_and_preserve_retained_slots(self):
         home = self.store.home
         revision = self.save(self.style)["revision"]
-        self.assertEqual(sum(map(len, SEPARATE_WARDROBE.values())), 58)
+        self.assertEqual(sum(map(len, SEPARATE_WARDROBE.values())), 80)
         for piece in RETIRED_PIECES:
             slot = "bottom" if piece.endswith("-bottom") else "top"
             side = int(piece not in CHAO_ITEMS)
@@ -222,9 +246,9 @@ class WardrobeTests(unittest.TestCase):
                          dict(hat="berry-bonnet", top="default", bottom="academyf-bottom",
                               shoes="caramel-boots", accessory="default"))
 
-    def write_closet(self, side, style, member=None, expanded=3, separates=False):
+    def write_closet(self, side, style, member=None, expanded=3, separates=False, collection=2):
         return self.store.home.change(member or (self.a if side == 0 else self.b), {
-            "action": "outfit", "avatar": side, "bodyAvatar": side, "closet": side,
+            "action": "outfit", "avatar": side, "bodyAvatar": side, "closet": side, "collection": collection,
             "garments": style, "features": {"hair": None, "face": None}, "outfit": project_garments(style)
         }, expanded=expanded, separates=separates)
 

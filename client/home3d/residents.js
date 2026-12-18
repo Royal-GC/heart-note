@@ -61,7 +61,34 @@ async function textureSize(object,limit=1024){
     image.close?.();
   }
 }
+// Each export keeps a decoded texture and a GPU copy. Keep a small
+// recent set, pin worn pieces, and never dispose a pending assembly's map.
+let assembling=0;
+function trimLooks(){
+  if(assembling)return;
+  const pinned=new Set();
+  for(const {role} of cache.values()){
+    for(const fit of Object.values(role?.tailored||{}))pinned.add('look-'+fit.id);
+  }
+  const idle=[...assets.keys()].filter(k=>k.startsWith('look-')&&!pinned.has(k));
+  for(const key of idle.slice(0,-4)){
+    const entry=assets.get(key);
+    assets.delete(key);
+    entry.then(scene=>scene.traverse(part=>{
+      if(!part.isMesh)return;
+      for(const texture of Object.values(part.material))if(texture?.isTexture){
+        texture.dispose();texture.image?.close?.();
+      }
+      part.material.dispose();part.geometry.dispose();
+    }),()=>{});
+  }
+}
 function get(name){
+  if(name.startsWith('look-')&&assets.has(name)){
+    const recent=assets.get(name);
+    assets.delete(name);assets.set(name,recent);
+    return recent;
+  }
   if(!assets.has(name))assets.set(name,queue(async()=>{
     let data;
     for(let n=0;n<2;n++){
@@ -321,14 +348,16 @@ function ensure(slot,look){
   release(current?.role);
   const record={key,frame:'',canvas:current?.canvas||document.createElement('canvas')};
   cache.set(slot,record);
+  assembling++;
   record.pending=assemble(look).then(role=>{
     if(cache.get(slot)===record)record.role=role;else release(role);
-  }).catch(e=>{if(cache.get(slot)===record)cache.delete(slot);throw e;});
+  }).catch(e=>{if(cache.get(slot)===record)cache.delete(slot);throw e;})
+    .finally(()=>{assembling--;trimLooks();});
   return record.pending;
 }
 function drop(slot){
   release(cache.get(slot)?.role);
-  cache.delete(slot);
+  cache.delete(slot);trimLooks();
 }
 function paint(ctx,slot,x,y,height,opts={}){
   const record=cache.get(slot),role=record?.role;
