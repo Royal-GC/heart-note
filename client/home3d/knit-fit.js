@@ -39,6 +39,7 @@ export function prepareWardrobe(role) {
     const material = mesh.material;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
+        studioCuff: { value:studioTop?.cuff||0 },
         studioMask: { value:new THREE.Vector4(studioBottom?.leg||0,role.motionScale,
           studioTop? .299:0,studioBottom? .314:0) },
         outerLayer: { value: role.outer ? 1 : 0 }, toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
@@ -63,6 +64,7 @@ export function prepareWardrobe(role) {
       `);
       shader.fragmentShader = `
         uniform vec4 studioMask;
+        uniform float studioCuff;
         uniform vec4 clothes, edges;
         uniform mat4 toShirt, toDress;
         uniform vec3 extra;
@@ -75,10 +77,17 @@ export function prepareWardrobe(role) {
           vec3 p=bodyPoint/studioMask.y;
           float ax=abs(p.x);
           float arm=dot(vec2(ax-.077,.457-p.y),vec2(.53,.848));
+          // Only the new long sleeves extend below the original wrist mask.
+          float neck = .492;
+          if (studioCuff > 0.) {
+            neck = mix(.507, .480 + .012*smoothstep(.0,.038,ax), smoothstep(.0,.021,p.z));
+          }
+          float edgeY = studioCuff + .008 + .29*(ax-.165) + .10*(p.z-.025);
+          bool sleeve = studioCuff > 0. && ax > .102 && p.y > edgeY && p.y < .39;
           bool top = studioMask.z > 0. && p.y > studioMask.z &&
-            (p.y < .477 + .016 * smoothstep(.0,.040,ax) || ax > .038) && (ax < .102 || (p.y > .295 && arm < .156));
+            (p.y < neck || ax > .038) && (ax < .102 || (p.y > .295 && arm < .156));
           bool bottom = studioMask.x > 0. && p.y > studioMask.x && p.y < studioMask.w && ax < .102;
-          if(top || bottom) discard;
+          if(top || bottom || sleeve) discard;
         }
         if (abs(bodyPoint.x) < 0.098) {
           float y = bodyPoint.y;

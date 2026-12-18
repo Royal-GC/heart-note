@@ -33,19 +33,49 @@ const tops={
   x02:[.165,.877,.402,.299,.032,.282,.204,.194], x04:[.081,.835,.471,.353,.092,.280,.198,.188],
   x05:[.144,.806,.389,.305,.017,.293,.200,.192], x06:[.171,.861,.474,.392,.011,.310,.233,.212],
 };
-// Bottom: waistband width and depth, hem height in rig space, skirt.
+// Fit the garment in the unposed frame. Keep sleeve and bodice lengths
+// separate, so the cuffs land on the wrists even for a short jacket.
+// [hem, cuff, collar, shoulder, upper sleeve, elbow, forearm, wrist]
+// First three entries are heights. The five width ratios follow the
+// original knit (Chao) and blouse (Xuan) from shoulder to wrist.
+const outlines={
+  c05:[.271,.270,.521, .96,.94,.97,1.04,1.085],
+  c08:[.272,.271,.521, .98,.895,.925,1.02,1.09],
+  c09:[.272,.273,.525, 1.04,.92,.935,1.025,1.08],
+  c10:[.272,.274,.520, .96,.864,.916,.995,1.075],
+  x02:[.292,.294,.520, .82,.849,.933,.97,.98],
+  x04:[.289,.294,.520, .99,.89,.92,.96,.965],
+  x05:[.294,.291,.520, .76,.865,.91,.954,.972],
+  x06:[.293,.292,.520, .86,.85,.90,.962,.98],
+};
+// Shoulder reach, lift and optional sleeve height at 54% of the pattern.
+// For a fitted sleeve, distribute the lift over its original length. Measuring
+// from the compressed underarm instead can fold the sleeve back on itself.
+const shoulders={
+  c05:[.009,.020], c08:[.011,.018], c09:[.012,.023], c10:[.008,.017,.437],
+  x02:[.016,.008,.440], x04:[.009,.035], x05:[.009,.006], x06:[.017,.006,.427],
+};
+function armScale(row,height){
+  const t=clamp((.474-height)/.164)*4;
+  const i=Math.min(3,Math.floor(t));
+  return mix(row[3+i],row[4+i],t-i);
+}
+// Waistband width and depth, fitted hem height, hip and hem widths
+// relative to the draft, and whether the fabric drapes as one skirt.
 const bottoms={
-  ck02:[.705,.437,.174], ck03:[.501,.371,.087], ck05:[.552,.465,.120],
-  ck08:[.633,.489,.161], ck09:[.597,.392,.173],
-  xk01:[.548,.513,.152,true], xk02:[.566,.413,.169,true],
-  xk04:[.618,.476,.177,true], xk05:[.513,.387,.127],
-  xk06:[.542,.538,.159,true], xk07:[.574,.526,.171,true],
-  xk08:[.602,.495,.171], xk09:[.485,.346,.126], xk10:[.515,.432,.153,true],
+  ck02:[.705,.437,.168,.92,.95], ck03:[.501,.371,.084,.81,.90],
+  ck05:[.552,.465,.112,.82,.84], ck08:[.633,.489,.156,.84,.90],
+  ck09:[.597,.392,.167,.83,.85],
+  xk01:[.548,.513,.157,.98,1.02,true], xk02:[.566,.413,.159,.99,1.04,true],
+  xk04:[.618,.476,.165,1.0,1.08,true], xk05:[.513,.387,.122,.80,.77],
+  xk06:[.542,.538,.157,.97,1.01,true], xk07:[.574,.526,.159,.97,1.05,true],
+  xk08:[.602,.495,.166,.90,.93], xk09:[.485,.346,.118,.79,.74],
+  xk10:[.515,.432,.158,.96,.98,true],
 };
 export function patternFor(id,slot){
-  if(slot==='studioTop'&&Object.hasOwn(tops,id))return {top:tops[id]};
+  if(slot==='studioTop'&&Object.hasOwn(tops,id))return {top:tops[id],cuff:outlines[id][1]};
   if(slot==='studioBottom'&&Object.hasOwn(bottoms,id)){
-    const bottom=bottoms[id],skirt=!!bottom[3];
+    const bottom=bottoms[id],skirt=!!bottom[5];
     return {bottom,skirt,leg:bottom[2]+(skirt?.009:.015)};
   }
   // These are the approved independent pieces. The unused half of a
@@ -97,27 +127,60 @@ export function tailor(role,source,fit,slot){
           // Blend to the sleeve frame only outside the torso. The same
           // continuous weight drives the shoulder and elbow while moving.
           const level=y/height;
-          const edge=level<.4?mix(outer,middle,clamp((level-.16)/.24)):mix(middle,inner,clamp((level-.4)/.10));
-          arm=mix(smooth((ax-edge+.019)/.038),smooth((ax-.125)/.16),smooth((level-.39)/.32));
-          // Raised pockets and the curved hem of the hoodie sit forward of the arm.
-          if(fit.id==='x04')arm*=smooth((level-.22)/.15)+
-            (1-smooth((level-.22)/.15))*smooth((ax-.249)/.037);
+          let edge=level<.4?mix(outer,middle,clamp((level-.16)/.24)):mix(middle,inner,clamp((level-.4)/.10));
+          // The hoodie pocket projects beyond the sleeve gap at the waist.
+          // Trace its curved side seam so lifting the sleeve leaves the pocket in place.
+          if(fit.id==='x04')edge=level<.22?mix(.270,.256,clamp((level-.12)/.10)):
+            level<.28?mix(.256,.238,(level-.22)/.06):mix(.238,.186,clamp((level-.28)/.14));
+          const seam=(fit.id==='x04'||fit.id==='c09') ? .009 : .019;
+          arm=mix(smooth((ax-edge+seam)/(2*seam)),smooth((ax-.125)/.16),smooth((level-.39)/.32));
           const sleeveFit=arm*(1-smooth((level-.40)/.42));
-          dx=.181/width;dy=.214/(collar-hem);dz=.148/depth;
-          X=Math.sign(x)*mix(ax*dx,.162+(ax-.411)*.402,sleeveFit);
-          Y=mix(.293+(y-hem)*dy,.311+y*.333,sleeveFit);
+          const profile=outlines[fit.id];
+          const [hemY,wrist,neck]=profile;
+          dx=(role.id==='chao'?.181:.169)/width;dy=(neck-hemY)/(collar-hem);dz=(role.id==='chao'?.148:.146)/depth;
+          const [reach,lift,sleeveHeight]=shoulders[fit.id];
+          const sleeveY=((sleeveHeight??.457)-wrist)/(.54*height);
+          const wristBlend=1-smooth((level-.068)/.176);
+          const fold=role.id==='chao'?wristBlend:0;
+          const cuffX=.406+fold*.028;
+          const cuffD=.43+wristBlend*.086;
+          const side=mix(ax*dx,.162+(ax-.411)*cuffX,sleeveFit);
+          // Sample the unaltered pattern before extending the sleeve or hem.
+          const restHeight=mix(.293+(y-hem)*.214/(collar-hem),.311+y*.333,sleeveFit);
+          const armInset=mix(1,armScale(profile,restHeight),smooth((side-.045)/.068));
+          X=Math.sign(x)*side*armInset;
+          Y=mix(hemY+(y-hem)*dy,wrist+y*sleeveY,sleeveFit);
+          // Bring the inner edge of the neckline up to the original short neck.
+          const collarBlend=(1-smooth((ax-.055)/.141))*smooth((Y-.429)/.077);
+          Y+=collarBlend*(fit.id==='x04'?.022:.016);
+          // The front of a low neckline rests just under the chin.
+          if(fit.id[0]==='x')Y+=.016*collarBlend*smooth((z+.06)/.16);
+
+          // Carry the shoulder out to the sleeve head. Leave the neckline
+          // and cuff in place, blending continuously down to the forearm.
+          const span=Math.abs(X);
+          const ramp=smooth((level-.28)/.52);
+          const hood=fit.id==='x04';
+          const rise=hood?smooth((span-.055)/.04):smooth((span-.033)/.061);
+          const cap=hood?smooth((Y-.383)/.058):smooth((Y-.371)/.109);
+          X+=Math.sign(x)*smooth((span-.044)/.055)*reach*ramp;
+          Y+=lift*rise*(sleeveHeight?ramp:cap);
           const back=fit.id==='x04'?.023:fit.id==='x02'?.014:0;
-          Z=mix(z*dz+.011-back*(1-smooth((level-.5)/.24)),(z-cuffZ)*.401+.024,sleeveFit);
-          dx=mix(dx,.402,sleeveFit);dy=mix(dy,.333,sleeveFit);dz=mix(dz,.401,sleeveFit);
+          Z=mix(z*dz+.011-back*(1-smooth((level-.5)/.24)),(z-cuffZ)*cuffD+.029+.004*fold,sleeveFit);
+          dx=mix(dx,cuffX,sleeveFit)*armInset;dy=mix(dy,sleeveY,sleeveFit);dz=mix(dz,cuffD,sleeveFit);
         }else{
-          const [width,depth,hem]=fit.bottom;
+          const [width,depth,hem,hip,cuffWidth]=fit.bottom;
           dx=.151/width;dy=(.339-hem)/height;dz=.124/depth;
           // Keep the high waistband under the shirt without narrowing the hem.
           Y=hem+y*dy;
           const tuck=smooth((Y-.286)/.041);
-          dx*=1-.08*tuck;dz*=1-.13*tuck;
+          // The sash on CK09 sits further forward than a flat waistband.
+          const underHem=fit.id==='ck09'?smooth((Y-.242)/.055):smooth((Y-.266)/.052);
+          const taper=mix(hip,cuffWidth,smooth((.224-Y)/(.224-hem)));
+          dx*=(1-.08*tuck)*mix(taper,1,tuck);
+          dz*=(1-.29*underHem)*mix(.65+.35*taper,1,tuck);
           X=x*dx;Z=z*dz+.011;
-          leg=1-smooth((Y-(fit.skirt?.176:.216))/(fit.skirt?.126:.072));
+          leg=1-smooth((Y-(fit.skirt?.176:.196))/(fit.skirt?.126:.079));
         }
         adjusted.set([X,Y,Z],i*3);
         v.fromBufferAttribute(srcNormals,i).applyNormalMatrix(normalMatrix);
@@ -145,14 +208,16 @@ export function tailor(role,source,fit,slot){
       // the waist band. Put each cut at the same rig height for mixing.
       const lowerEdge=Y+.085*arm-waist;
       const yFit=Y+(.313-waist)*smooth(1-Math.abs(lowerEdge)/.068)*(1-arm);
-      adjusted.set([X,yFit,Z],i*3);
+      // Only tuck the academy belt when one of the longer new tops covers it.
+      const belt=fit.id==='academyf'&&role.tailored.studioTop?.top?smooth((yFit-.257)/.043):0;
+      adjusted.set([X*(1-.12*belt),yFit,Z*(1-.38*belt)],i*3);
       cut[i]=lowerEdge*half+overlap;
       v.fromBufferAttribute(srcNormals,i).applyNormalMatrix(normalMatrix);
       v.x/=mix(value(2),sx,sleeveWeight);
       v.y/=mix((hi[1]-lo[1])/(hi[0]-lo[0]),.35,sleeveWeight);
       v.z/=mix(value(3),sz,sleeveWeight);
       v.normalize().toArray(normals,i*3);
-      weights.set([arm,(1-arm)*(1-smooth((Y-(fit.skirt?.176:.218))/(fit.skirt?.126:.072)))],i*2);
+      weights.set([arm,(1-arm)*(1-smooth((Y-(fit.skirt?.176:.218))/(fit.skirt?.126:.079)))],i*2);
     }
     geo.setAttribute('position',new BufferAttribute(adjusted,3));
     geo.setAttribute('normal',new BufferAttribute(normals,3));
