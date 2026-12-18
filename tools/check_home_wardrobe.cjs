@@ -56,7 +56,8 @@ async function run() {
     await tab('top');
     assert.equal(await p.locator('[data-wardrobe-tab=dress],[data-wardrobe-tab=sets],[data-wardrobe-tab=saved],[data-command=wardrobe-favorite]').count(),0);
     await absent(p,'daisy-dress-top');await absent(p,'motof-top');await absent(p,'sage-vest');
-    assert.equal(await p.locator('[data-wardrobe-item=motom-top]').count(),1);
+    await absent(p,'motom-top');
+    assert.equal(await p.locator('[data-wardrobe-item=indigo-overalls-top]').count(),1);
     await tab('top');await item('cable-cardigan');
     assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item]').count(),3);
     await active(p,'cable-cardigan');
@@ -103,7 +104,8 @@ async function run() {
     await choose(q,'daisy-dress-top');
     await q.locator('[data-wardrobe-tab=bottom]').tap();
     await active(q,'check-skirt');
-    await choose(q,'weekendf-bottom');
+    await absent(q,'weekendf-bottom');await absent(q,'tartan-dress-bottom');
+    await choose(q,'academyf-bottom');
     await q.locator('.wardrobe-progress').waitFor({state:'hidden'});
     await q.locator('[data-command=wardrobe-save]').tap();
     await q.locator('.wardrobe-closet').waitFor({state:'hidden'});

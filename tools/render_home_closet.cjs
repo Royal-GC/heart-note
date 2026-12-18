@@ -70,7 +70,7 @@ const mode=process.argv.find(arg=>arg.startsWith('--mode='))?.split('=')[1]||'ti
               }else await draw(n,look,type==='base'?1.03:2.17,type==='base'?.5:.78);
             }else{
               const slot=Object.keys(w.catalog).find(k=>w.catalog[k].some(([id])=>id===key));
-              if(!slot)continue; // Retired cards keep their original atlas position.
+              if(!slot)throw Error('Unknown catalog tile '+key);
               const look=neutral(w.sideOf(key));
               look.garments.top=look.garments.bottom=null;
               if(slot==='accessory')look.garments.bottom='linen-trousers';

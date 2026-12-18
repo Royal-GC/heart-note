@@ -36,15 +36,8 @@ home-hair-9.glb
 home-honey.glb
 home-knit-chao.glb
 home-look-academyf.glb
-home-look-academym.glb
 home-look-coffeef.glb
-home-look-coffeem.glb
 home-look-harborf.glb
-home-look-harborm.glb
-home-look-motof.glb
-home-look-motom.glb
-home-look-weekendf.glb
-home-look-weekendm.glb
 home-mary-jane.glb
 home-pants.glb
 home-pinafore.glb

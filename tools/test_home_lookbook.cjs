@@ -118,12 +118,12 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     await item('pine-varsity');await cmd('wardrobe-duo');await snap('02-forest');
     assert.equal((await p.evaluate(()=>HomeResidents.stats().filter(s=>s.slot==='together'&&s.ready&&s.triangles>0))).length,1);
     const prior=(await home(first)).garments;
-    for(const id of ['academym-top','weekendm-top','motom-top','harborm-top','coffeem-top']){
+    for(const id of ['indigo-overalls-top','navy-sailor','cable-cardigan','night-varsity','mist-jacket']){
       await item(id);await active('[data-wardrobe-item="'+id+'"]');
     }
     assert.deepEqual((await home(first)).garments,prior);
     await item('honey-hoodie');
-    await tab('bottom');await item('academym-bottom');
+    await tab('bottom');await item('indigo-overalls-bottom');
     const paired=await frame();
     await cmd('wardrobe-original');await snap('02-paired-original');
     assert.ok(await frame()!==paired,'saved looks must replace both previews temporarily');
@@ -147,7 +147,7 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     await tab('bottom');await active('[data-wardrobe-item="ice-jeans"]');
     assert.deepEqual((await home(second)).garments['1'],after.garments['1']);
     console.log('PASS paired previews, independent pieces, undo and persist without touching peer');
-    await tab('top');await item('coffeem-top');
+    await tab('top');await item('indigo-overalls-top');
     await cmd('wardrobe-duo');
     for(const [width,height] of [[320,568],[375,667],[430,932]]){
       await p.setViewportSize({width,height});await p.waitForTimeout(280);

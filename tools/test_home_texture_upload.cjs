@@ -39,11 +39,11 @@ async function render(browser,bridge) {
       const samples = [];
       const samplesBySide=[
         [[null,null],['cable-cardigan','linen-trousers'],['pine-varsity','cocoa-cords'],['honey-hoodie','ice-jeans'],
-          ['academym-top','weekendm-bottom'],['weekendm-top','motom-bottom'],['motom-top','harborm-bottom'],
-          ['harborm-top','coffeem-bottom'],['coffeem-top','academym-bottom']],
+          ['indigo-overalls-top','indigo-overalls-bottom'],['navy-sailor','cocoa-cords'],['mist-jacket','denim-shorts'],
+          ['night-varsity','linen-trousers'],['apricot-knit','ice-jeans']],
         [[null,null],['lilac-cable','plum-pleats'],['sage-varsity','check-skirt'],['peach-hoodie','sea-pleats'],
-          ['academyf-top','weekendf-bottom'],['weekendf-top','motof-bottom'],['motof-top','harborf-bottom'],
-          ['harborf-top','coffeef-bottom'],['coffeef-top','academyf-bottom']]
+          ['daisy-dress-top','sky-dress-bottom'],['tartan-dress-top','berry-dress-bottom'],['sky-dress-top','sea-pleats'],
+          ['harborf-top','petal-pants'],['coffeef-top','academyf-bottom']]
       ];
       for(const side of [0,1])for(const [index,[top,bottom]] of samplesBySide[side].entries()) {
         const garments=HomeWardrobe.defaults();

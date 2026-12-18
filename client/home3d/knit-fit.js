@@ -32,7 +32,7 @@ export function prepareWardrobe(role) {
   role.shirtToDress.value.premultiply(dressInverse);
   role.body.updateWorldMatrix(true, true);
   const rootInverse = role.root.matrixWorld.clone().invert();
-  const {studio,studioTop,studioBottom}=role.tailored;
+  const {studioTop,studioBottom}=role.tailored;
   role.body.traverse(mesh => {
     if (!mesh.isMesh) return;
     const toBody = rootInverse.clone().multiply(mesh.matrixWorld);
@@ -40,7 +40,7 @@ export function prepareWardrobe(role) {
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
         studioMask: { value:new THREE.Vector4(studioBottom?.leg||0,role.motionScale,
-          studio?.leg||(studioTop?.leg? .303:0),studioBottom?.leg? .310:0) },
+          studioTop? .299:0,studioBottom? .314:0) },
         outerLayer: { value: role.outer ? 1 : 0 }, toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
         toShirt: { value: shirtInverse }, toDress: { value: dressInverse }, extra: role.extra,
         shoeEdge: { value: fit['mary-jane'].position[1] + fit['mary-jane'].scale * .015 },
@@ -158,7 +158,7 @@ export function addLayer(role, slot, source) {
       const g=role.g;
       const style=slot==='bib'?'pinafore':slot;
       const design=role.single?g.dress:slot==='bib'?role.legacyBib:slot==='pinafore'?role.legacySkirt||g.bottom:slot==='pants'?g.bottom:g.top;
-      const ids={knit:['night-varsity','sage-varsity','berry-varsity','peach-hoodie'],shirt:['navy-sailor','lagoon-sailor'],
+      const ids={knit:['night-varsity','sage-varsity','berry-varsity','peach-hoodie'],shirt:['navy-sailor'],
         pants:['ice-jeans','cocoa-cords'],pinafore:['tartan-dress','sky-dress','berry-dress','check-skirt','sea-pleats','plum-pleats'],
         sneaker:['varsity-canvas'],'mary-jane':['cocoa-shoes','blush-steps']};
       shader.uniforms.pattern={value:(ids[style]||[]).indexOf(['mary-jane','sneaker'].includes(slot)?g.shoes:design)+1};
@@ -219,7 +219,7 @@ export function addLayer(role, slot, source) {
           if(pattern>.5){
             float y=itemPoint.y;
             float band=abs(fract((y+.12)*8.)-.5);
-            vec3 navy=pattern>1.5?vec3(.20,.47,.62):vec3(.042,.114,.242);
+            vec3 navy=vec3(.042,.114,.242);
             float stripes=1.-smoothstep(.13,.154,band);
             if(y>.131)stripes=0.;
             if(y>.25)stripes=1.;
@@ -227,7 +227,9 @@ export function addLayer(role, slot, source) {
           }
         `,
         pinafore: `
-          if (pinaforeHalf * (itemPoint.y - .515) < 0.) discard;
+          // The top hem overlaps the waist of separate pants and skirts.
+          // Preserve the complete top edge of the older skirt model.
+          if ((pinaforeHalf>.5&&itemPoint.y<.413) || (pinaforeHalf<-.5&&itemPoint.y>.515)) discard;
           if (pattern>3.5) {
             // Keep the woven waistband in front of tucked tops. Fade the
             // layer priority below the waist to preserve the depth of the pleats.

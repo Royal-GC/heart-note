@@ -31,9 +31,8 @@ struct NativeGame: UIViewRepresentable {
     private static let modelAssets: Set<String> = [
         "bob", "chao-base", "chao-beanie", "chao-beret", "chao-bucket",
         "chao-rig-body", "flower", "hair-6", "hair-7", "hair-8",
-        "hair-9", "honey", "knit-chao", "look-academyf", "look-academym",
-        "look-coffeef", "look-coffeem", "look-harborf", "look-harborm", "look-motof",
-        "look-motom", "look-weekendf", "look-weekendm", "mary-jane", "pants",
+        "hair-9", "honey", "knit-chao", "look-academyf", "look-coffeef",
+        "look-harborf", "mary-jane", "pants",
         "pinafore", "plaid", "prop-bakery", "prop-bed", "prop-boat",
         "prop-catbed", "prop-chaise", "prop-clicker", "prop-desk", "prop-flowershelf",
         "prop-gramophone", "prop-hearth", "prop-jam", "prop-keycaps", "prop-lily",

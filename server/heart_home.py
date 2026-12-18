@@ -37,8 +37,22 @@ WARDROBE = {
 }
 DRESS_PIECES = {slot: {f"{dress}-{slot}": dress for dress in WARDROBE["dress"]}
                 for slot in ("top", "bottom")}
-SEPARATE_WARDROBE = {slot: items + tuple(DRESS_PIECES.get(slot, ()))
-                     for slot, items in WARDROBE.items() if slot != "dress"}
+# Historical IDs stay available to decode saved outfits and the old index
+# protocol. The approved wardrobe can no longer equip these pieces.
+RETIRED_PIECES = frozenset((
+    "academym-top", "weekendm-top", "motom-top", "harborm-top", "coffeem-top",
+    "academym-bottom", "weekendm-bottom", "motom-bottom", "harborm-bottom", "coffeem-bottom",
+    "lagoon-sailor", "academyf-top", "weekendf-top", "motof-top",
+    "tartan-dress-bottom", "weekendf-bottom", "motof-bottom", "harborf-bottom", "coffeef-bottom",
+))
+RETIRED_DRESSES = frozenset(dress for group in DRESS_PIECES.values()
+                           for piece, dress in group.items() if piece in RETIRED_PIECES)
+LEGACY_WARDROBE = {slot: tuple(item for item in items if item not in RETIRED_PIECES | RETIRED_DRESSES)
+                   for slot, items in WARDROBE.items()}
+SEPARATE_WARDROBE = {
+    slot: tuple(item for item in (*items, *DRESS_PIECES.get(slot, ())) if item not in RETIRED_PIECES)
+    for slot, items in WARDROBE.items() if slot != "dress"
+}
 
 # Keep the original wardrobe IDs for old clients. Both halves of a split
 # garment belong to the same resident as the original dress.
@@ -91,14 +105,11 @@ def project_garments(garments):
             for slot, items in LEGACY_GARMENTS.items()}
 
 
-def read_garments(model, role, legacy=None):
-    # A rolled-back server can update outfits without knowledge of garments. Compare the
-    # two projections on every read, so returning to a current server requires no migration.
-    result = {slot: "default" for slot in WARDROBE}
-    result.update(model.get("garments", {}).get(role, {}))
+def apply_legacy_outfit(garments, legacy):
+    # A rolled-back server can update outfits without knowledge of garments.
+    # Apply only the changes in the original four-field index projection.
+    result = dict(garments)
     projected = project_garments(result)
-    if legacy is None:
-        legacy = model.get("outfits", {}).get(role, {})
     for slot, items in LEGACY_GARMENTS.items():
         key = "clothes" if slot == "top" else slot
         value = legacy.get(key)
@@ -108,6 +119,26 @@ def read_garments(model, role, legacy=None):
         if slot == "top":
             result["dress"] = "default"
     return result
+
+
+def remove_retired_pieces(garments):
+    result = dict(garments)
+    dress = result["dress"]
+    if dress in RETIRED_DRESSES:
+        # A removed half of a legacy full garment must not discard its
+        # retained partner, or reveal an unrelated piece underneath.
+        result.update(dress="default", top=f"{dress}-top", bottom=f"{dress}-bottom")
+    for slot, item in result.items():
+        if item in RETIRED_PIECES:
+            result[slot] = "default"
+    return result
+
+
+def read_garments(model, role):
+    garments = {slot: "default" for slot in WARDROBE}
+    garments.update(model.get("garments", {}).get(role, {}))
+    garments = apply_legacy_outfit(garments, model.get("outfits", {}).get(role, {}))
+    return remove_retired_pieces(garments)
 
 
 def separate_garments(garments):
@@ -282,14 +313,17 @@ class LittleHomes:
                                "cooking" if supper.get("phase") == "cooking" else "prepared")
         meals = db.execute("""SELECT record FROM home_relay_history
                               WHERE room_id=? AND kind='supper' ORDER BY seq DESC LIMIT 24""", (room,))
+        garments = {member_role: read_garments(model, member_role) for member_role in avatars}
+        outfits = {member_role: project_garments(garments[member_role])
+                   for member_role in model.get("outfits", {}) if member_role in garments}
         return model, {
             "revision": row["revision"] if row is not None else 0, "role": role,
             "today": today, "wateredToday": model["care"].get(role) == today,
             "paired": db.execute("SELECT COUNT(*) FROM members WHERE room_id=?", (room,)).fetchone()[0] == 2,
             "lights": model["lights"], "furniture": furniture, "positions": model["positions"],
             "bodyAvatars": bodies, "features": model.get("features", {}),
-            "garments": {member_role: read_garments(model, member_role) for member_role in avatars},
-            "avatars": avatars, "outfits": model.get("outfits", {}), "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
+            "garments": garments,
+            "avatars": avatars, "outfits": outfits, "boyRole": boy, "identityKnown": identity_known, "draftScope": draft_scope,
             "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
             "decor": model.get("decor", {}),
             "devices": model.get("devices", {}), "swings": model.get("swings", {}),
@@ -587,7 +621,7 @@ class LittleHomes:
                 validate_features(body["features"])
             if "garments" in body:
                 garments = body["garments"]
-                validate_garments(garments, SEPARATE_WARDROBE if separates else WARDROBE)
+                validate_garments(garments, SEPARATE_WARDROBE if separates else LEGACY_WARDROBE)
                 if project_garments(garments) != outfit:
                     raise HomeError()
         if kind == "invite" and (not isinstance(body.get("id"), str) or not re.fullmatch("[a-f0-9-]{36}", body["id"])):
@@ -776,7 +810,8 @@ class LittleHomes:
                     elif "garments" in body:
                         garments = merge_legacy_wardrobe(body["garments"], stored_garments, wearing)
                     else:
-                        garments = read_garments(model, role, outfit)
+                        garments = apply_legacy_outfit(stored_garments, outfit)
+                    garments = remove_retired_pieces(garments)
                     model.setdefault("garments", {})[role] = garments
                     model.setdefault("outfits", {})[role] = project_garments(garments)
             elif kind == "water":

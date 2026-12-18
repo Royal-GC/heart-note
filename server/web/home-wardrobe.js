@@ -4,24 +4,24 @@
 window.HomeWardrobe=(()=>{
   const designs=[
     ['daisy-dress','雏菊背带上衣','雏菊半裙',1],['indigo-overalls','白衫工装上衣','靛蓝工装裤',0],
-    ['tartan-dress','森林格上衣','森林格半裙',1],['sky-dress','晴空水玉上衣','晴空水玉半裙',1],
+    ['tartan-dress','森林格上衣',null,1],['sky-dress','晴空水玉上衣','晴空水玉半裙',1],
     ['berry-dress','草莓上衣','草莓蛋糕半裙',1],
-    ['academym','榛果学院上衣','榛果学院裤',0],['academyf','铃兰学院上衣','铃兰学院半裙',1],
-    ['weekendm','海盐单车上衣','海盐单车裤',0],['weekendf','樱桃周末上衣','樱桃周末半裙',1],
-    ['motom','赛道蓝调上衣','赛道蓝调裤',0],['motof','橘子网球上衣','橘子网球半裙',1],
-    ['harborm','薄荷海风上衣','薄荷海风裤',0],['harborf','柠檬汽水上衣','柠檬汽水半裙',1],
-    ['coffeem','榛子拿铁上衣','榛子拿铁裤',0],['coffeef','蓝莓摩卡上衣','蓝莓摩卡半裙',1],
+    ['academyf',null,'铃兰学院半裙',1],['harborf','柠檬汽水上衣',null,1],
+    ['coffeef','蓝莓摩卡上衣',null,1],
   ];
-  const splitTiles=designs.flatMap(([id])=>[id+'-top',id+'-bottom']);
-  const splitOwners=new Map(designs.flatMap(([id,,,side])=>[[id+'-top',side],[id+'-bottom',side]]));
-  const splitAtlas={columns:10,rows:3,cell:152};
+  const formerDresses=new Set([...designs.map(([id])=>id),'academym','weekendm','weekendf','motom','motof','harborm','coffeem']);
+  const splitOwners=new Map(designs.flatMap(([id,top,bottom,side])=>[
+    ...(top?[[id+'-top',side]]:[]),...(bottom?[[id+'-bottom',side]]:[])
+  ]));
+  const splitTiles=[...splitOwners.keys()];
+  const splitAtlas={columns:10,rows:Math.ceil(splitTiles.length/10),cell:152};
   const catalog = {
     hat: [['straw','奶油渔夫帽'],['moss-beret','松绿贝雷帽'],['berry-bonnet','莓粉针织帽'],['star-cap','夜蓝针织帽'],
       ['honey-wool','蜂蜜针织帽'],['snow-knit','初雪针织帽'],['cherry-beret','樱桃贝雷帽'],['lilac-beret','丁香贝雷帽'],
       ['vanilla-wool','香草针织帽'],['tea-beret','青茶贝雷帽']],
     top: [['mist-jacket','雾蓝毛衣'],['sage-vest','薄荷毛衣'],['cable-cardigan','奶油毛衣'],['rose-cape','玫瑰毛衣'],
       ['navy-sailor','海盐条纹衫'],['pine-varsity','松绿棒球服'],['honey-hoodie','蜂蜜连帽衫'],['cherry-knit','樱桃毛衣'],['lilac-cable','丁香毛衣'],['apricot-knit','杏色毛衣'],['night-varsity','夜蓝棒球服'],
-      ['peach-hoodie','蜜桃连帽衫'],['sage-varsity','青茶棒球服'],['berry-varsity','莓果棒球服'],['lagoon-sailor','浅湾条纹衫']],
+      ['peach-hoodie','蜜桃连帽衫'],['sage-varsity','青茶棒球服'],['berry-varsity','莓果棒球服']],
     bottom: [['linen-trousers','亚麻长裤'],['plum-pleats','梅紫格裙'],['denim-shorts','靛蓝卷边裤'],
       ['check-skirt','红茶格裙'],['sea-pleats','海盐格裙'],['cocoa-cords','可可灯芯绒'],['ice-jeans','水洗牛仔裤'],['petal-pants','藕粉卷边裤']],
     shoes: [['cream-slippers','奶油帆布鞋'],['caramel-boots','焦糖皮鞋'],['sage-wellies','青色帆布鞋'],['berry-maryjanes','莓紫皮鞋'],
@@ -30,10 +30,8 @@ window.HomeWardrobe=(()=>{
       ['plush-bag','小熊腰包'],['mocha-bag','摩卡熊包']],
   };
   const originalTiles=Object.values(catalog).flat().map(([id])=>id);
-  // The existing sprite sheet includes rows for the retired preset and dress cards.
-  originalTiles.splice(catalog.hat.length+catalog.top.length+catalog.bottom.length,0,...designs.map(([id])=>id));
-  catalog.top.push(...designs.map(([id,label])=>[id+'-top',label]));
-  catalog.bottom.push(...designs.map(([id,,label])=>[id+'-bottom',label]));
+  catalog.top.push(...designs.filter(([,name])=>name).map(([id,label])=>[id+'-top',label]));
+  catalog.bottom.push(...designs.filter(([,,name])=>name).map(([id,,label])=>[id+'-bottom',label]));
   // The paired identity is stable across handset and body changes. Keep the
   // full catalog in its original order so pre-2.12 outfits still decode.
   const chaoItems=new Set([
@@ -92,9 +90,13 @@ window.HomeWardrobe=(()=>{
       if(Object.hasOwn(look.garments??{},slot))garments[slot]=look.garments[slot];
     }
     const dress=look.garments?.dress;
-    if(designs.some(([id])=>id===dress)){
+    if(formerDresses.has(dress)){
       garments.top=dress+'-top';
       garments.bottom=dress+'-bottom';
+    }
+    // Old local fitting drafts may still mention a garment removed after review.
+    for(const [slot,id] of Object.entries(garments)){
+      if(id!==null&&id!=='default'&&!catalog[slot].some(([key])=>key===id))garments[slot]='default';
     }
     return {avatar:look.avatar,garments,features:{...features(),...look.features}};
   }
@@ -142,7 +144,6 @@ window.HomeWardrobe=(()=>{
     return loading;
   }
   const tiles=[
-    ...Array(26).fill(null),
     ...['base','hair','face'].flatMap(slot=>Array.from({length:slot==='hair'?hairNames.length:6},(_,i)=>slot+'-'+i)),
     ...originalTiles,
   ];

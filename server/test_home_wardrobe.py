@@ -6,7 +6,8 @@ from contextlib import closing
 from pathlib import Path
 
 from app import Store
-from heart_home import CHAO_ITEMS, HomeError, SEPARATE_WARDROBE, WARDROBE, project_garments
+from heart_home import (CHAO_ITEMS, LEGACY_WARDROBE, HomeError, RETIRED_DRESSES, RETIRED_PIECES,
+                        SEPARATE_WARDROBE, WARDROBE, project_garments)
 
 
 class WardrobeTests(unittest.TestCase):
@@ -104,55 +105,122 @@ class WardrobeTests(unittest.TestCase):
             row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.a["room_id"],)).fetchone()
             self.assertEqual(json.loads(row["model"])["lookbooks"], {"1": [look]})
 
+    def seed_historical_style(self, role, style):
+        # Simulate a saved outfit from before the catalog retirement.
+        with closing(self.store.connect()) as db, db:
+            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.a["room_id"],)).fetchone()
+            model = json.loads(row["model"])
+            model.setdefault("garments", {})[role] = style
+            model.setdefault("outfits", {})[role] = project_garments(style)
+            db.execute("UPDATE little_homes SET model=? WHERE room_id=?", (json.dumps(model), self.a["room_id"]))
+
     def test_every_old_dress_migrates_lazily_as_two_visible_pieces(self):
+        revision = self.save(self.style)["revision"]
         for dress in WARDROBE["dress"]:
             side = int(dress not in CHAO_ITEMS)
             role = str(side + 1)
             old_style = dict.fromkeys(WARDROBE, "default")
             old_style.update(dress=dress, hat="straw" if side == 0 else "tea-beret")
-            self.write_closet(side, old_style)
+            self.seed_historical_style(role, old_style)
             modern = self.store.home.get(self.a, expanded=3, separates=True)
-            self.assertEqual(modern["garments"][role],
-                             dict(hat=old_style["hat"], top=dress + "-top", bottom=dress + "-bottom",
-                                  shoes="default", accessory="default"))
+            expected = dict(hat=old_style["hat"], top=dress + "-top", bottom=dress + "-bottom",
+                            shoes="default", accessory="default")
+            expected = {slot: "default" if item in RETIRED_PIECES else item for slot, item in expected.items()}
+            self.assertEqual(modern["garments"][role], expected, dress)
             legacy = self.store.home.get(self.b, expanded=3)
             self.assertEqual(legacy["revision"], modern["revision"])
-            self.assertEqual(legacy["garments"][role], old_style)
+            self.assertEqual(legacy["revision"], revision)
+            old_expected = old_style if dress not in RETIRED_DRESSES else dict(old_style, dress="default")
+            self.assertEqual(legacy["garments"][role], old_expected, dress)
+            with closing(self.store.connect()) as db:
+                row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.a["room_id"],)).fetchone()
+                self.assertEqual(json.loads(row["model"])["garments"][role], old_style)
 
     def test_mixed_pieces_survive_legacy_writes_and_stay_in_their_closet(self):
         style = dict.fromkeys(SEPARATE_WARDROBE, "default")
-        style.update(top="academym-top", bottom="motom-bottom")
-        modern = self.write_closet(0, style, separates=True)
-        self.assertEqual(modern["garments"]["1"], style)
+        style.update(top="harborf-top", bottom="academyf-bottom")
+        modern = self.write_closet(1, style, separates=True)
+        self.assertEqual(modern["garments"]["2"], style)
         with self.assertRaises(HomeError):
-            self.write_closet(1, style, separates=True)
+            self.write_closet(0, style, separates=True)
         with self.assertRaises(HomeError):
-            self.write_closet(0, dict(style, bottom="academym"), separates=True)
+            self.write_closet(1, dict(style, bottom="academyf"), separates=True)
 
-        old = self.store.home.get(self.a, expanded=3)["garments"]["1"]
+        old = self.store.home.get(self.b, expanded=3)["garments"]["2"]
         self.assertEqual(old, dict.fromkeys(WARDROBE, "default"))
-        self.write_closet(0, dict(old, hat="straw"))
-        old = self.store.home.get(self.a, expanded=True)["garments"]["1"]
-        self.write_closet(0, dict(old, shoes="cream-slippers"), expanded=True)
-        current = self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"]
-        self.assertEqual(current, dict(style, hat="straw", shoes="cream-slippers"))
-        old = self.store.home.get(self.a, expanded=3)["garments"]["1"]
-        self.write_closet(0, dict(old, top="pine-varsity"))
-        self.assertEqual(self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"],
-                         dict(current, top="pine-varsity"))
+        self.write_closet(1, dict(old, hat="tea-beret"))
+        old = self.store.home.get(self.b, expanded=True)["garments"]["2"]
+        self.write_closet(1, dict(old, shoes="caramel-boots"), expanded=True)
+        current = self.store.home.get(self.a, expanded=3, separates=True)["garments"]["2"]
+        self.assertEqual(current, dict(style, hat="tea-beret", shoes="caramel-boots"))
+        old = self.store.home.get(self.b, expanded=3)["garments"]["2"]
+        self.write_closet(1, dict(old, top="sage-vest"))
+        self.assertEqual(self.store.home.get(self.a, expanded=3, separates=True)["garments"]["2"],
+                         dict(current, top="sage-vest"))
 
     def test_same_source_pair_projects_back_to_an_old_dress(self):
         style = dict.fromkeys(SEPARATE_WARDROBE, "default")
-        style.update(top="motom-top", bottom="motom-bottom")
-        self.write_closet(0, style, separates=True)
-        old = self.store.home.get(self.a, expanded=3)["garments"]["1"]
-        self.assertEqual(old, dict.fromkeys(WARDROBE, "default") | {"dress": "motom"})
-        self.write_closet(0, dict(old, hat="straw"))
-        self.assertEqual(self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"],
-                         dict(style, hat="straw"))
-        self.write_closet(0, dict(old, dress="default", top="pine-varsity"))
-        self.assertEqual(self.store.home.get(self.b, expanded=3, separates=True)["garments"]["1"],
-                         dict(style, top="pine-varsity"))
+        style.update(top="daisy-dress-top", bottom="daisy-dress-bottom")
+        self.write_closet(1, style, separates=True)
+        old = self.store.home.get(self.b, expanded=3)["garments"]["2"]
+        self.assertEqual(old, dict.fromkeys(WARDROBE, "default") | {"dress": "daisy-dress"})
+        self.write_closet(1, dict(old, hat="tea-beret"))
+        self.assertEqual(self.store.home.get(self.a, expanded=3, separates=True)["garments"]["2"],
+                         dict(style, hat="tea-beret"))
+        self.write_closet(1, dict(old, dress="default", top="sage-vest"))
+        self.assertEqual(self.store.home.get(self.a, expanded=3, separates=True)["garments"]["2"],
+                         dict(style, top="sage-vest"))
+
+    def test_retired_ids_reject_new_writes_and_preserve_retained_slots(self):
+        home = self.store.home
+        revision = self.save(self.style)["revision"]
+        self.assertEqual(sum(map(len, SEPARATE_WARDROBE.values())), 58)
+        for piece in RETIRED_PIECES:
+            slot = "bottom" if piece.endswith("-bottom") else "top"
+            side = int(piece not in CHAO_ITEMS)
+            style = dict.fromkeys(SEPARATE_WARDROBE, "default")
+            style[slot] = piece
+            with self.assertRaises(HomeError, msg=piece):
+                self.write_closet(side, style, separates=True)
+        for dress in RETIRED_DRESSES:
+            side = int(dress not in CHAO_ITEMS)
+            old = dict.fromkeys(WARDROBE, "default")
+            old["dress"] = dress
+            with self.assertRaises(HomeError, msg=dress):
+                self.write_closet(side, old)
+        old = dict.fromkeys(WARDROBE, "default")
+        old["top"] = "lagoon-sailor"
+        with self.assertRaises(HomeError):
+            self.write_closet(1, old)
+        self.assertEqual(home.get(self.a, expanded=3)["revision"], revision)
+
+        style = dict(old, dress="default", bottom="academyf-bottom", shoes="caramel-boots")
+        self.seed_historical_style("2", style)
+        modern = home.get(self.b, expanded=3, separates=True)
+        self.assertEqual(modern["garments"]["2"],
+                         dict(hat="default", top="default", bottom="academyf-bottom",
+                              shoes="caramel-boots", accessory="default"))
+        legacy = home.get(self.b, expanded=3)
+        self.write_closet(1, dict(legacy["garments"]["2"], hat="tea-beret"))
+        self.assertEqual(home.get(self.a, expanded=3, separates=True)["garments"]["2"],
+                         dict(modern["garments"]["2"], hat="tea-beret"))
+
+    def test_legacy_index_write_does_not_resurrect_retired_dress_or_erase_retained_half(self):
+        self.save(self.style)
+        old = dict.fromkeys(WARDROBE, "default")
+        old.update(dress="academyf", top="sage-vest", bottom="check-skirt", shoes="caramel-boots")
+        self.seed_historical_style("2", old)
+        home = self.store.home
+        state = home.get(self.b, expanded=3)
+        self.assertEqual(state["garments"]["2"],
+                         dict(old, dress="default", top="default", bottom="default"))
+        self.assertEqual(state["outfits"]["2"]["clothes"], None)
+        home.change(self.b, {"action": "outfit", "avatar": 1,
+                             "outfit": dict(state["outfits"]["2"], hat=2)}, expanded=True)
+        current = home.get(self.a, expanded=3, separates=True)
+        self.assertEqual(current["garments"]["2"],
+                         dict(hat="berry-bonnet", top="default", bottom="academyf-bottom",
+                              shoes="caramel-boots", accessory="default"))
 
     def write_closet(self, side, style, member=None, expanded=3, separates=False):
         return self.store.home.change(member or (self.a if side == 0 else self.b), {
@@ -160,36 +228,37 @@ class WardrobeTests(unittest.TestCase):
             "garments": style, "features": {"hair": None, "face": None}, "outfit": project_garments(style)
         }, expanded=expanded, separates=separates)
 
-    def test_an_older_client_cannot_erase_a_studio_outfit_or_hair(self):
+    def test_an_older_client_cannot_erase_retained_studio_pieces_or_hair(self):
         home = self.store.home
-        style = dict.fromkeys(WARDROBE, "default")
-        style["dress"] = "motom"
-        look = dict(avatar=0, features={"hair": 8, "face": None}, garments=style)
-        payload = dict(action="outfit", bodyAvatar=0, closet=0, outfit=project_garments(style), **look)
-        for hair in (10, 11, 7, -1, True):
+        style = dict.fromkeys(SEPARATE_WARDROBE, "default")
+        style.update(top="harborf-top", bottom="academyf-bottom")
+        look = dict(avatar=1, features={"hair": 9, "face": None}, garments=style)
+        payload = dict(action="outfit", bodyAvatar=1, closet=1, outfit=project_garments(style), **look)
+        for hair in (10, 11, 6, -1, True):
             with self.assertRaises(HomeError):
-                home.change(self.a, dict(payload, features=dict(hair=hair, face=None)), expanded=3)
-        home.change(self.a, payload, expanded=3)
-        old = home.get(self.a, expanded=True)
-        self.assertEqual(old["garments"]["1"]["dress"], "default")
-        self.assertIsNone(old["features"]["1"]["hair"])
+                home.change(self.b, dict(payload, features=dict(hair=hair, face=None)), expanded=3, separates=True)
+        home.change(self.b, payload, expanded=3, separates=True)
+        old = home.get(self.b, expanded=True)
+        self.assertEqual(old["garments"]["2"]["dress"], "default")
+        self.assertIsNone(old["features"]["2"]["hair"])
         with self.assertRaises(HomeError):
-            home.change(self.a, dict(payload, garments=old["garments"]["1"], features=old["features"]["1"]),
+            home.change(self.b, dict(payload, garments=old["garments"]["2"], features=old["features"]["2"]),
                         expanded=True)
-        self.assertEqual(home.get(self.b, expanded=3)["garments"]["1"]["dress"], "motom")
+        self.assertEqual(home.get(self.a, expanded=3, separates=True)["garments"]["2"], style)
 
     def test_every_new_slot_round_trips_after_a_legacy_write(self):
         self.save(self.style)
-        for slot, items in WARDROBE.items():
-            for item in items:
-                side = int(item not in CHAO_ITEMS)
-                role = str(side + 1)
-                style = dict.fromkeys(WARDROBE, "default")
-                style[slot] = item
-                view = self.write_closet(side, style)
-                self.assertEqual(view["garments"][role], style)
-                self.assertEqual(project_garments(style), view["outfits"][role])
-                self.assertTrue(all(i is None or i < 4 for i in view["outfits"][role].values()))
+        for catalog, separates in ((LEGACY_WARDROBE, False), (SEPARATE_WARDROBE, True)):
+            for slot, items in catalog.items():
+                for item in items:
+                    side = int(item not in CHAO_ITEMS)
+                    role = str(side + 1)
+                    style = dict.fromkeys(catalog, "default")
+                    style[slot] = item
+                    view = self.write_closet(side, style, separates=separates)
+                    self.assertEqual(view["garments"][role], style)
+                    self.assertEqual(project_garments(style), view["outfits"][role])
+                    self.assertTrue(all(i is None or i < 4 for i in view["outfits"][role].values()))
 
     def test_resident_identity_controls_both_closets(self):
         initial = self.store.home.change(self.b, {"action": "resident", "platform": "ios"}, expanded=True)

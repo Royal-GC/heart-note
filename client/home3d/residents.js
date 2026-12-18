@@ -101,9 +101,10 @@ const hairFits = {
 const chaoCrop = [-.004,.019,-.185,1.298,1.285,1.412,-Math.PI/2-.077,.170];
 const clips={chaoCrop:[-.353,.665,.353],crop:[-.353,.635,.339],bob:[-.302,.647,.320]};
 const legacyPinafores=['daisy-dress','tartan-dress','sky-dress','berry-dress'];
+const legacySkirts=['daisy-dress','sky-dress','berry-dress'];
 const halfId=(id,slot)=>typeof id==='string'&&id.endsWith('-'+slot)?id.slice(0,-slot.length-1):null;
-function tailoredPiece(id){
-  const fit=patternFor(id);
+function tailoredPiece(id,slot){
+  const fit=patternFor(id,slot);
   return fit?{...fit,id}:null;
 }
 function mount(source,fit){
@@ -126,7 +127,7 @@ function resolve(look){
   }:saved;
   const id=a%2?'xuan':'chao', f=look.features?.face??a;
   const source=f%2?'xuan':'chao';
-  const hairIndex=look.features?.hair??window.HomeWardrobe?.suggestedHair?.(g)??a;
+  const hairIndex=look.features?.hair??a;
   const hair=hairIndex%2?'bob':'crop';
   const hat=g.hat==='default'?(['none','none','bucket','none','none','beret'][a]):
     ({'straw':'bucket','moss-beret':'beret','berry-bonnet':'beanie','star-cap':'beanie','honey-wool':'beanie','snow-knit':'beanie','lilac-beret':'beret','cherry-beret':'beret','vanilla-wool':'beanie','tea-beret':'beret'}[g.hat]||'none');
@@ -135,27 +136,26 @@ function resolve(look){
       ||['sky','oat','oat','violet','honey','mint'][a];
   const single=Boolean(g.dress&&g.dress!=='default');
   const topId=halfId(g.top,'top'),bottomId=halfId(g.bottom,'bottom');
-  const studioTop=!single&&tailoredPiece(topId),studioBottom=!single&&tailoredPiece(bottomId);
-  const fullStudio=single&&tailoredPiece(g.dress);
-  const tailored=fullStudio?{studio:fullStudio}:{
+  const studioTop=tailoredPiece(topId,'studioTop'),studioBottom=tailoredPiece(bottomId,'studioBottom');
+  const tailored={
     ...(studioTop&&{studioTop}),...(studioBottom&&{studioBottom})
   };
   const legacyBib=legacyPinafores.includes(topId)?topId:null;
-  const legacySkirt=legacyPinafores.includes(bottomId)?bottomId:null;
+  const legacySkirt=legacySkirts.includes(bottomId)?bottomId:null;
   const indigo=single?g.dress==='indigo-overalls':bottomId==='indigo-overalls';
   const plaid=!single&&['plum-pleats','check-skirt','sea-pleats'].includes(g.bottom);
-  const skirt=fullStudio?fullStudio.skirt:studioBottom?studioBottom.skirt:plaid||Boolean(legacySkirt)||
-    (single?!indigo:g.bottom==='default'&&a===1&&g.top==='default');
+  const skirt=studioBottom?studioBottom.skirt:plaid||Boolean(legacySkirt)||
+    (single?legacySkirts.includes(g.dress):g.bottom==='default'&&a===1&&g.top==='default');
   const shirtOnly=single||legacyBib||topId==='indigo-overalls'||skirt&&!plaid&&!legacySkirt&&!studioBottom||
-    g.top===null||['navy-sailor','lagoon-sailor'].includes(g.top);
+    g.top===null||g.top==='navy-sailor';
   const shoe=g.shoes==='default'?(a%2?'mary-jane':'sneaker'):
     g.shoes===null?null:['berry-maryjanes','caramel-boots','blush-steps','cocoa-shoes'].includes(g.shoes)?'mary-jane':'sneaker';
   const outer=!shirtOnly&&!studioTop && ({'honey-hoodie':'honey','pine-varsity':'varsity','night-varsity':'varsity','peach-hoodie':'honey','sage-varsity':'varsity','berry-varsity':'varsity'}[g.top]||null);
   const worn=[];
-  if(!fullStudio&&!studioTop&&!outer)worn.push('shirt');
-  if(!fullStudio&&!studioTop&&!shirtOnly)worn.push('knit');
+  if(!studioTop&&!outer)worn.push('shirt');
+  if(!studioTop&&!shirtOnly)worn.push('knit');
   if(legacyBib)worn.push('bib');
-  if(!fullStudio&&!studioBottom)worn.push(skirt?'pinafore':'pants');
+  if(!studioBottom)worn.push(skirt?'pinafore':'pants');
   worn.push('sock',...(shoe?[shoe]:[]));
   return {id,tailored,hat,hair,clip,outer,worn,color,eye:f>3?'joy':f>=2?'round':source,source,
     hairIndex,g,skirt,plaid,single,legacyBib,legacySkirt,indigo};
