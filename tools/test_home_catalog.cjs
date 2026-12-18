@@ -38,19 +38,20 @@ async function check(){
         return {tiles:[...baseTiles,...Object.values(catalog).flat().map(([id])=>id)],
           tabs:Array.from(document.querySelector('[aria-label="全部分类"]').options,o=>o.value)};
       });
-      assert.deepEqual(tabs,['top','bottom','wearing','hat','shoes','accessory','base','hair','face']);
+      assert.deepEqual(tabs,['top','bottom','hat','shoes','accessory','base','hair','face']);
       assert.equal(new Set(tiles).size,tiles.length);
       for(const name of tabs){
-        if(name==='wearing')continue;
         await tab(name);
+        assert.equal(await p.locator('[data-wardrobe-tab=wearing],[data-wardrobe-feature=default],[data-wardrobe-item=default]').count(),0);
+        assert(!(await p.locator('.wardrobe-closet').innerText()).includes('随造型'));
         const samplesFor=selector=>p.locator(selector).evaluateAll((icons,{name,side})=>{
           return icons.map(icon=>{
             const button=icon.closest('button'),d=button.dataset,style=getComputedStyle(icon);
             const group=HomeWardrobe.groups[side][name]?.find(g=>g.id===d.wardrobeGroup);
-            const selected=group&&document.querySelector('.wardrobe-variants [aria-pressed="true"]')?.dataset.wardrobeItem;
-            const key=name==='base'?'base-'+d.wardrobeBase:
-              name==='face'||name==='hair'?name+'-'+d.wardrobeFeature:
-              group?(button.getAttribute('aria-pressed')==='true'?selected:group.id):d.wardrobeItem;
+            const tile=data=>name==='base'?'base-'+data.wardrobeBase:
+              name==='face'||name==='hair'?name+'-'+data.wardrobeFeature:data.wardrobeItem;
+            const key=group?(button.getAttribute('aria-pressed')==='true'?
+              tile(document.querySelector('.wardrobe-variants [aria-pressed="true"]').dataset):group.id):tile(d);
             const {width,height}=icon.getBoundingClientRect();
             const [cols,rows]=style.backgroundSize.split(' ').map(v=>parseFloat(v)/100);
             const x=parseFloat(style.backgroundPositionX)*(cols-1)/100;
@@ -81,19 +82,31 @@ async function check(){
             styles.add(side+':'+group.id);
             if(group.variants.length===1)continue;
             await tap('[data-wardrobe-group="'+group.id+'"]');
-            const colorButtons=p.locator('.wardrobe-variants [data-wardrobe-item]');
-            assert.deepEqual(await colorButtons.evaluateAll(nodes=>nodes.map(node=>node.dataset.wardrobeItem)),
+            const attr=name==='hair'?'data-wardrobe-feature':'data-wardrobe-item';
+            const colorButtons=p.locator('.wardrobe-variants ['+attr+']');
+            assert.deepEqual(await colorButtons.evaluateAll(nodes=>nodes.map(node=>node.dataset.wardrobeItem??("hair-"+node.dataset.wardrobeFeature))),
               group.variants.map(({id})=>id));
             checkSamples(await samplesFor('.wardrobe-variants .closet-tile'));
-            const last=group.variants.at(-1).id;
-            await tap('.wardrobe-variants [data-wardrobe-item="'+last+'"]');
+            assert(await p.locator('.wardrobe-variants').evaluate(row=>row.scrollWidth<=row.clientWidth+1),group.name);
+            assert(await p.locator('.wardrobe-choices').evaluate(grid=>grid.scrollHeight<=grid.clientHeight+1),group.name);
+            const last=group.variants.at(-1).id.replace(/^hair-/,'');
+            await tap('.wardrobe-variants ['+attr+'="'+last+'"]');
+            await tap('[data-wardrobe-group="'+group.id+'"]');
             assert.equal(await p.locator('[data-wardrobe-group="'+group.id+'"]').getAttribute('aria-pressed'),'true');
-            assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item="'+last+'"]').getAttribute('aria-pressed'),'true');
+            assert.equal(await p.locator('.wardrobe-variants ['+attr+'="'+last+'"]').getAttribute('aria-pressed'),'true');
             checkSamples(await samplesFor('.wardrobe-choices .closet-tile'));
           }
         }
       }
       if(side)assert.deepEqual(seen,new Set(tiles));
+      assert.equal(await p.locator('.wardrobe-choices [aria-pressed=true]').count(),1);
+      await tab('hair');
+      assert.equal(await p.locator('.wardrobe-choices button').count(),3);
+      assert.equal(await p.locator('.wardrobe-variants button').count(),3);
+      const selectedHair='[data-wardrobe-feature="'+(side+4)+'"]';
+      await tap('[data-wardrobe-feature="'+(side+6)+'"]');
+      await tap('[data-command=wardrobe-undo]');
+      assert.equal(await p.locator(selectedHair).getAttribute('aria-pressed'),'true');
       const top=side?'coffeef-top':'indigo-overalls-top';
       const bottom=side?'academyf-bottom':'cocoa-cords';
       const shoeGroup=side?'caramel-boots':'cream-slippers';
@@ -111,14 +124,16 @@ async function check(){
       assert(variantLayout.bottom<=569&&variantLayout.variantBottom<=569&&variantLayout.right<=321,JSON.stringify(variantLayout));
       await p.setViewportSize({width:393,height:852});
       await tab('top');
+      if(!side)await tap('[data-wardrobe-group="navy-sailor"]');
       await tap('[data-wardrobe-item="'+top+'"]');
       await tab('bottom');
+      if(!side)await tap('[data-wardrobe-group="linen-trousers"]');
       await tap('[data-wardrobe-item="'+bottom+'"]');
       await tab('top');
       assert.equal(await p.locator('[data-wardrobe-item="'+top+'"]').getAttribute('aria-pressed'),'true');
       await tap('[data-command=wardrobe-duo]');
-      await tab('wearing');
-      await tap('[data-wardrobe-jump=hat]');
+      await tab('hat');
+      await tap('[data-command=wardrobe-detail]');
       const camera=()=>p.locator('.wardrobe-preview canvas').evaluate(c=>[c.dataset.scale,c.dataset.focus]);
       // The native tab strip and the status area leave less room than a
       // full-screen browser. Check the painted silhouettes against both bars.
@@ -155,7 +170,7 @@ async function check(){
         assert.deepEqual(await camera(),hatView,'paired outfits moved when switching from hats to shoes');
         await tab('hat');
       }
-      await tab('wearing');
+      await tab('base');
       assert.equal(await p.locator('.wardrobe-preview.is-detail').count(),0);
       await p.setViewportSize({width:360,height:640});
       await tab('top');
@@ -173,6 +188,7 @@ async function check(){
       const getHome=async member=>(await (await context.request.get(url+'api/home?scene=3&wardrobe=separates',
         {headers:{Authorization:'Bearer '+member.token}})).json());
       const own=await getHome(user), other=await getHome(side?room:peer);
+      assert.equal(own.features[own.role].hair,side+4);
       assert.equal(own.garments[own.role].top,top);
       assert.equal(own.garments[own.role].bottom,bottom);
       assert.equal(own.garments[own.role].shoes,shoe);
@@ -185,12 +201,14 @@ async function check(){
       assert.equal(await p.locator('[data-wardrobe-item="'+top+'"]').getAttribute('aria-pressed'),'true');
       await tab('bottom');
       assert.equal(await p.locator('[data-wardrobe-item="'+bottom+'"]').getAttribute('aria-pressed'),'true');
+      await tab('hair');
+      assert.equal(await p.locator(selectedHair).getAttribute('aria-pressed'),'true');
       await tab('shoes');
       assert.equal(await p.locator('[data-wardrobe-group="'+shoeGroup+'"]').getAttribute('aria-pressed'),'true');
       assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item="'+shoe+'"]').getAttribute('aria-pressed'),'true');
     }
     assert.deepEqual(errors,[]);
-    assert.equal(styles.size,34);
+    assert.equal(styles.size,32);
     console.log('PASS '+styles.size+' styles, all '+seen.size+' garment and feature thumbnails, color selection, persistence, both owners and portrait sizing');
   }finally{await browser.close();}
 }

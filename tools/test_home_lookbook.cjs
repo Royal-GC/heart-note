@@ -107,13 +107,11 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
       await wait();
     }
     await device.detach();
-    await tab('wearing');await snap('01-pieces');
-    await action('[data-wardrobe-jump="top"]');
+    assert.equal(await p.locator('[data-wardrobe-tab=wearing],[data-wardrobe-jump]').count(),0);
+    await tab('top');
     await active('[data-wardrobe-tab="top"]');
     await active('[data-wardrobe-item="honey-hoodie"]');
-    await p.locator('.wardrobe-preview.is-detail').waitFor();
-    await cmd('wardrobe-detail');await tab('top');
-    console.log('PASS compare, return to draft, double tap, pinch both ways and worn-item navigation');
+    console.log('PASS compare, return to draft, double tap, pinch both ways and category navigation');
     console.log('PASS stale load, retained preview, direct category picker and close-up panning');
     await item('pine-varsity');await cmd('wardrobe-duo');await snap('02-forest');
     assert.equal((await p.evaluate(()=>HomeResidents.stats().filter(s=>s.slot==='together'&&s.ready&&s.triangles>0))).length,1);

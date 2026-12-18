@@ -2242,10 +2242,14 @@
     thumb(frame,split<0?'closet-tile':'closet-tile closet-split-tile',index,columns,rows);
     button.prepend(frame);
   }
-  const wardrobeTabs={top:'上装',bottom:'下装',wearing:'身上',hat:'帽饰',
+  const wardrobeTabs={top:'上装',bottom:'下装',hat:'帽饰',
     shoes:'鞋子',accessory:'配饰',base:'造型',hair:'发型',face:'面部'};
   const tailored=new Set(wardrobe.splitTiles);
   const featuredPieces=new Set(['honey-hoodie','peach-hoodie','pine-varsity','night-varsity','sage-varsity','berry-varsity','check-skirt','plush-bag','mocha-bag']);
+  // Resolve inherited colors for display without rewriting legacy saves.
+  function selectedTile(look){
+    return wardrobeTab==='hair'?'hair-'+(look.features.hair??look.avatar):wardrobe.wornPieces(look)[wardrobeTab];
+  }
   function renderWardrobe(){
     recordDraft();
     if(!wardrobeDraft)return;
@@ -2324,71 +2328,52 @@
     const choices=el('div',undefined,'wardrobe-choices');
     choices.dataset.tab=wardrobeTab;
     let colors=null;
-    const clearItem=(label,code,kind,icon,active=false)=>{
-      const btn=addButton(choices,label,active,{[code]:kind});
-      btn.prepend(el('span',icon,'wardrobe-blank'));return btn;
-    };
-    if(wardrobeTab==='wearing'){
-      const look=comparing?savedOutfit():wardrobeDraft;
-      const worn=wardrobe.wornPieces(look);
-      const slots=['top','bottom','hat','shoes','accessory'];
-      for(const slot of slots){
-        const id=worn[slot],dest=slot;
-        const item=wardrobe.catalog[slot]?.find(([key])=>key===id);
-        const name=item?.[1]||({top:'基础衬衫',bottom:'基础长裤',shoes:'袜子',hat:'加帽饰',accessory:'加配饰'})[slot];
-        const piece=addButton(choices,name,false,{wardrobeJump:dest});
-        piece.removeAttribute('aria-pressed');
-        piece.setAttribute('aria-label',name+'，前往'+wardrobeTabs[dest]);
-        if(item)iconTile(piece,id);
-        else piece.prepend(el('span',slot==='hat'||slot==='accessory'?'＋':'↗','wardrobe-blank'));
-      }
-    }else if(wardrobeTab==='base'){
+    if(wardrobeTab==='base'){
       styles.forEach((label,avatar)=>{
         if(avatar%2!==side)return;
         iconTile(addButton(choices,label,wardrobeDraft.avatar===avatar,{wardrobeBase:String(avatar)}),'base-'+avatar);
       });
-    }else if(['hair','face'].includes(wardrobeTab)){
-      const selected=wardrobeDraft.features[wardrobeTab];
-      const names=wardrobeTab==='hair'?wardrobe.hairNames:['清朗','温柔','圆眼清朗','圆眼温柔','笑眼清朗','笑眼温柔'];
-      const options=names.map((name,i)=>({name,i})).filter(({i})=>i%2===side);
-      options.sort((a,b)=>Number(b.i>=6)-Number(a.i>=6)).forEach(({name,i})=>{
-        const button=addButton(choices,name,selected===i,{wardrobeFeature:String(i)});
-        iconTile(button,wardrobeTab+'-'+i);
+    }else if(wardrobeTab==='face'){
+      const selected=wardrobeDraft.features.face??wardrobeDraft.avatar;
+      ['清朗','温柔','圆眼清朗','圆眼温柔','笑眼清朗','笑眼温柔'].forEach((name,i)=>{
+        if(i%2===side)iconTile(addButton(choices,name,selected===i,{wardrobeFeature:i}),'face-'+i);
       });
-      clearItem('随造型','wardrobeFeature','default','↺',selected===null);
     }else{
-      const equipped=wardrobeDraft.garments[wardrobeTab];
-      const clear=clearItem(({top:'基础衬衫',bottom:'基础长裤',shoes:'只穿袜子',accessory:'摘下配饰',hat:'摘下帽子'})[wardrobeTab],
-        'command','wardrobe-remove','−',equipped===null);
-      clear.disabled=equipped===null;
+      const hair=wardrobeTab==='hair',equipped=selectedTile(wardrobeDraft);
+      const choice=id=>hair?{wardrobeFeature:id.slice(5)}:{wardrobeItem:id};
       // Sort a copy. The catalog's original index order maps the legacy save.
-      const rank=id=>tailored.has(id)?2:Number(featuredPieces.has(id));
+      const rank=id=>hair?Number(id.slice(5)>=6):tailored.has(id)?2:Number(featuredPieces.has(id));
       const groups=[...wardrobe.groups[side][wardrobeTab]].sort((a,b)=>rank(b.id)-rank(a.id));
       for(const group of groups){
         const variant=group.variants.find(({id})=>id===equipped);
         const multi=group.variants.length>1;
-        const button=addButton(choices,group.name,!!variant,multi?{wardrobeGroup:group.id}:{wardrobeItem:group.id});
+        const button=addButton(choices,group.name,!!variant,multi?{wardrobeGroup:group.id}:choice(group.id));
         iconTile(button,variant?.id??group.id);
         if(multi){
           button.append(el('span',group.variants.length+'色','wardrobe-color-count'));
-          button.setAttribute('aria-label',group.name+'，'+group.variants.length+'色');
+          button.setAttribute('aria-label',group.name+'，'+group.variants.length+'色'+(variant?'，'+variant.name:''));
         }
         if(!multi||!variant)continue;
         colors=el('div',undefined,'wardrobe-variants');
         colors.setAttribute('role','group');
         colors.setAttribute('aria-label',group.name+'颜色');
         for(const option of group.variants){
-          const color=addButton(colors,option.name,option.id===equipped,{wardrobeItem:option.id});
+          const color=addButton(colors,option.name,option.id===equipped,choice(option.id));
           iconTile(color,option.id);
         }
       }
-      choices.append(clear);
-      clearItem('随造型','wardrobeItem','default','↺',equipped==='default');
+      if(!hair){
+        const label=({top:'基础衬衫',bottom:'基础长裤',shoes:'只穿袜子',accessory:'摘下配饰',hat:'摘下帽子'})[wardrobeTab];
+        const clear=command(choices,label,'wardrobe-remove',equipped===null);
+        clear.prepend(el('span','−','wardrobe-blank'));
+        clear.disabled=equipped===null;
+      }
     }
-    choices.classList.toggle('has-extra-row',choices.children.length>8);
+    choices.classList.toggle('two-rows',choices.children.length>4);
     closet.append(choices);
     if(colors){
       closet.classList.add('has-variants');
+      colors.classList.toggle('compact',colors.children.length>=4);
       closet.append(colors);
     }
     const actions=el('div',undefined,'wardrobe-actions');
@@ -2410,6 +2395,10 @@
       tabs.scrollLeft+=Math.min(0,b.left-a.left)+Math.max(0,b.right-a.right);
     }
     choices.scrollTop=gridTop;
+    if(colors&&colors.scrollWidth>colors.clientWidth){
+      const active=colors.querySelector('[aria-pressed="true"]');
+      colors.scrollLeft=active.offsetLeft-colors.offsetLeft-(colors.clientWidth-active.offsetWidth)/2;
+    }
     void updateFitting();
     if(focused){
       const equivalent=[...drawer.querySelectorAll('button')].find(button=>Object.entries(focused).every(([name,value])=>button.dataset[name]===value));
@@ -2426,32 +2415,26 @@
       comparing=data.command==='wardrobe-original'&&!wardrobe.equal(draft,savedOutfit());
       renderWardrobe();return;
     }
-    if(data.wardrobeJump&&Object.hasOwn(wardrobeTabs,data.wardrobeJump)){
-      comparing=false;wardrobeTab=data.wardrobeJump;focusY=null;
-      if(previewPose!=='sleep')closeUp=true;
-      renderWardrobe();
-      const grid=drawer.querySelector('.wardrobe-choices'),item=grid?.querySelector('[aria-pressed="true"]');
-      if(item)grid.scrollTop+=item.getBoundingClientRect().top-grid.getBoundingClientRect().top;
-      return;
-    }
     if(data.wardrobeTab && Object.hasOwn(wardrobeTabs,data.wardrobeTab)){
-      if(wardrobeTab!==data.wardrobeTab && ['wearing','base'].includes(data.wardrobeTab))closeUp=false;
+      if(wardrobeTab!==data.wardrobeTab && data.wardrobeTab==='base')closeUp=false;
       wardrobeTab=data.wardrobeTab;focusY=null;
     }else if(data.wardrobeBase!==undefined){
       if(!styles[Number(data.wardrobeBase)]||Number(data.wardrobeBase)%2!==side)return;
       draft.avatar=Number(data.wardrobeBase);
     }else if(data.wardrobeFeature!==undefined && ['hair','face'].includes(wardrobeTab)){
       const choices=wardrobeTab==='hair'?wardrobe.hairNames:styles;
-      if(data.wardrobeFeature!=='default'&&(!choices[Number(data.wardrobeFeature)]||Number(data.wardrobeFeature)%2!==side))return;
-      draft.features[wardrobeTab]=data.wardrobeFeature==='default'?null:Number(data.wardrobeFeature);
-    }else if(data.wardrobeGroup!==undefined && wardrobeTab in wardrobe.catalog){
-      const group=wardrobe.groups[side][wardrobeTab].find(({id})=>id===data.wardrobeGroup);
-      if(!group)return;
-      if(!group.variants.some(({id})=>id===draft.garments[wardrobeTab]))draft.garments[wardrobeTab]=group.id;
+      const id=Number(data.wardrobeFeature);
+      if(!choices[id]||id%2!==side)return;
+      draft.features[wardrobeTab]=id;
+    }else if(data.wardrobeGroup!==undefined){
+      const group=wardrobe.groups[side][wardrobeTab]?.find(({id})=>id===data.wardrobeGroup);
+      if(!group||group.variants.some(({id})=>id===selectedTile(draft)))return;
+      if(wardrobeTab==='hair')draft.features.hair=Number(group.id.slice(5));
+      else draft.garments[wardrobeTab]=group.id;
     }else if(data.wardrobeItem!==undefined && wardrobeTab in wardrobe.catalog){
       const id=data.wardrobeItem;
       const slot=wardrobeTab;
-      if(id!=='default'&&!wardrobe.racks[side][slot].some(([key])=>id===key))return;
+      if(!wardrobe.racks[side][slot].some(([key])=>id===key))return;
       draft.garments[slot]=id;
     }else if(data.command==='wardrobe-remove' && Object.hasOwn(wardrobe.catalog,wardrobeTab)){
       draft.garments[wardrobeTab]=null;

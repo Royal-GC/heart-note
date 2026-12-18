@@ -44,7 +44,7 @@ window.HomeWardrobe=(()=>{
   const sideFor=(model,role=model.role)=>role===model.boyRole?0:1;
   const racks=[0,1].map(side=>Object.fromEntries(Object.entries(catalog)
     .map(([slot,items])=>[slot,items.filter(([id])=>sideOf(id)===side)])));
-  // Only group pieces with matching shapes and fabric patterns. The original
+  // Group by cut, including printed and dyed variants. The original
   // color IDs stay in the outfit protocol and retain their individual tiles.
   const colorFamilies=[
     ['麻花毛衣',[
@@ -52,8 +52,17 @@ window.HomeWardrobe=(()=>{
       ['sage-vest','薄荷'],['rose-cape','玫瑰'],['cherry-knit','樱桃'],['lilac-cable','丁香']]],
     ['棒球服',[
       ['pine-varsity','松绿'],['night-varsity','夜蓝'],['sage-varsity','青茶'],['berry-varsity','莓果']]],
+    ['翻领衬衫',[
+      ['indigo-overalls-top','米白'],['navy-sailor','海盐条纹']]],
+    ['背带上衣',[
+      ['daisy-dress-top','雏菊'],['tartan-dress-top','森林格'],['sky-dress-top','晴空水玉'],['berry-dress-top','草莓']]],
+    ['花朵半裙',[
+      ['daisy-dress-bottom','雏菊'],['sky-dress-bottom','晴空水玉'],['berry-dress-bottom','草莓']]],
+    ['蓬松短发',[['hair-0','墨色'],['hair-2','茶色'],['hair-4','蓝黑']]],
+    ['短卷波波头',[['hair-1','栗色'],['hair-3','蜂蜜'],['hair-5','红棕']]],
     ['卷边长裤',[
-      ['linen-trousers','亚麻色'],['denim-shorts','靛蓝'],['indigo-overalls-bottom','灰蓝'],['petal-pants','藕粉']]],
+      ['linen-trousers','亚麻色'],['denim-shorts','靛蓝'],['indigo-overalls-bottom','灰蓝'],
+      ['cocoa-cords','可可绒'],['ice-jeans','水洗蓝'],['petal-pants','藕粉']]],
     ['格纹半裙',[
       ['plum-pleats','梅紫'],['check-skirt','红茶'],['sea-pleats','海盐']]],
     ['针织帽',[
@@ -68,22 +77,26 @@ window.HomeWardrobe=(()=>{
       ['wheat-scarf','麦黄'],['cherry-pin','奶油'],['lavender','淡紫']]],
   ];
   const families=new Map(colorFamilies.flatMap(family=>family[1].map(([id])=>[id,family])));
-  const groups=racks.map(rack=>Object.fromEntries(Object.entries(rack).map(([slot,items])=>{
-    const used=new Set(),result=[];
-    for(const [id,name] of items){
-      if(used.has(id))continue;
-      const family=families.get(id);
-      const variants=family?items.filter(([key])=>families.get(key)===family)
-        .map(([key])=>({id:key,name:family[1].find(([value])=>value===key)[1]})):[];
-      if(variants.length>1){
-        for(const variant of variants)used.add(variant.id);
-        result.push({id,name:family[0],variants});
-      }else result.push({id,name,variants:[{id,name}]});
-    }
-    return [slot,result];
-  })));
   const hairNames=['墨色短发','栗色短卷','茶色短发','蜂蜜波波','蓝黑短发','红棕短卷',
     '焦糖侧分','茉莉长卷发','栗子碎卷','铃铛双长辫'];
+  const groups=racks.map((rack,side)=>{
+    // Hair tiles use the same picker as clothing, keeping numeric save IDs.
+    const hair=hairNames.map((name,i)=>['hair-'+i,name]).filter((_,i)=>i%2===side);
+    return Object.fromEntries(Object.entries({...rack,hair}).map(([slot,items])=>{
+      const used=new Set(),result=[];
+      for(const [id,name] of items){
+        if(used.has(id))continue;
+        const family=families.get(id);
+        const variants=family?items.filter(([key])=>families.get(key)===family)
+          .map(([key])=>({id:key,name:family[1].find(([value])=>value===key)[1]})):[];
+        if(variants.length>1){
+          for(const variant of variants)used.add(variant.id);
+          result.push({id,name:family[0],variants});
+        }else result.push({id,name,variants:[{id,name}]});
+      }
+      return [slot,result];
+    }));
+  });
   function normalize(look){
     const garments=defaults();
     for(const slot of Object.keys(garments)){

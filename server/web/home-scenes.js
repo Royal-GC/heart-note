@@ -506,20 +506,44 @@ window.HeartScenes=(()=>{
       const surface=makeCanvas(w,h),g=surface.getContext('2d');
       // Local u=0 is always the hinge. The fanlight matches the taller arch
       // in the painted wall. The clear panes show the actual lake behind it.
+      g.save();
       if(!near){g.translate(w,0);g.scale(-1,1);}
       const start=near?1258:1640;
       g.drawImage(art,start,16,w,365,0,0,w,400);
       g.drawImage(art,start,381,w,854,0,400,w,600);
+      // Keep narrow mullions distinct from the lake railing at phone scale.
+      // Outline only the opaque joinery, before painting the clear panes.
+      const relief=makeCanvas(w,h),r=relief.getContext('2d');
+      r.drawImage(surface,0,0);
+      r.globalCompositeOperation='source-in';
+      r.fillStyle={oak:'#51250f',cream:'#754427',sage:'#173932'}[finish];
+      r.fillRect(0,0,w,h);
       g.globalCompositeOperation='source-atop';
-      const wash={oak:'#b4732d86',cream:'#fff0c2bf',sage:'#3d7e6d79'}[finish];
+      const wash={oak:'#ac5319a3',cream:'#fff2ccd6',sage:'#31827797'}[finish];
       g.fillStyle=wash;
       g.beginPath();g.rect(0,0,w,h);
       g.rect(near?269:0,598,113,80);
       g.fill('evenodd');
+      g.restore();
+      g.globalCompositeOperation='destination-over';
+      for(const [dx,dy] of [[-6,0],[6,0],[0,-4],[0,8]])g.drawImage(relief,dx,dy);
+      // Work in hinge-to-centre coordinates on both leaves. The raised brass
+      // lever and the meeting edge rotate with their panel, including edge-on.
+      g.globalCompositeOperation='source-over';
+      g.fillStyle='#3e2218';
+      g.fillRect(w-8,0,8,h);
+      g.fillStyle='#ffe6aaa8';
+      g.fillRect(w-22,12,6,h-24);
+      g.lineCap='round';
+      const lever=new Path2D('M355 635 C323 656 283 606 240 635');
+      for(const [color,width,dy] of [['#351c11',42,4],['#ba6a14',29,2],['#ffcb51',20,-2],['#fff6c8',8,-7]]){
+        g.save();g.translate(0,dy);g.strokeStyle=color;g.lineWidth=width;g.stroke(lever);g.restore();
+      }
+      if(!near){g.translate(w,0);g.scale(-1,1);}
       g.globalCompositeOperation='destination-over';
       const glass=g.createLinearGradient(0,290,w,590);
       for(const [p,v] of [[0,.05],[.28,.08],[.29,.29],[.37,.17],[.38,.04],[.50,.07],[.51,.21],[.54,.12],[.55,.04],[1,.14]])
-        glass.addColorStop(p,'rgba(193,237,255,'+v+')');
+        glass.addColorStop(p,'rgba(180,226,249,'+(.11+v*1.45)+')');
       g.fillStyle=glass;
       g.beginPath();
       g.moveTo(20,850);g.lineTo(20,391);

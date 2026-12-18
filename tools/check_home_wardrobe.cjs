@@ -57,7 +57,8 @@ async function run() {
     assert.equal(await p.locator('[data-wardrobe-tab=dress],[data-wardrobe-tab=sets],[data-wardrobe-tab=saved],[data-command=wardrobe-favorite]').count(),0);
     await absent(p,'daisy-dress-top');await absent(p,'motof-top');await absent(p,'sage-vest');
     await absent(p,'motom-top');
-    assert.equal(await p.locator('[data-wardrobe-item=indigo-overalls-top]').count(),1);
+    await item('indigo-overalls-top');
+    await active(p,'indigo-overalls-top');
     await tab('top');await item('cable-cardigan');
     assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item]').count(),3);
     await active(p,'cable-cardigan');
@@ -71,6 +72,8 @@ async function run() {
     await p.screenshot({path:path.join(out,'wardrobe-fitting.png')});
     await tab('base');await p.locator('[data-wardrobe-base="4"]').tap();
     await tab('hair');await p.locator('[data-wardrobe-feature="2"]').tap();
+    await p.locator('.wardrobe-progress').waitFor({state:'hidden'});
+    await p.screenshot({path:path.join(out,'hair-chao.png')});
     await tab('face');await p.locator('[data-wardrobe-feature="0"]').tap();
     await tab('top');await item('apricot-knit');await tab('bottom');await item('denim-shorts');
     await tab('shoes');await item('sage-wellies');await tab('accessory');await item('acorn-bag');
@@ -102,6 +105,8 @@ async function run() {
     await active(q,'check-skirt');
     await q.locator('[data-wardrobe-tab=top]').tap();
     await choose(q,'daisy-dress-top');
+    await q.locator('.wardrobe-progress').waitFor({state:'hidden'});
+    await q.screenshot({path:path.join(out,'bib-xuan.png')});
     await q.locator('[data-wardrobe-tab=bottom]').tap();
     await active(q,'check-skirt');
     await absent(q,'weekendf-bottom');await absent(q,'tartan-dress-bottom');

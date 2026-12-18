@@ -909,13 +909,24 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 @media (min-width:540px) {
   .wardrobe-choices {grid-template-columns:repeat(5,minmax(0,1fr));}
 }
-@media (min-width:360px) and (orientation:portrait) {
-  .wardrobe-choices.has-extra-row {grid-template-columns:repeat(5,minmax(0,1fr));}
-  [data-heart-home] .wardrobe-choices.has-extra-row button {
-    padding-inline:1px;
-    font-size:clamp(11px,.7rem,15px);
+/* Leave the preview fixed when the selected cut exposes a color strip. */
+@media (min-height:621px) {
+  .wardrobe-closet.has-variants .wardrobe-choices.two-rows {
+    grid-auto-rows:calc((100% - 7px) / 2);
+  }
+  [data-heart-home] .wardrobe-closet.has-variants .two-rows button {
+    padding:2px 1px 3px;
+    font-size:clamp(11px,.7rem,13px);
   }
 }
+[data-heart-home] .wardrobe-variants.compact button {
+  flex-direction:column;
+  gap:1px;
+  padding:1px 3px;
+  font-size:11px;
+  line-height:12px;
+}
+.wardrobe-variants.compact .closet-picture {width:24px;height:24px;}
 @media (max-height:740px) {
   .wardrobe-closet {--closet-gap:5px;}
 }
