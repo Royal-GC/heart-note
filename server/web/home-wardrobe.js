@@ -46,6 +46,44 @@ window.HomeWardrobe=(()=>{
   const sideFor=(model,role=model.role)=>role===model.boyRole?0:1;
   const racks=[0,1].map(side=>Object.fromEntries(Object.entries(catalog)
     .map(([slot,items])=>[slot,items.filter(([id])=>sideOf(id)===side)])));
+  // Only group pieces with matching shapes and fabric patterns. The original
+  // color IDs stay in the outfit protocol and retain their individual tiles.
+  const colorFamilies=[
+    ['麻花毛衣',[
+      ['mist-jacket','雾蓝'],['cable-cardigan','奶油'],['apricot-knit','杏色'],
+      ['sage-vest','薄荷'],['rose-cape','玫瑰'],['cherry-knit','樱桃'],['lilac-cable','丁香']]],
+    ['棒球服',[
+      ['pine-varsity','松绿'],['night-varsity','夜蓝'],['sage-varsity','青茶'],['berry-varsity','莓果']]],
+    ['卷边长裤',[
+      ['linen-trousers','亚麻色'],['denim-shorts','靛蓝'],['indigo-overalls-bottom','灰蓝'],['petal-pants','藕粉']]],
+    ['格纹半裙',[
+      ['plum-pleats','梅紫'],['check-skirt','红茶'],['sea-pleats','海盐']]],
+    ['针织帽',[
+      ['star-cap','夜蓝'],['honey-wool','蜂蜜'],['snow-knit','初雪蓝'],['berry-bonnet','莓粉'],['vanilla-wool','香草']]],
+    ['贝雷帽',[
+      ['moss-beret','松绿'],['cherry-beret','樱桃'],['lilac-beret','丁香'],['tea-beret','青茶']]],
+    ['帆布鞋',[
+      ['cream-slippers','奶油'],['sage-wellies','青色'],['varsity-canvas','海军蓝'],['everyday-sneaker','原色']]],
+    ['搭扣小皮鞋',[
+      ['caramel-boots','焦糖'],['berry-maryjanes','莓紫'],['cocoa-shoes','栗棕'],['blush-steps','蜜桃']]],
+    ['小花发饰',[
+      ['wheat-scarf','麦黄'],['cherry-pin','奶油'],['lavender','淡紫']]],
+  ];
+  const families=new Map(colorFamilies.flatMap(family=>family[1].map(([id])=>[id,family])));
+  const groups=racks.map(rack=>Object.fromEntries(Object.entries(rack).map(([slot,items])=>{
+    const used=new Set(),result=[];
+    for(const [id,name] of items){
+      if(used.has(id))continue;
+      const family=families.get(id);
+      const variants=family?items.filter(([key])=>families.get(key)===family)
+        .map(([key])=>({id:key,name:family[1].find(([value])=>value===key)[1]})):[];
+      if(variants.length>1){
+        for(const variant of variants)used.add(variant.id);
+        result.push({id,name:family[0],variants});
+      }else result.push({id,name,variants:[{id,name}]});
+    }
+    return [slot,result];
+  })));
   const hairNames=['墨色短发','栗色短卷','茶色短发','蜂蜜波波','蓝黑短发','红棕短卷',
     '焦糖侧分','茉莉长卷发','栗子碎卷','铃铛双长辫'];
   function normalize(look){
@@ -112,5 +150,5 @@ window.HomeWardrobe=(()=>{
   // last partial row. The order of the legacy catalog above stays unchanged.
   const columns=10;
   const atlas={columns,rows:Math.ceil(tiles.length/columns),cell:152};
-  return {catalog,hairNames,sideFor,sideOf,racks,poses,resolve,project,defaults,features,load,normalize,equal,tiles,atlas,splitTiles,splitAtlas,wornPieces};
+  return {catalog,hairNames,sideFor,sideOf,racks,groups,poses,resolve,project,defaults,features,load,normalize,equal,tiles,atlas,splitTiles,splitAtlas,wornPieces};
 })();

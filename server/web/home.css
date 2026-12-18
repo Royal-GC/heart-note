@@ -542,7 +542,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   max-width: 630px;
   align-self: center;
   align-content: start;
-  gap: 8px;
+  gap: var(--closet-gap);
   margin-top: -9px;
   padding: 9px var(--house-right) max(11px, env(safe-area-inset-bottom)) var(--house-left);
   border: 1px solid #d7b998;
@@ -552,6 +552,9 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   box-shadow: inset 0 1px 0 #fffcf2, 0 -5px 18px #513a2338;
   --min-row: clamp(70px,3.5rem,84px);
   --tile-row: clamp(var(--min-row), 11vh, 102px);
+  --closet-gap:8px;
+  --color-row:46px;
+  --choices-height:calc(var(--tile-row)*2 + 13px);
 }
 .closet-categories {display:flex;min-width:0;align-items:center;gap:4px;}
 [data-heart-home] .closet-more {
@@ -602,7 +605,8 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   display:grid;
   grid-template-columns: repeat(4,minmax(0,1fr));
   grid-auto-rows:var(--tile-row);
-  max-height:calc(var(--tile-row)*2 + 13px);
+  height:var(--choices-height);
+  max-height:var(--choices-height);
   padding:1px 2px 5px;
   align-content:start;
   overflow-y:auto;
@@ -676,6 +680,31 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   background-image:url('home-catalog.webp');
 }
 .closet-split-tile {background-image:url('home-catalog-separates.webp');}
+.wardrobe-color-count {
+  position:absolute;top:4px;left:4px;padding:2px 4px;border-radius:6px;
+  color:#6c5846;background:#f7edda;font-size:10px;line-height:1.1;
+}
+.wardrobe-variants {
+  display:flex;gap:5px;min-width:0;overflow-x:auto;scrollbar-width:thin;
+  padding:1px 2px 3px;align-items:center;height:var(--color-row);box-sizing:border-box;
+}
+[data-heart-home] .wardrobe-variants button {
+  display:flex;align-items:center;justify-content:center;flex:1 0 auto;
+  min-width:0;min-height:42px;padding:3px 5px;gap:3px;border-radius:10px;
+  border:1px solid #dac6ae;background:#fff9ee;color:#654837;
+  font-size:clamp(11px,.7rem,14px);white-space:nowrap;box-shadow:none;
+}
+.wardrobe-variants .closet-picture {width:30px;height:30px;flex:none;}
+[data-heart-home] .wardrobe-variants button[aria-pressed=true] {
+  border-color:#59795a;color:#304f3f;background:#e4edd8;box-shadow:inset 0 0 0 1px #678562;
+}
+[data-heart-home] [data-owner=xuan] .wardrobe-variants button[aria-pressed=true] {
+  border-color:#ae5f6c;color:#7a3548;background:#fae1d9;box-shadow:inset 0 0 0 1px #b9757a;
+}
+.wardrobe-closet.has-variants .wardrobe-choices {
+  height:calc(var(--choices-height) - var(--color-row) - var(--closet-gap));
+  max-height:calc(var(--choices-height) - var(--color-row) - var(--closet-gap));
+}
 .wardrobe-blank {
   display:grid;
   place-items:center;
@@ -881,24 +910,24 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   .wardrobe-choices {grid-template-columns:repeat(5,minmax(0,1fr));}
 }
 @media (min-width:360px) and (orientation:portrait) {
-  .wardrobe-choices.has-extra-row {grid-template-columns:repeat(5,minmax(0,1fr));--tile-row:clamp(var(--min-row),21vw,102px);}
+  .wardrobe-choices.has-extra-row {grid-template-columns:repeat(5,minmax(0,1fr));}
   [data-heart-home] .wardrobe-choices.has-extra-row button {
     padding-inline:1px;
     font-size:clamp(11px,.7rem,15px);
   }
 }
 @media (max-height:740px) {
-  .wardrobe-closet {gap:5px;}
+  .wardrobe-closet {--closet-gap:5px;}
 }
 @media (max-height:620px) and (orientation:portrait) {
-  #home-page .wardrobe-choices {max-height:calc(var(--tile-row) + 6px);}
+  .wardrobe-closet {--choices-height:calc(var(--tile-row) + 6px + var(--color-row) + var(--closet-gap));}
 }
 @media (max-height:550px) {
   .wardrobe-closet {--tile-row:80px;}
-  .wardrobe-choices {max-height:calc(var(--tile-row) + 6px);}
+  .wardrobe-closet {--choices-height:calc(var(--tile-row) + 6px + var(--color-row) + var(--closet-gap));}
 }
 @media (max-height:510px) and (orientation:portrait) {
-  .wardrobe-closet {--tile-row:var(--min-row);gap:3px;padding-block:5px max(6px,env(safe-area-inset-bottom));}
+  .wardrobe-closet {--tile-row:var(--min-row);--closet-gap:3px;padding-block:5px max(6px,env(safe-area-inset-bottom));}
 }
 .is-decorating .house-stage { bottom: var(--editing-inset, 0px); }
 .is-decorating .house-controls {

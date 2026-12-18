@@ -38,7 +38,18 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     };
     const cmd=(name,ready)=>action('[data-command="'+name+'"]',ready);
     const tab=name=>action('[data-wardrobe-tab="'+name+'"]');
-    const item=name=>action('[data-wardrobe-item="'+name+'"]');
+    const groupFor=name=>p.evaluate(name=>{
+      const groups=HomeWardrobe.groups.flatMap(rack=>Object.values(rack).flat());
+      return groups.find(group=>group.variants.length>1&&group.variants.some(item=>item.id===name))?.id;
+    },name);
+    const item=async(name,ready=true)=>{
+      const group=await groupFor(name);
+      if(group){
+        const tile=p.locator('[data-wardrobe-group="'+group+'"]');
+        if(await tile.getAttribute('aria-pressed')!=='true')await tile.tap();
+        await action('.wardrobe-variants [data-wardrobe-item="'+name+'"]',ready);
+      }else await action('[data-wardrobe-item="'+name+'"]',ready);
+    };
     const active=async selector=>assert.equal(await p.locator(selector).getAttribute('aria-pressed'),'true',selector);
     await open();await cmd('wardrobe');
     const peer=await home(second);
@@ -51,7 +62,7 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     const pending=new Promise(resolve=>{requested=resolve;});
     await p.route('**/home-honey.glb',async route=>{requested();await hold;await route.continue();},{times:1});
     try{
-      await action('[data-wardrobe-item="honey-hoodie"]',false);
+      await item('honey-hoodie',false);
       await Promise.race([pending,p.waitForTimeout(4000)]);
       assert.equal(await p.locator('[data-command="wardrobe-save"]').isDisabled(),true);
       assert.ok(await frame()===priorFrame,'the previous outfit should stay painted while the new model loads');
@@ -60,6 +71,8 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     const latest=await frame();
     await p.waitForTimeout(650);
     await active('[data-wardrobe-item="pine-varsity"]');
+    await active('[data-wardrobe-group="pine-varsity"]');
+    assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item]').count(),2);
     assert.ok(await frame()===latest&&latest!==priorFrame,'a late response must not replace the last tapped look');
     await p.locator('[aria-label="全部分类"]').selectOption('top');await wait();
     await item('honey-hoodie');await cmd('wardrobe-detail');await snap('01-honey-detail');

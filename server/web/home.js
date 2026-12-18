@@ -2323,6 +2323,7 @@
     categories.append(more);closet.append(categories);
     const choices=el('div',undefined,'wardrobe-choices');
     choices.dataset.tab=wardrobeTab;
+    let colors=null;
     const clearItem=(label,code,kind,icon,active=false)=>{
       const btn=addButton(choices,label,active,{[code]:kind});
       btn.prepend(el('span',icon,'wardrobe-blank'));return btn;
@@ -2362,15 +2363,34 @@
       clear.disabled=equipped===null;
       // Sort a copy. The catalog's original index order maps the legacy save.
       const rank=id=>tailored.has(id)?2:Number(featuredPieces.has(id));
-      const items=[...wardrobe.racks[side][wardrobeTab]].sort(([a],[b])=>rank(b)-rank(a));
-      items.forEach(([id,label])=>{
-        iconTile(addButton(choices,label,equipped===id,{wardrobeItem:id}),id);
-      });
+      const groups=[...wardrobe.groups[side][wardrobeTab]].sort((a,b)=>rank(b.id)-rank(a.id));
+      for(const group of groups){
+        const variant=group.variants.find(({id})=>id===equipped);
+        const multi=group.variants.length>1;
+        const button=addButton(choices,group.name,!!variant,multi?{wardrobeGroup:group.id}:{wardrobeItem:group.id});
+        iconTile(button,variant?.id??group.id);
+        if(multi){
+          button.append(el('span',group.variants.length+'色','wardrobe-color-count'));
+          button.setAttribute('aria-label',group.name+'，'+group.variants.length+'色');
+        }
+        if(!multi||!variant)continue;
+        colors=el('div',undefined,'wardrobe-variants');
+        colors.setAttribute('role','group');
+        colors.setAttribute('aria-label',group.name+'颜色');
+        for(const option of group.variants){
+          const color=addButton(colors,option.name,option.id===equipped,{wardrobeItem:option.id});
+          iconTile(color,option.id);
+        }
+      }
       choices.append(clear);
       clearItem('随造型','wardrobeItem','default','↺',equipped==='default');
     }
     choices.classList.toggle('has-extra-row',choices.children.length>8);
     closet.append(choices);
+    if(colors){
+      closet.classList.add('has-variants');
+      closet.append(colors);
+    }
     const actions=el('div',undefined,'wardrobe-actions');
     command(actions,'撤销','wardrobe-undo').disabled=!fittingHistory.length;
     command(actions,'穿回原搭','wardrobe-reset').disabled=!changed;
@@ -2424,6 +2444,10 @@
       const choices=wardrobeTab==='hair'?wardrobe.hairNames:styles;
       if(data.wardrobeFeature!=='default'&&(!choices[Number(data.wardrobeFeature)]||Number(data.wardrobeFeature)%2!==side))return;
       draft.features[wardrobeTab]=data.wardrobeFeature==='default'?null:Number(data.wardrobeFeature);
+    }else if(data.wardrobeGroup!==undefined && wardrobeTab in wardrobe.catalog){
+      const group=wardrobe.groups[side][wardrobeTab].find(({id})=>id===data.wardrobeGroup);
+      if(!group)return;
+      if(!group.variants.some(({id})=>id===draft.garments[wardrobeTab]))draft.garments[wardrobeTab]=group.id;
     }else if(data.wardrobeItem!==undefined && wardrobeTab in wardrobe.catalog){
       const id=data.wardrobeItem;
       const slot=wardrobeTab;
