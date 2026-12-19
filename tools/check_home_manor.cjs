@@ -76,7 +76,7 @@ async function watch(page) {
         const m=this.getTransform(),c=this.canvas,r=c.getBoundingClientRect();
         checks.matrix=[m.a*r.width/c.width,m.e*r.width/c.width,m.f*r.height/c.height];
         checks.frames++;
-        if(m.e>0||m.f>0||m.e+m.a*HeartScenes.width<c.width||m.f+m.d*HeartScenes.height<c.height){
+        if(m.e>0||m.f-518*m.d>0||m.e+m.a*HeartScenes.width<c.width||m.f+m.d*(HeartScenes.height+510)<c.height){
           checks.gaps.push([m.e,m.f,m.a,m.d,c.width,c.height]);
         }
       }

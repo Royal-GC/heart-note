@@ -1288,19 +1288,41 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .device-info strong { font-size:1.04rem; color:#51372a; letter-spacing:.025em; }
 .device-info p { margin:0 0 2px; color:#64523f; }
 .device-info button { padding:5px 14px; }
-.house-device .house-telescope {
-  position:relative; display:block; width:100%; height:110px; margin-top:8px; overflow:hidden;
-  background:radial-gradient(ellipse at 74% 103%,#d29089,transparent 36%),
-             linear-gradient(164deg,#191b40,#464977 65%,#847292);
+.house-drawer[data-panel=sky] {max-height:min(84dvh,705px);}
+.sky-window {position:relative;text-align:center;color:#fff6d6;background:
+  radial-gradient(ellipse at 50% 19%,#404657,#151f31 68%,#142235);border:1px solid #72563d;
+  border-radius:15px;padding:9px 8px 12px;box-shadow:inset 0 2px 8px #0006;}
+.sky-targets,.sky-handles {display:flex;gap:3px;justify-content:center;align-items:center;}
+.sky-targets button,.sky-targets button[aria-pressed=false],.sky-handles button {
+  padding:6px 2px;font-size:clamp(11px,3.25vw,14px);flex:auto;color:#ffefce;
+  border:1px solid #f1cd842e;background:#c8dcff0b;box-shadow:none;min-height:35px;}
+.sky-targets button[aria-pressed=true],.sky-handles button:nth-child(2) {
+  background:linear-gradient(#fff2d2,#efcc8d);border-color:#c4ac7d;box-shadow:0 2px 0 #8f6640;color:#47362a;}
+.sky-handles button:first-child,.sky-handles button:last-child {font-size:1.12rem;min-width:36px;max-width:48px;}
+.sky-handles button:nth-child(2){min-width:106px;}
+.sky-lens {position:relative;width:min(88%,37dvh,324px);margin:19px auto 13px;
+  border-radius:50%;border:4px solid #101728;background:#000;
+  box-shadow:0 0 0 1px #ffe9af,0 0 0 3px #956239,0 0 0 6px #deb579,0 0 0 8px #765435,0 7px 17px 4px #0009;}
+.sky-lens canvas {display:block;width:100%;aspect-ratio:1;touch-action:none;border-radius:50%;cursor:grab;}
+.sky-lens canvas:active {cursor:grabbing;}
+.sky-zoom {position:absolute;top:61px;right:11px;background:#101b2aaf;border-radius:7px;padding:4px 7px;
+  font:600 .75rem ui-monospace,monospace;color:#ffe2aa;pointer-events:none;}
+.sky-title {display:flex;align-items:baseline;justify-content:center;flex-wrap:wrap;gap:0 7px;margin:7px auto 9px;}
+.sky-title strong {font-size:1rem;color:#ffeaba;}
+.sky-title small {font-size:.71rem;color:#a1c7e0;}
+.house-device .sky-window p {color:#e2e8f3;font-size:.78rem;line-height:1.45;margin:9px 3px 0;text-align:left;min-height:2.9em;}
+.sky-footer button {min-height:38px;width:100%;margin-top:9px;}
+.sky details {font-size:.76rem;margin:10px 3px 0;line-height:1.5;color:#655542;}
+.sky summary {cursor:pointer;}
+.sky details small {display:block;overflow-wrap:anywhere;margin-top:5px;}
+@media (max-height:650px) and (orientation:portrait){
+  .sky-lens {width:min(72%,29dvh);margin:13px auto 10px;}
+  .sky details {margin-top:6px;}
+  .sky-window {padding:6px;}
+  .sky-title {margin-bottom:6px;}
+  .house-drawer[data-panel=sky] {max-height:87dvh;padding:7px 9px;}
+  .house-device .sky-window p {font-size:.72rem;}
 }
-.house-telescope i,.house-telescope b { position:absolute; display:block; border-radius:8px; background:#fff6d2; box-shadow:0 0 5px #fff6d2; }
-.house-telescope i { width:2px; height:2px; }
-.house-telescope b { width:50px; height:2px; background:linear-gradient(90deg,white,transparent); animation:house-shoot 1.2s both; }
-.house-telescope::after {
-  content:""; position:absolute; inset:65% 0 0; background:linear-gradient(#1a2943 45%,#405170 46%,#2c384c);
-  clip-path:polygon(0 11%,10% 36%,19% 24%,38% 43%,62% 40%,76% 7%,85% 29%,100% 0,100% 100%,0 100%);
-}
-@keyframes house-shoot { 0%{transform:rotate(-32deg);opacity:0} 25%{opacity:1} 100%{transform:translate(-110px,69px) rotate(-32deg);opacity:0} }
 .record-stage { grid-template-columns:86px 1fr; gap:17px; padding:9px 16px; border-radius:15px;
   color:#fff2db; background:linear-gradient(112deg,#2e2423db,#241b1c9e),var(--sleeve); }
 .house-device .rose { --sleeve:#b94e46; --sky:#ffddac; --hill:#873934; }
@@ -1352,7 +1374,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   .record-stage { grid-template-columns:67px 1fr; gap:10px; padding:9px; }
 }
 @media (prefers-reduced-motion:reduce) {
-  .spinning .record-disc,.house-telescope b { animation:none; }
+  .spinning .record-disc { animation:none; }
 }
 
 /* A live, separately framed view of the same skinned kitten in the room. */
@@ -1364,6 +1386,8 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .kitten-portrait canvas {width:100%; height:auto;display:block;}
 .kitten-portrait strong {color:#405044; font-size:1rem;}
 .kitten-portrait small {color:#636657; font-size:.72rem;}
+.kitten-portrait .kitten-find {display:block;margin-top:6px;min-height:32px;padding:3px 13px;font-size:.78rem;}
+.kitten-portrait .kitten-find[hidden] {display:none;}
 .kitten-tricks {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:10px 0 3px;}
 .kitten-tricks button {min-height:41px; padding:5px 2px;}
 .kitten-tricks button[aria-pressed=true] {--button-light:#cbe6d1; --button-shade:#abcdb1; --button-rim:#6e9974;}
@@ -1378,7 +1402,7 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .pc-case {background:linear-gradient(#fbe7bc,#d6b380);border-radius:20px; padding:8px;
   box-shadow:inset 0 1px 0 #fff7e6,0 2px 0 #866447; border:1px solid #af865b;}
 .pc-display {position:relative; color:#fffaf0; overflow:hidden; border:3px solid #3c3934;border-radius:13px;isolation:isolate;}
-.pc-time,.pc-hint,.pc-result {position:absolute; left:5%; text-shadow:0 1px 6px #00354d6b;}
+.pc-time,.pc-hint {position:absolute; left:5%; text-shadow:0 1px 6px #00354d6b;}
 .pc-time {top:5%;font:600 1.82rem/1.08 system-ui;letter-spacing:-.035em;}
 .pc-hint {top:26%;font-size:.76rem;padding:2px 6px;border-radius:6px;background:#223d4d77;}
 .pc-dock {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));position:absolute; bottom:5%; left:4%; right:4%;
@@ -1390,17 +1414,18 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
 .pc-bar button {padding:5px 4px;flex:auto;min-height:39px;}
 .pc-bar button:last-child {--button-light:#f8e0d2;--button-shade:#efc2a5;--button-edge:#985c4a;}
 .pc-bar strong {text-align:center;flex:auto;font-size:.8rem;}
-.pc-pairs {position:absolute;inset:0;display:grid; grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(3,1fr); gap:5px;
-  padding:7px; background:#18394945;}
-.pc-pairs button {min-height:0;padding:0;background:linear-gradient(150deg,#548c85,#31636c); border:2px solid #f3e4b6;
-  box-shadow:inset 0 0 0 2px #fff2d348,0 2px 0 #30444c; border-radius:10px;font-size:1.12rem;color:#fff6de;}
-.pc-pairs button[aria-pressed=true] {background:var(--fruit);color:white;border-color:#fff6de;box-shadow:0 1px 0 #83492f;}
-.pc-pairs button[aria-pressed=true]:disabled {opacity:.74;box-shadow:none; color:#fff;}
-.pc-display .pc-star {position:absolute; transform:translate(-50%,-50%);font-size:2rem; line-height:1; color:#fff5ab;
-  background:radial-gradient(#c05b45 10%,#f6a84f77 52%,transparent 72%); border:0;box-shadow:none;
-  text-shadow:0 2px 0 #ab6541,0 0 7px #ffe594; width:50px;height:50px;padding:0;transition:none;}
-.pc-display button.pc-star:not(:disabled):active {transform:translate(-50%,-50%) scale(.91);}
-.pc-result {top:36%;left:10%;width:80%;text-align:center;padding:14px;background:#20384bd9;border-radius:12px;}
+.house-drawer[data-panel="computer"] {max-height:min(80dvh,620px);}
+.pc-case:has(.pc-playing) {max-width: min(100%, 47dvh, 402px);margin:0 auto;}
+.pc-playing canvas {touch-action:none;user-select:none;-webkit-user-select:none;}
+.pc-pad {display:flex;gap:5px;margin-top:8px;}
+.pc-pad button {flex:1;touch-action:none;-webkit-touch-callout:none;min-height:40px;padding:3px 0;font-size:.8rem;}
+.pc-pad [data-arcade="drop"],.pc-pad [data-arcade="launch"] {--button-light:#e7f5d3;--button-shade:#b2d997;}
+@media (max-height:660px) and (orientation:portrait){
+  .house-drawer[data-panel="computer"] {padding:7px 9px 9px;max-height:82dvh;}
+  .pc-bar {margin-top:8px;}
+  .pc-bar button,.pc-pad button {min-height:36px;font-size:.76rem;}
+  .pc-case {padding:5px;}
+}
 
 .bake-tabs,.bake-menu {display:grid;gap:8px;grid-template-columns:repeat(2,minmax(0,1fr));margin:2px 0 10px;}
 .bake-tabs button {min-height:38px;padding:4px;}

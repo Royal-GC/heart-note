@@ -36,13 +36,19 @@ class PlayHandler(Handler):
         self.wfile.write(content)
 
 
+# A phone cold launch requests the scripts, meshes and three backgrounds
+# concurrently. On Windows the default five pending sockets can reject assets.
+class PlayServer(Server):
+    request_queue_size = 64
+
+
 with tempfile.TemporaryDirectory(prefix='heart-note-play-') as folder:
     store = Store(Path(folder) / 'play.sqlite3')
     if args.local_album:
         from heart_vault import PrivateVault
         from test_heart_vault import Storage
         store.vault = PrivateVault(store.connect, Storage(), secrets.token_bytes(32))
-    with Server(('127.0.0.1', args.port), store) as server:
+    with PlayServer(('127.0.0.1', args.port), store) as server:
         server.RequestHandlerClass = PlayHandler
         print(f'http://127.0.0.1:{server.server_port}/heart-note/', flush=True)
         try:

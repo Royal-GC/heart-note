@@ -1,7 +1,7 @@
 // The close-up and the actual monitor share artwork, wallpaper and the active app.
 window.HeartDesktop=(()=>{
   const themes={lake:'湖畔',night:'星夜',orchard:'花野'};
-  const apps={pairs:'翻翻乐',stars:'摘星星',notes:'纸条',wardrobe:'衣橱',gramophone:'唱片'};
+  const apps={stack:'花砖叠叠',bounce:'星光弹球',notes:'纸条',wardrobe:'衣橱',gramophone:'唱片'};
   const inks=['#ed7971','#e5a336','#599f95','#8973b7','#34657c','#f0ae77'];
   function wallpaper(c,theme){
     const night=theme==='night',pink=theme==='orchard';
@@ -65,25 +65,30 @@ window.HeartDesktop=(()=>{
     c.save();c.translate(x,y);c.scale(r/24,r/24);
     c.fillStyle=inks[i];c.beginPath();c.roundRect(-24,-24,48,48,12);c.fill();
     c.strokeStyle='#fffbee';c.fillStyle='#fffbee';c.lineWidth=3.1;c.lineJoin='round';c.lineCap='round';
-    const paths=['M-12 11 L-16 -7 L-3 -11 M-6 -12 H11 V12 H-6Z M-1 -3 H6 M-1 3 H4',
+    const paths=['M-13 -12 H-3 V-2 H-13 Z M-13 3 H-3 V13 H-13 Z M2 3 H12 V13 H2 Z',
       'M0 -16 L5 -5 L16 -4 L8 4 L10 15 L0 9 L-10 15 L-8 4 L-16 -4 L-5 -5Z',
       'M-15 -10 H15 V11 H-15Z M-14 -8 L0 2 L14 -8',
       'M-5 -11 Q0 -3 5 -11 L14 -6 L12 1 L8 -1 V12 H-8 V-1 L-12 1 L-14 -6Z',
       'M-5 8 V-10 L11 -13 V4 M-5 -4 L11 -7'];
     const shape=new Path2D(paths[i]);
-    if(i===1)c.fill(shape);else c.stroke(shape);
+    if(i===1){
+      c.fill(shape);c.beginPath();c.moveTo(-11,17);c.lineTo(11,17);c.stroke();
+    }else c.stroke(shape);
     if(i===4)for(const [a,b] of [[-9,8],[7,5]]){c.beginPath();c.ellipse(a,b,5,4,-.3,0,Math.PI*2);c.fill();}
     c.restore();
   }
   function monitor(c,theme,app){
     c.save();c.scale(c.canvas.width/640,c.canvas.height/388);wallpaper(c,theme);
     const box=(x,y,w,h,r,color)=>{c.fillStyle=color;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();};
-    if(app==='pairs'){
-      box(101,35,438,320,22,'#fff6dfeb');
-      for(let j=0;j<12;j++)box(120+j%4*102,52+Math.floor(j/4)*101,91,85,14,
-        [1,6].includes(j)?'#f59e76':[3,4,9,10].includes(j)?'#f6d58d':'#568c86');
-    }else if(app==='stars'){
-      for(let j=0;j<6;j++)icon(c,1,75+j*145%510,55+j*77%250,30);
+    if(app==='stack'||app==='pairs'){
+      box(156,18,328,353,22,'#183f41ef');
+      for(let i=0;i<8;i++)for(let j=0;j<((i*3+1)%5)+1;j++)
+        box(171+i*38,319-j*38,34,34,5,inks[(i+j)%4]);
+      for(const [x,y] of [[0,0],[0,1],[1,1]])box(324+38*x,46+38*y,34,34,5,'#e5a336');
+    }else if(app==='bounce'||app==='stars'){
+      box(46,18,548,353,22,'#171e44cf');
+      for(let i=0;i<7;i++)for(let j=0;j<4;j++)if(i+j!==3)box(65+i*74,42+j*34,67,28,8,inks[j]);
+      box(178,319,154,19,9,'#ffe298');box(343,224,22,22,11,'#fff4c2');
     }else{
       box(54,46,189,82,21,'#17354b96');
       c.font='bold 51px system-ui';c.fillStyle='#fffbe4';
@@ -94,12 +99,13 @@ window.HeartDesktop=(()=>{
     c.restore();
   }
   function create({el,addButton,command}){
-    let timer;
-    const cancel=()=>{clearTimeout(timer);timer=0;};
+    let timer,release;
+    const cancel=()=>{clearTimeout(timer);timer=0;release?.();release=null;};
     function close(){cancel();}
     function render(container,info,device){
       cancel();
-      const {on,theme='lake',app='desktop'}=device;
+      const {on,theme='lake'}=device;
+      const app=({pairs:'stack',stars:'bounce'})[device.app]||device.app||'desktop';
       const casing=el('div',undefined,'pc-case');
       if(!on){
         const pane=el('div',undefined,'pc-sleep');
@@ -130,65 +136,10 @@ window.HeartDesktop=(()=>{
         for(const [key,label] of Object.entries(themes))addButton(bar,label,key===theme,{desktop:'theme',theme:key});
       }else{
         addButton(bar,'桌面',false,{desktop:'desktop'});
-        const score=el('strong');bar.append(score);
-        const again=addButton(bar,'重玩',false,{});
-        const draw=()=>{cancel();display.replaceChildren(cv);startGame(display,score,app);};
-        again.onclick=draw;
-        draw();
+        release=window.HeartArcade.mount(app,casing,bar,display,addButton,el);
       }
       command(bar,'关机','power');
       container.append(casing,bar);
-    }
-    function startGame(display,score,app){
-      if(app==='pairs'){
-        const board=el('div',undefined,'pc-pairs');
-        const deck=[0,1,2,3,4,5,0,1,2,3,4,5],faces=['桃','梨','杏','莓','橘','柿'];
-        for(let i=11;i>0;i--){const j=Math.floor(Math.random()*(i+1));[deck[i],deck[j]]=[deck[j],deck[i]];}
-        let first=null,count=0,found=0,lock=false;
-        score.textContent='配成六对';
-        deck.forEach((n,index)=>{
-          const b=addButton(board,'?',false,{});
-          b.setAttribute('aria-label','第'+(index+1)+'张牌');
-          const reveal=show=>{b.style.setProperty('--fruit',inks[n]);b.textContent=show?faces[n]:'?';
-            b.setAttribute('aria-pressed',String(show));b.setAttribute('aria-label',show?faces[n]:'第'+(index+1)+'张牌');};
-          b.onclick=()=>{
-            if(lock||b===first?.b||b.disabled)return;
-            reveal(true);
-            if(!first){first={n,b,reveal};return;}
-            count++;
-            if(first.n===n){
-              b.disabled=first.b.disabled=true;found++;first=null;
-            }else{
-              lock=true;timer=setTimeout(()=>{reveal(false);first.reveal(false);first=null;lock=false;},670);
-            }
-            score.textContent=found===6?count+' 步通关':found+'/6 对 · '+count+' 步';
-          };
-        });
-        display.append(board);
-      }else{
-        const star=addButton(display,'★',false,{});star.className='pc-star';star.setAttribute('aria-label','摘一颗星');
-        score.textContent='点星星开始';
-        let start=0,scoreValue=0,last=-1;
-        const place=()=>{
-          let index=Math.floor(Math.random()*12);if(index===last)index=(last+5)%12;
-          last=index;star.style.left=(14+index%4*24)+'%';star.style.top=(18+Math.floor(index/4)*32)+'%';
-        };
-        const tick=()=>{
-          const remaining=Math.max(0,Math.ceil((start+15000-performance.now())/1000));
-          if(!remaining){
-            star.remove();score.textContent='摘了 '+scoreValue+' 颗';
-            display.append(el('strong','收集到 '+scoreValue+' 颗星星','pc-result'));return;
-          }
-          score.textContent=remaining+' 秒 · '+scoreValue+' 颗';timer=setTimeout(tick,160);
-        };
-        star.onclick=()=>{
-          if(start&&performance.now()>=start+15000)return;
-          scoreValue++;
-          if(!start){start=performance.now();tick();}
-          place();
-        };
-        place();
-      }
     }
     return {render,close};
   }

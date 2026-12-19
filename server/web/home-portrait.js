@@ -70,8 +70,8 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtu
       const engine=await window.HomeWardrobe.load();
       if(closed||ticket!==serial)return;
       const scene=window.HeartScenes;
-      const [background,garden,living,leaves,loft]=await Promise.all([sheet(scene.artNames[scene.baseLight(light)]),
-        ...['garden-view','living-view','leaves','loft'].map(sheet),
+      const [background,garden,living,leaves,portals]=await Promise.all([sheet(scene.artNames[scene.baseLight(light)]),
+        ...['garden-view','living-view','leaves','portals'].map(sheet),
         ...looks.map((look,i)=>engine.ensure('photo'+i,look))]);
       if(closed||ticket!==serial)return;
       const c=photo.getContext('2d');
@@ -84,9 +84,9 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtu
         const [cx,cy,scale]=scene.rooms[place].photo;
         c.translate(600,406);c.scale(scale,scale);c.translate(-cx,-cy);
         c.drawImage(background,0,0,scene.width,scene.height);
-        scene.upstairs(c,loft,light);
+        scene.architecture(c,background);
         scene.sunlight(c,light);
-        if(leaves)scene.fixtures(c,{fixtures},[],background,{garden,living},light,leaves);
+        if(leaves)scene.fixtures(c,{fixtures},[],background,{garden,living,portals},light,leaves);
         scene.light(c,light,0);
         c.restore();
         const shade=c.createLinearGradient(0,24,0,788);

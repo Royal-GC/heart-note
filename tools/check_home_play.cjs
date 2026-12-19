@@ -135,39 +135,28 @@ async function run(browser){
       assert.equal((await home()).devices.living.table.theme,theme);
     }
     await shot('night');
-    await tap('[data-desktop=pairs]');
-    const cards=page.locator('.pc-pairs button');await cards.first().waitFor();assert.equal(await cards.count(),12);
-    const known=new Map();
-    const face=async i=>{
-      const button=cards.nth(i);await button.tap();const fruit=await button.textContent();
-      assert.notEqual(fruit,'?');
-      if(!known.has(fruit))known.set(fruit,new Set());
-      known.get(fruit).add(i);return fruit;
-    };
-    for(let turns=0;turns<20;turns++){
-      const open=await cards.evaluateAll(nodes=>nodes.map((n,i)=>n.disabled?-1:i).filter(i=>i>=0));
-      if(!open.length)break;
-      const explored=Array.from(known.values()).map(set=>[...set].filter(i=>open.includes(i)));
-      const pair=explored.find(set=>set.length===2);
-      const next=()=>open.find(i=>!Array.from(known.values()).some(set=>set.has(i)));
-      const i=pair?.[0]??next()??open[0],first=await face(i);
-      const j=[...known.get(first)].find(n=>n!==i&&open.includes(n))??next()??open.find(n=>n!==i);
-      const second=await face(j);
-      if(turns===2)await shot('game');
-      if(first!==second)await wait(740);
-    }
-    assert.equal(await page.locator('.pc-pairs button:disabled').count(),12);
-    assert.match(await page.locator('.pc-bar strong').innerText(),/通关/);
-    await tap('[data-desktop=desktop]');await tap('[data-desktop=stars]');
-    for(let i=0;i<4;i++)await tap('.pc-star');
-    assert.equal((await home()).devices.living.table.app,'stars');
+    const game=page.locator('.pc-game');
+    const action=name=>tap('[data-arcade='+name+']');
+    await tap('[data-desktop=stack]');await game.waitFor();
+    assert.equal((await home()).devices.living.table.app,'stack');
+    await action('turn');await action('left');await action('drop');
+    await page.keyboard.press('ArrowRight');await action('drop');
+    assert.ok(+await game.getAttribute('data-score')>0);
+    await shot('game');
+    await action('pause');assert.equal(await game.getAttribute('data-state'),'paused');
+    await action('pause');await action('again');assert.equal(+await game.getAttribute('data-score'),0);
+    await tap('[data-desktop=desktop]');await tap('[data-desktop=bounce]');
+    await page.waitForSelector('.pc-game[data-game=bounce]');await shot('bounce');
+    assert.equal((await home()).devices.living.table.app,'bounce');
+    await action('launch');
+    await page.waitForFunction(()=>Number(document.querySelector('.pc-game')?.dataset.score)>0,{},{timeout:9000});
+    await action('pause');assert.equal(await game.getAttribute('data-state'),'paused');
     await page.setViewportSize({width:320,height:568});await wait(340);await shot('small-game');
     assert.ok(await page.locator('.pc-display').evaluate(d=>d.clientWidth>=230&&d.scrollWidth<=d.clientWidth+1));
-    await page.setViewportSize({width:390,height:844});
-    await page.locator('.pc-result').waitFor({timeout:19000});
-    assert.match(await page.locator('.pc-result').innerText(),/4 颗/);
+    await page.setViewportSize({width:390,height:844});await action('again');
+    assert.equal(await game.getAttribute('data-state'),'ready');
     await tap('power');await page.waitForSelector('.pc-sleep');await tap('close');
-    console.log('PASS desk seat, wallpapers, six pairs, timed stars and power off');
+    console.log('PASS desk seat, wallpapers, flower tiles, bounce, pause, restart and power off');
     await stage('terrace');await tap('rest');
     await page.waitForFunction(()=>new Set(rockFrames.map(a=>a[0])).size>=4);
     const run=await page.evaluate(()=>rockFrames.slice(-26));

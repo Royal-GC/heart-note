@@ -371,7 +371,32 @@ class ApiTests(unittest.TestCase):
         meta = dict(title="Example", artist="Test", ms=12000)
         (root / "tracks.json").write_text(json.dumps([dict(meta, sha256=hashlib.sha256(audio).hexdigest())]))
         (root / "0.mp3").write_bytes(audio)
+        import base64
+        pack = root / "slices"
+        pack.mkdir()
+        version = "a"*24
+        config = dict(version=1, id=version, key=base64.b64encode(bytes(32)).decode(),
+                      tracks=[dict(source=hashlib.sha256(audio).hexdigest(), ms=12000,
+                                   chunks=[hashlib.sha256(audio).hexdigest()]*3)])
+        (pack / "index.json").write_text(json.dumps(config))
+        (pack / "0-0.mp3").write_bytes(audio)
         self.store.home.records = PairRecords(root)
+        playback = "/home/records/playback"
+        part = "/home/records/" + version + "/0/0"
+        for endpoint in (playback, part):
+            self.assertEqual(self.request("GET", endpoint)[0], 401)
+            self.assertEqual(self.request("GET", endpoint, token=stranger)[0], 404)
+            self.assertEqual(self.request("GET", endpoint + "?room=1", token=a)[0], 404)
+            self.assertEqual(self.request("POST", endpoint, token=a, body={})[0], 405)
+        for user in (a, b):
+            self.assertEqual(self.request("GET", playback, token=user)[1]["durations"], [12000])
+            self.assertEqual(self.request("GET", part, token=user), (200, audio))
+        for bad in (part + "0", part[:-1] + "3", part.replace(version, "b"*24), part.replace("/0/0", "/1/0")):
+            self.assertEqual(self.request("GET", bad, token=a)[0], 404)
+        (pack / "0-1.mp3").write_bytes(b"damaged")
+        self.assertEqual(self.request("GET", part[:-1] + "1", token=b)[0], 404)
+        (pack / "index.json").write_text("{}")
+        self.assertIsNone(PairRecords(root).playback)
         path, track = "/home?scene=3", "/home/records/0"
         self.assertEqual(self.request("GET", track)[0], 401)
         self.assertEqual(self.request("GET", path, token=stranger)[1]["records"], [])
@@ -401,11 +426,24 @@ class ApiTests(unittest.TestCase):
         snapshot = self.request("GET", path, token=b)[1]
         self.assertTrue(snapshot["devices"]["living"]["accent"]["on"])
         self.assertEqual(snapshot["devices"]["living"]["accent"]["cursor"], 2500)
+        # Listening and remote transport continue across the kitchen door.
+        self.assertEqual(self.request("POST", path, token=b, body=dict(action="move", place="living"))[0], 200)
+        self.assertEqual(self.request("POST", path, token=b, body=dict(action="move", place="kitchen"))[0], 200)
+        pause = {**play, "serial": 1, "on": False, "cursor": 3440}
+        self.assertEqual(self.request("POST", path, token=b, body={**pause, "version": 0})[0], 409)
+        code, state = self.request("POST", path, token=b, body=pause)
+        self.assertEqual(code, 200)
+        self.assertEqual(state["positions"]["2"], "kitchen")
+        self.assertFalse(state["devices"]["living"]["accent"]["on"])
+        self.assertEqual(state["devices"]["living"]["accent"]["cursor"], 3440)
         # A new member in a restored database must not inherit the pair binding.
         with closing(self.store.connect()) as db, db:
             db.execute("UPDATE members SET token_hash=? WHERE room_id=? AND role=2", ("0" * 64, room))
         self.assertEqual(self.request("GET", track, token=a)[0], 404)
         self.assertEqual(self.request("GET", path, token=a)[1]["records"], [])
+
+        self.assertEqual(self.request("GET", part, token=a)[0], 404)
+        self.assertEqual(self.request("GET", playback, token=a)[0], 404)
 
     def test_home_scene_opt_in_exposes_terrace_without_changing_legacy_view(self):
         first, second, _ = self.create_pair()

@@ -95,6 +95,23 @@ class PlayTests(unittest.TestCase):
         self.act(self.a, 'water')
         self.assertTrue(self.home.get(self.a)['wateredToday'])
 
+    def test_short_follow_is_shared_and_does_not_steal_manual_commands(self):
+        with patch("heart_home.time.time", return_value=1800000013):
+            view = self.act(self.a, "walk", x=3, y=6, pose="idle")
+            tail = view["petWalk"]
+            self.assertEqual(tail["by"], "1")
+            self.assertEqual(tail["until"]-tail["at"], 14000)
+            self.assertEqual(self.home.get(self.b, expanded=3)["petWalk"], tail)
+            self.assertIsNone(self.home.get(self.other, expanded=3)["petWalk"])
+            self.assertNotIn("petWalk", self.home.get(self.a))
+            self.assertEqual(self.act(self.b, "walk", x=2, y=4, pose="idle")["petWalk"], tail)
+        with patch("heart_home.time.time", return_value=1800000016):
+            visit = self.act(self.a, "walk", "kitchen", x=4, y=6, pose="idle")["petWalk"]
+            self.assertEqual(visit["until"], tail["until"])
+            self.assertGreater(visit["at"], tail["at"])
+            view = self.act(self.b, "pet", trick="come", version=0, serial=0)
+            self.assertIsNone(view["petWalk"])
+
     def test_kitten_one_shared_pet_no_stale_commands(self):
         self.join_living()
         self.act(self.a, 'arrange', version=0, pieces={'accent': ['catbed', 137, 193, False]})
@@ -144,7 +161,12 @@ class PlayTests(unittest.TestCase):
             with self.assertRaises(HomeError):
                 self.act(self.b, 'device', **{**desk_cmd, **bad})
         self.act(self.b, 'device', **desk_cmd)
-        desk_cmd.update(on=False, serial=1)
+        for serial, app in enumerate(["stack", "bounce"], start=1):
+            desk_cmd.update(app=app, serial=serial)
+            self.act(self.b, 'device', **desk_cmd)
+            visible = self.home.get(self.a, expanded=3)["devices"]["living"]["table"]
+            self.assertEqual(visible["app"], app)
+        desk_cmd.update(on=False, serial=3)
         del desk_cmd['theme']
         view = self.act(self.b, 'device', **desk_cmd)
         self.assertEqual(view['devices']['living']['table']['app'], 'desktop')

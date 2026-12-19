@@ -1393,8 +1393,21 @@ class Handler(BaseHTTPRequestHandler):
             member = self.member()
             if self.command != "GET":
                 raise ApiError(405, "method_not_allowed")
+            if route.query:
+                raise ApiError(404, "not_found")
+            if path == "/home/records/playback":
+                info = store.home.records.stream_info(store.connect, member)
+                if not info:
+                    raise ApiError(404, "not_found")
+                return info
+            piece = re.fullmatch(r"/home/records/([a-f0-9]{24})/(0|[1-9][0-9]?)/(0|[1-9][0-9]{0,2})", path)
+            if piece:
+                audio = store.home.records.chunk(store.connect, member, piece[1], int(piece[2]), int(piece[3]))
+                if not audio:
+                    raise ApiError(404, "not_found")
+                return AttachmentPayload("audio/mpeg", audio)
             track = re.fullmatch(r"/home/records/(0|[1-9][0-9]?)", path)
-            if not track or route.query:
+            if not track:
                 raise ApiError(404, "not_found")
             audio = store.home.records.audio(store.connect, member, int(track[1]))
             if not audio:

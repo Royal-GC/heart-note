@@ -1,5 +1,7 @@
 """Private, operator-provisioned audio. No client can supply a file name or room ID."""
 
+import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -23,6 +25,7 @@ class PairRecords:
         self.pair = None
         self.tracks = []
         self.digests = []
+        self.playback = None
         if not folder:
             return
         # Treat incomplete media installations as unavailable. They must not
@@ -43,8 +46,64 @@ class PairRecords:
             self.tracks = [{k: item[k] for k in ("title", "artist", "ms")} for item in tracks]
             self.digests = [item["sha256"] for item in tracks]
             self.pair = pair
+            self.playback = self._playback_index()
         except (OSError, ValueError):
             return
+
+    def _playback_index(self):
+        # Optional, independently versioned. An older library or a stale
+        # preview in an installed app must never select a different record.
+        try:
+            parts = self.folder / "slices"
+            index = parts / "index.json"
+            if parts.is_symlink() or index.is_symlink() or not index.is_file() or index.stat().st_size > 800_000:
+                return None
+            config = json.loads(index.read_text("ascii"))
+            if (not isinstance(config, dict) or config.get("version") != 1
+                    or not re.fullmatch(r"[0-9a-f]{24}", config["id"])
+                    or len(base64.b64decode(config["key"], validate=True)) != 32
+                    or not isinstance(config["tracks"], list) or len(config["tracks"]) != len(self.tracks)):
+                return None
+            for i, track in enumerate(config["tracks"]):
+                if (track["source"] != self.digests[i] or type(track["ms"]) is not int
+                        or abs(track["ms"] - self.tracks[i]["ms"]) > 700
+                        or not isinstance(track["chunks"], list)
+                        or len(track["chunks"]) != (track["ms"]+5759)//5760
+                        or not all(re.fullmatch(r"[0-9a-f]{64}", v) for v in track["chunks"])):
+                    return None
+            return config
+        except (OSError, ValueError, TypeError, KeyError, binascii.Error):
+            return None
+
+    def _allowed(self, connect, member):
+        with closing(connect()) as db:
+            return bool(self.catalog(db, member["room_id"]))
+
+    def stream_info(self, connect, member):
+        if not self.playback or not self._allowed(connect, member):
+            return None
+        pack = self.playback
+        return {"id": pack["id"], "key": pack["key"], "version": 1,
+                "durations": [track["ms"] for track in pack["tracks"]]}
+
+    def chunk(self, connect, member, generation, number, index):
+        if (not self.playback or self.playback["id"] != generation
+                or not 0 <= number < len(self.tracks) or not self._allowed(connect, member)):
+            return None
+        chunks = self.playback["tracks"][number]["chunks"]
+        if not 0 <= index < len(chunks):
+            return None
+        path = self.folder / "slices" / f"{number}-{index}.mp3"
+        try:
+            if path.parent.is_symlink() or path.is_symlink() or not path.is_file():
+                return None
+            with path.open("rb") as f:
+                data = f.read(81985)
+        except OSError:
+            return None
+        if not 0 < len(data) <= 81984 or not hmac.compare_digest(hashlib.sha256(data).hexdigest(), chunks[index]):
+            return None
+        return data
 
     def catalog(self, db, room):
         if not self.pair:

@@ -393,7 +393,7 @@ class LittleHomes:
             "careTotal": model["careTotal"], "invite": model.get("invite"), "waves": model.get("waves", {}),
             "decor": model.get("decor", {}),
             "devices": model.get("devices", {}), "swings": model.get("swings", {}),
-            "kitten": model.get("kitten"),
+            "kitten": model.get("kitten"), "petWalk": model.get("petWalk"),
             "records": self.records.catalog(db, room),
             "actors": model.get("actors", {}), "flips": model.get("flips", {}),
             "layoutVersions": model.get("layoutVersions", {}), "supper": supper,
@@ -442,6 +442,7 @@ class LittleHomes:
             view.pop("records", None)
             view.pop("swings", None)
             view.pop("kitten", None)
+            view.pop("petWalk", None)
         fixtures = FIXTURES if expanded else LEGACY_FIXTURES
         view["fixtures"] = {key: finish for key, finish in view["fixtures"].items() if key in fixtures}
         if expanded:
@@ -621,6 +622,22 @@ class LittleHomes:
             raise HomeError("house_device_changed")
 
     @staticmethod
+    def _footsteps(model, role):
+        # Piggyback on a saved walk. No timers, additional writes, or positions
+        # from either viewer's local rendering loop are sent to the server.
+        now = round(time.time()*1000)
+        visit = model.get("petWalk") or {}
+        if visit.get("until", 0) > now:
+            if visit["by"] != role:
+                return
+            until = visit["until"]
+        else:
+            if visit.get("until", 0) + 20000 > now or (now // 12000) % 3 != 1:
+                return
+            until = now + 14000
+        model["petWalk"] = {"by": role, "at": now, "until": until}
+
+    @staticmethod
     def _pet(model, snapshot, body, place, role):
         pet = model.get("kitten") or {}
         kind, slot = body.get("trick"), body.get("slot")
@@ -640,8 +657,10 @@ class LittleHomes:
         target = [actor.get("x", 11 if role == "1" else 13), actor.get("y", 13 if role == "1" else 12)]
         if kind == "nap":
             target = None
-        elif kind != "come" and pet.get("place") == place:
+        elif (kind != "come" and pet.get("place") == place and pet.get("target")
+              and round(time.time()*1000) - pet.get("at", 0) < 24000):
             target = pet.get("target")
+        model.pop("petWalk", None)
         model["kitten"] = {"place": place, "slot": slot, "target": target, "trick": kind,
                            "serial": body["serial"] + 1, "by": role, "at": round(time.time()*1000)}
 
@@ -810,6 +829,7 @@ class LittleHomes:
             mutated = False
             if kind in ("move", "walk"):
                 previous = model["positions"][role]
+                old_actor = model.get("actors", {}).get(role)
                 if kind == "walk" and not expanded and previous == "terrace" and place == "bedroom":
                     # The four-room client walked around the projected bedroom.
                     # Keep the actual terrace coordinates and any occupied seat.
@@ -839,6 +859,8 @@ class LittleHomes:
                         actors[role]["seat"] = key
                 else:
                     actors.pop(role, None)
+                if previous != place or actors.get(role) != old_actor:
+                    self._footsteps(model, role)
             elif kind == "arrange":
                 self._arrange(model, snapshot, body, place, expanded)
             elif kind == "pet":
@@ -848,7 +870,7 @@ class LittleHomes:
                 # A delayed tap must never turn on a replacement in that slot.
                 slot, item = body.get("slot"), body.get("item")
                 entries = placements(snapshot, place, DEFAULT_FURNITURE)
-                if (model["positions"][role] != place or not isinstance(slot, str)
+                if ((item != "gramophone" and model["positions"][role] != place) or not isinstance(slot, str)
                         or type(body.get("version")) is not int or body["version"] != snapshot["layoutVersions"].get(place, 0)
                         or slot not in entries or entries[slot][0] != item):
                     raise HomeError("house_device_changed")
@@ -871,7 +893,7 @@ class LittleHomes:
                         raise HomeError("house_device_changed")
                     theme = body.get("theme", current.get("theme", "lake"))
                     app = body.get("app", "desktop")
-                    if theme not in ("lake", "night", "orchard") or app not in ("desktop", "pairs", "stars"):
+                    if theme not in ("lake", "night", "orchard") or app not in ("desktop", "pairs", "stars", "stack", "bounce"):
                         raise HomeError()
                     state.update(theme=theme, app=app if state["on"] else "desktop")
                 elif item == "gramophone":

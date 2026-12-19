@@ -5,8 +5,9 @@ window.HeartKitten=(()=>{
   const clamp=t=>Math.min(1,Math.max(0,t));
   const smooth=v=>{const t=clamp(v);return t*t*(3-2*t);};
   const trickNames={come:'叫过来',pat:'挠下巴',wave:'击个掌',play:'毛线球',stretch:'伸懒腰',nap:'打个盹'};
-  const duration={come:1.5,pat:3.5,wave:2.75,play:4.6,stretch:3.75,nap:Infinity};
-  const messages={come:'听见啦，来找你了',pat:'呼噜呼噜…',wave:'把小肉垫交给你',play:'追着毛线球跑',stretch:'前爪伸得长长的',nap:'嘘，睡着了…'};
+  const duration={come:1.5,pat:3.5,wave:2.75,play:4.6,stretch:3.75,nap:Infinity,bird:8.4,watch:6.8,sniff:6.4,groom:6.3,follow:Infinity};
+  const messages={come:'听见啦，来找你了',pat:'呼噜呼噜…',wave:'把小肉垫交给你',play:'追着毛线球跑',stretch:'前爪伸得长长的',nap:'嘘，睡着了…',
+    bird:'盯着窗外的小鸟',sniff:'低头闻一闻',watch:'听见了什么声音',groom:'舔舔爪，洗洗脸',follow:'跟在脚边'};
   function expression(kind,t,clock,still){
     const state={time:still?1:Math.round(clock*12)/12};
     if(!kind||t<0||t>=duration[kind])return state;
@@ -22,6 +23,16 @@ window.HeartKitten=(()=>{
     if(kind==='stretch')state.stretch=weight;
     if(kind==='nap')state.nap=weight;
     if(kind==='come')state.look=.35*weight;
+    if(kind==='sniff'){
+      state.feed=weight*(.77+.2*Math.sin(t*8));state.look=.68*weight*Math.sin(t*2.6);
+    }
+    if(kind==='groom'){
+      state.groom=weight;state.lick=weight*(.5-.5*Math.cos(t*6.8));
+    }
+    if(['watch','bird','follow'].includes(kind)){
+      state.perk=weight*(kind==='bird'?1:.55);
+      state.look=weight*.93*Math.tanh(2.2*Math.sin(t*(kind==='bird'?2.15:1.32)));
+    }
     return state;
   }
   function ball(c,x,y,r,spin){
@@ -39,53 +50,26 @@ window.HeartKitten=(()=>{
     c.restore();
   }
   function create({pieces,el,addButton,clock,reduced}){
-    let run=null,preview=null,stamp='',lastPoint=null;
+    let run=null,preview=null;
     const findBed=(place,key)=>pieces(place,undefined,false).find(p=>p.id==='catbed'&&(!key||p.key===key));
-    function sync(model){
-      const state=model.kitten||{};
-      const place=state.place||(['living','bedroom'].find(room=>findBed(room))||'living');
-      const ver=model.layoutVersions?.[place]||0;
-      const key=[place,state.serial,ver,reduced.matches].join('-');
-      if(key===stamp)return;
-      stamp=key;
-      const now=clock(),old=run?.place===place?lastPoint:null;
-      const bed=findBed(place,state.slot)||findBed(place);
-      const furniture=pieces(place,model,false);
-      const home=nav.landing(bed?actions.approach(bed,'1'):[1.63,2.89],furniture);
-      const target=state.target?.map(nav.center);
-      const spot=target?nav.landing([target[0]+(target[0]>2?-.69:.69),Math.min(3.85,target[1]+.23)],furniture):home;
-      const routeOrder=['balcony','kitchen','living','bedroom','terrace'];
-      const ix=routeOrder.indexOf(place);
-      const previous=run?.place;
-      const gate=previous&&previous!==place?routeOrder[ix+Math.sign(routeOrder.indexOf(previous)-ix)]:null;
-      const doorway=window.HeartGeometry.doors[place]?.[gate];
-      const from=old||(doorway?nav.landing(doorway.map(v=>v/100),furniture):home);
-      const route=(a,b,at)=>actions.trail(nav.route(a,b,furniture),place,at,1,reduced.matches);
-      const at=state.at||now;
-      const arrival=route(from,spot,at);
-      const resting=state.trick==='nap'&&bed;
-      const onBed=!state.trick&&bed;
-      const start=arrival.end+(resting&&!reduced.matches?470:0);
-      const playing=state.trick==='play';
-      const away=nav.landing([spot[0]+(spot[0]>2?-1.08:1.08),spot[1]+(spot[1]>2?-.53:.53)],furniture);
-      const outward=playing?route(spot,away,start+480):null;
-      const back=playing?route(outward.corners[outward.corners.length-1].point,spot,outward.end+570):null;
-      run={key,place,slot:bed?.key,kind:state.trick||(onBed?'nap':null),bed:resting||onBed,
-        fromBed:run?.bed&&run.place===place&&state.trick!=='nap',start:onBed?0:start,
-        at,arrival,outward,back};
-      lastPoint=from;
+    const life=window.HeartPetLife.create({pieces,clock,reduced,findBed});
+    function sync(model){run=life.sync(model);}
+    function advance(){
+      run=life.advance();
+      return life.locate()?.cross;
     }
     function frame(place,objects,scaleAt){
-      if(!run||run.place!==place)return null;
-      const now=clock(),{kind,bed,arrival,outward,back}=run;
+      if(!run)return null;
+      const now=clock(),location=life.locate(now);
+      if(location.place!==place||location.cross)return null;
+      const {kind,bed,outward,back}=run;
       const t=(now-run.start)/1000,quiet=reduced.matches;
-      const trail=back&&now>=back.start?back:outward&&now>=outward.start?outward:arrival;
-      const pos=actions.sample(trail,now);
-      const point=pos.point;
-      const pillow=objects.find(p=>p.key===run.slot&&p.id==='catbed');
-      lastPoint=point;
-      const [x,y]=point;
-      const above=quiet?Number(!!bed):bed?smooth((t+.47)/.47):run.fromBed?1-smooth((now-run.at)/365):0;
+      const {point,pos}=location,[x,y]=point;
+      const leaving=run.fromBed&&place===run.oldRoom&&now<run.at+385;
+      const slot=leaving?run.oldSlot:run.slot;
+      const pillow=objects.find(p=>p.key===slot&&p.id==='catbed');
+      const above=leaving&&!quiet?1-smooth((now-run.at)/385):
+        bed&&place===run.place?(quiet?1:smooth((t+.47)/.47)):0;
       const tucked=above>0&&pillow;
       const active=t<duration[kind];
       const yaw=pos.moving?actions.angle(-.76,pos.yaw+.39,pos.pace):tucked?pillow.flip?.11:-.74:kind==='wave'&&active?-.47:-.68;
@@ -109,8 +93,13 @@ window.HeartKitten=(()=>{
       }
       const params=expression(kind,t,now/1000,quiet);
       if(pos.moving){params.walk=pos.pace;params.stride=pos.phase/Math.PI*.96;}
-      return {type:'kitten',depth,x,y,px,py,params,yaw,above,toy,point,t,
-        active:!quiet&&(pos.moving||active&&kind!=='nap'||kind==='nap'&&t<.52||above>0&&above<1)};
+      return {type:'kitten',place,depth,x,y,px,py,params,yaw,above,toy,point,t,
+        active:!quiet&&(pos.moving||active&&kind!=='nap'&&kind!=='follow'||kind==='nap'&&t<.52||above>0&&above<1)};
+    }
+    function passage(ctx,cr){
+      const gait=cr.pose==='idle'?0:1;
+      return paint(ctx,{px:cr.x,py:cr.y,above:0,yaw:cr.yaw+.39,t:-1,active:true,
+        params:{time:clock()/1000,walk:gait,stride:cr.phase/Math.PI*.96}},1.79,null);
     }
     function paint(ctx,obj,scale,hits){
       const side=scale*(29.5+obj.above*1.9),{px,py,yaw}=obj;
@@ -132,8 +121,18 @@ window.HeartKitten=(()=>{
         }
         ctx.restore();
       }
+      if(obj.params.nap>.84){
+        ctx.save();ctx.fillStyle='#fff6df';ctx.shadowColor='#493222';ctx.shadowBlur=3;
+        for(let i=0;i<2;i++){
+          const u=reduced.matches?.27+i*.39:(obj.t/2.9+i*.5)%1;
+          ctx.globalAlpha=.9*Math.sin(Math.PI*u);
+          ctx.font='bold '+Math.round(scale*(4.5+u*2))+'px Georgia,serif';
+          ctx.fillText('z',px+side*(.02+u*.25),py-side*(.41+u*.36));
+        }
+        ctx.restore();
+      }
       if(obj.toy)ball(ctx,obj.toy[0],obj.toy[1]-scale*3.7,scale*3.85,obj.toy[2]);
-      if(hits)hits.push({id:'kitten',place:run.place,point:obj.point,x,y,w:side,h:side,silhouette:image});
+      if(hits)hits.push({id:'kitten',place:obj.place,point:obj.point,x,y,w:side,h:side,silhouette:image});
       return obj.active;
     }
     function panel(root,model,currentRoom,places,memberName){
@@ -145,23 +144,34 @@ window.HeartKitten=(()=>{
       text.append(status,where);card.append(cv,text);
       const buttons=el('div',undefined,'kitten-tricks');
       for(const [id,name] of Object.entries(trickNames)){
-        const b=addButton(buttons,id==='nap'&&findBed(currentRoom)?'回窝睡觉':name,false,{trick:id});
-        if(run.place!==currentRoom&&id!=='come')b.disabled=true;
+        addButton(buttons,id==='nap'&&life.nest(currentRoom)?'回窝睡觉':name,false,{trick:id});
       }
-      where.textContent='在'+places[run.place].name+(model.kitten?.by?' · '+memberName(model.kitten.by)+'陪过它':'');
-      preview={cv,status,buttons,place:currentRoom};
+      const find=addButton(text,'去找它',false,{command:'find-kitten'});
+      find.classList.add('kitten-find');
+      preview={cv,status,where,buttons,find,places,memberName,place:currentRoom};
       box.append(card,buttons);root.append(box);
       drawPreview();
     }
     function drawPreview(){
       if(!preview||!run)return;
-      const {cv,status,buttons}=preview;
-      const now=clock(),t=(now-run.start)/1000,kind=run.kind;
+      const {cv,status,buttons,where,find,places,memberName,place}=preview;
+      const now=clock(),t=(now-run.start)/1000,kind=run.kind,actual=life.locate(now);
       const active=kind&&t<duration[kind];
-      const message=active?(t<0?'小跑过来啦':messages[kind]):'抬头看着你';
-      if(status.textContent!==message){
-        status.textContent=message;
-        for(const b of buttons.children)b.setAttribute('aria-pressed',String(!!active&&b.dataset.trick===kind));
+      const together=actual.place===place&&!actual.cross;
+      const enRoute=run.manual&&run.place===place&&kind!=='nap';
+      const message=t<0?(kind==='nap'?(run.bed?'困了，正在回窝':'找个角落打盹'):
+        kind==='follow'?'追着'+memberName(run.who)+'的脚步':run.manual?'小跑过来啦':'去'+places[run.place].name+'逛逛'):
+        active?(kind==='follow'?'陪着'+memberName(run.who):messages[kind]):'抬头看着你';
+      const location=actual.cross?(actual.cross.gate==='bedroom-living'?'在楼梯上':'正在过门'):
+        '在'+places[actual.place].name+(actual.bed?'的猫窝里':'');
+      if(status.textContent!==message||where.textContent!==location){
+        status.textContent=message;where.textContent=location;
+        find.hidden=together||enRoute;
+        for(const b of buttons.children){
+          const id=b.dataset.trick;
+          b.disabled=!together&&!enRoute&&id!=='come'&&id!=='nap';
+          b.setAttribute('aria-pressed',String(!!active&&id===kind));
+        }
       }
       const params=expression(kind,t,now/1000,reduced.matches);
       if(active&&t<0&&!reduced.matches){params.walk=1;params.stride=t*2.94;}
@@ -173,7 +183,7 @@ window.HeartKitten=(()=>{
       c.fillStyle=sh;c.fillRect(-210,-210,420,420);c.restore();
       const side=398;
       c.drawImage(picture,(580-side)/2,-39,side,side);
-      if(kind==='play'&&active)ball(c,138+Math.sin(t*4)*82,289-23*Math.abs(Math.sin(t*6)),36,t*4);
+      if(kind==='play'&&active&&t>=0)ball(c,138+Math.sin(t*4)*82,289-23*Math.abs(Math.sin(t*6)),36,t*4);
     }
     function focus(place){
       if(run?.place!==place)return null;
@@ -187,8 +197,8 @@ window.HeartKitten=(()=>{
       const left=Math.min(...xs),right=Math.max(...xs);
       return [(left+right)*.5,(Math.max(...ys)+Math.min(...ys))*.5,Math.max(182,right-left+112),36];
     }
-    return {sync,frame,paint,panel,drawPreview,findBed,focus,close(){preview=null;},
-      clear(){preview=null;run=null;lastPoint=null;stamp='';}};
+    return {sync,advance,frame,paint,passage,panel,drawPreview,findBed,focus,destination:()=>run?.place,
+      close(){preview=null;},clear(){preview=null;run=null;life.clear();}};
   }
   return {create};
 })();

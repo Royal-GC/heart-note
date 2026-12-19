@@ -27,7 +27,7 @@ struct NativeGame: UIViewRepresentable {
     let didLoad: (Bool) -> Void
     private static let handler = "heartHomeAPI"
     private static let widgetActions: Set<String> = ["note", "read", "cook", "enjoy"]
-    private static let photoAssets: Set<String> = ["manor", "manor-sunset", "manor-night", "garden-view", "living-view", "leaves", "loft"]
+    private static let photoAssets: Set<String> = ["manor", "manor-sunset", "manor-night", "garden-view", "living-view", "leaves", "portals"]
     private static let modelAssets: Set<String> = [
         "bob", "chao-base", "chao-beanie", "chao-beret", "chao-bucket",
         "chao-rig-body", "flower", "hair-6", "hair-7", "hair-8",
@@ -189,8 +189,10 @@ struct NativeGame: UIViewRepresentable {
             let upload = method == "POST" && path == "/vault" && arguments.count == 4
             guard body.utf8.count <= (upload ? 2_097_152 : 32_768) else { replyHandler(nil, "Request too large"); return }
             let photo = parts.path.range(of: "^/vault/photos/[a-fA-F0-9-]{36}$", options: .regularExpression) != nil
-            let audio = parts.query == nil && path.range(of: "^/home/records/(0|[1-9][0-9]?)$", options: .regularExpression) != nil
-            let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo || audio)
+            let audio = parts.query == nil && path.range(
+                of: "^/home/records/((0|[1-9][0-9]?)|[a-f0-9]{24}/(0|[1-9][0-9]?)/(0|[1-9][0-9]{0,2}))$",
+                options: .regularExpression) != nil
+            let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo || audio || path == "/home/records/playback")
             let homeWriteQueries: Set<String> = ["scene=2", "scene=3", "scene=3&wardrobe=separates"]
             let write = method == "POST" && parts.path == "/home"
                 && (parts.query.map(homeWriteQueries.contains) ?? true) && !body.isEmpty

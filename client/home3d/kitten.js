@@ -97,30 +97,31 @@ export function bindKitten(model){
     const end=dir-sign*Math.acos(clamp((bc*bc+r*r-ab*ab)/(2*bc*r),-1,1));
     rotate(a,ang-a0);rotate(b,end-b0);rotate(c,bend);rotate(d,paw);
   }
-  return function pose({time=0,stride=0,walk=0,pat=0,wave=0,feed=0,nap=0,stretch=0,play=0,look=0}={}){
+  return function pose({time=0,stride=0,walk=0,pat=0,wave=0,feed=0,nap=0,stretch=0,play=0,look=0,groom=0,lick=0,perk=0}={}){
     for(const [bone,state] of rest)bone.quaternion.copy(state.r);
     hip.position.copy(base);
     const tick=time%4.08;
-    blink(Math.max(nap,pat,Math.max(0,1-Math.abs(tick-3.7)/.15)));
+    blink(Math.max(nap,pat,.83*lick,Math.max(0,1-Math.abs(tick-3.7)/.15)));
     const breath=.0042*Math.sin(time*3.5),sway=Math.sin(stride*tau)*walk;
-    const lean=play*.119+feed*.21+stretch*.46;
-    const drop=nap*.206+wave*.089+.013*walk+.013*play;
+    const lean=play*.119+feed*.21+stretch*.46+groom*.078;
+    const drop=nap*.206+wave*.089+.013*walk+.013*play+groom*.068;
     const shift=new T.Vector3(-wave*.04-.034*stretch,breath-drop-Math.cos(2*stride*tau)*.005*walk,-.012*sway);
     hip.position.copy(hip.parent.worldToLocal(rest.get(hip).p.clone().add(shift.applyAxisAngle(axis,-heading))));
     const arch=-lean+wave*.188-nap*.033;
     rotate(hip,arch*.68,.048*sway);
     rotate(bones.Spine_1,arch,.032*sway);
     rotate(bones.Spine_2,arch*1.18,.014*sway);
-    const tilt=pat*(.31+.053*Math.sin(time*5))+.075*wave-.26*feed-.25*nap-.15*stretch-.196*play;
-    const glance=.075*Math.sin(time*1.42)+.36*look+.12*pat*Math.sin(time*4.1)-.25*nap-.34*walk;
+    const tilt=pat*(.31+.053*Math.sin(time*5))+.075*wave-.26*feed-.25*nap-.15*stretch-.196*play
+      +.27*perk-.218*groom-.142*lick;
+    const glance=.075*Math.sin(time*1.42)+.36*look+.12*pat*Math.sin(time*4.1)-.25*nap-.34*walk+.18*groom;
     rotate(bones.Head_0,arch*1.15+.14*tilt,-.015*sway);
-    rotate(bones.Head_1,tilt+arch*.25+.032*Math.sin(time*3.1),glance,.13*pat+.18*wave-.21*nap);
+    rotate(bones.Head_1,tilt+arch*.25+.032*Math.sin(time*3.1),glance,.13*pat+.18*wave-.21*nap-.22*groom);
     for(const [n,sign] of [[bones.Head_2,-1],[bones.bone_8,1]]){
       const flick=Math.max(0,Math.sin(time*2.7+sign))**18;
-      n.rotateX(sign*(.13*flick+.115*pat));
+      n.rotateX(sign*(.13*flick+.115*pat-.096*perk));
     }
     // The upright plume follows a travelling wave, settling behind the paws.
-    const wag=.17+.105*pat+.14*play+.04*walk;
+    const wag=.17+.105*pat+.14*play+.04*walk+.10*perk;
     rotate(bones.bone_26,nap*.084-.067*wave,.10*sway,nap*.43);
     const tail=[bones.Tail_0,bones.Tail_1,bones.Tail_2,bones.Tail_3];
     tail.forEach((n,i)=>{
@@ -139,14 +140,14 @@ export function bindKitten(model){
       const swing=(f<.62?.5-f/.62:ease(air)-.5)*.19*walk;
       let x=D.x+swing,y=D.y+.061*lift,bend=0,paw=-.34*lift;
       if(front){
-        const reach=left?0:wave;
+        const reach=left?0:wave+.84*groom+.13*lick;
         x+=.126*nap+.165*stretch+.057*play+.145*reach-.028*wave;
         y+=.249*reach+.04*play*(left?0:1);
         bend=.1*lift+.68*nap+.45*stretch+1.10*reach;
         paw+=1.23*reach;
       }else{
-        x+=.103*nap+.024*wave-.029*stretch-.012*play;
-        bend=.96*nap+.35*wave+.31*lift+.11*play;
+        x+=.103*nap+.024*(wave+groom)-.029*stretch-.012*play;
+        bend=.96*nap+.35*(wave+groom)+.31*lift+.11*play;
       }
       place(leg,x,y,bend,paw);
     }

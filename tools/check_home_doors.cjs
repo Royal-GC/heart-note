@@ -13,14 +13,14 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
     page.on('pageerror',e=>errors.push(e.message));
     await page.goto(base+'home.html');
     const result=await page.evaluate(async()=>{
-      const files=[...Object.values(HeartScenes.artNames),'garden-view','living-view','leaves'];
+      const files=[...Object.values(HeartScenes.artNames),'garden-view','living-view','leaves','portals'];
       const art=Object.fromEntries(await Promise.all(files.map(async name=>{
         const image=new Image();
         image.src='home-'+name+'.webp';
         await image.decode();
         return [name,image];
       })));
-      const views={garden:art['garden-view'],living:art['living-view']};
+      const views={garden:art['garden-view'],living:art['living-view'],portals:art.portals};
       const canvas=document.createElement('canvas'),scale=3;
       canvas.width=196*scale;canvas.height=285*scale;
       const c=canvas.getContext('2d',{willReadFrequently:true});
@@ -47,6 +47,12 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
       const sources=new Set();
       function check(ok,why){if(!ok)throw new Error(label+' '+why)}
       CanvasRenderingContext2D.prototype.drawImage=function(image,...args){
+        if(image===art.leaves&&args[0]>=1258){
+          const [x,y,w,h,,,dw,dh]=args;
+          check([1258,1640].includes(x)&&w===382&&dw===382&&
+            (y===16&&h===365&&dh===400||y===381&&h===854&&dh===600),'terrace panel source');
+          return nativeDraw.call(this,image,...args);
+        }
         if(image===art.leaves){
           const [x,y,w,h,,,dw,dh]=args;
           check(y===26&&w===510&&h===1198&&dw===w&&dh===h,'leaf texture resampled before projection');
@@ -54,7 +60,8 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
         }
         if(this===c){
           const m=this.getTransform();
-          if(image===house)check(args.length===4&&args[2]===1672,'magnified a patch from the house');
+          if(image===views.portals)return nativeDraw.call(this,image,...args);
+          if(image===house)check(args.length===4&&args[2]===HeartScenes.width,'magnified a patch from the house');
           else if(image===view){
             const [x,y,w,h,,,dw,dh]=args;
             check(x>=0&&x+w<=image.width&&y>=0&&y+h<=image.height,'view outside atlas');
@@ -74,7 +81,8 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
       try{
         for(const [gate,x,hinge,side] of [['balcony-kitchen',528,610.1,1],['kitchen-living',838,959.1,-1]]){
           view=side===1?views.garden:views.living;
-          c.setTransform(scale,0,0,scale,-x*scale,-444*scale);
+          const a=.92,d=.83,e=side===1?-37:230,f=62;
+          c.setTransform(scale/a,0,0,scale/d,-(x+e/a)*scale,-(444+f/d)*scale);
           c.imageSmoothingQuality='high';
           for(const mode of ['morning','afternoon','sunset','night']){
             house=art[HeartScenes.artNames[HeartScenes.baseLight(mode)]];
@@ -84,7 +92,7 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
               const crossing=[{gate,open:i/60}];
               slab=portal=edge=false;
               edgeOn=side===1&&i===23;
-              c.drawImage(house,0,0,1672,941);
+              c.drawImage(house,0,0,HeartScenes.width,HeartScenes.height);
               HeartScenes.sunlight(c,mode);
               doorGlow=0;
               HeartScenes.fixtures(c,model,crossing,house,views,mode,art.leaves);
@@ -92,7 +100,7 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
                 const evening=mode==='sunset'||mode==='night';
                 check(evening ? doorGlow>.95 : doorGlow===0,'unexpected evening reflection: '+doorGlow);
               }
-              HeartScenes.foreground(c,house,crossing,model);
+              HeartScenes.foreground(c,house,crossing,model,art.portals,{night:Number(mode==='night'),sunset:Number(mode==='sunset')});
               HeartScenes.light(c,mode,1);
               check(edgeOn?edge:slab,'missing leaf face or thickness');
               check(portal,'missing view');

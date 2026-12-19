@@ -45,7 +45,7 @@ photos = native.split('let photoAssets: Set<String> = [', 1)[1].split(']', 1)[0]
 assert 'NativeGame.photoAssets.contains(name)' in native
 assert {'home-'+x+'.webp' for x in re.findall('"([a-z0-9-]+)"', photos)} == {
     'home-manor.webp', 'home-manor-sunset.webp', 'home-manor-night.webp',
-    'home-garden-view.webp', 'home-living-view.webp', 'home-leaves.webp', 'home-loft.webp'} <= ios_files
+    'home-garden-view.webp', 'home-living-view.webp', 'home-leaves.webp', 'home-portals.webp'} <= ios_files
 
 for page in ['index.html', 'home.html']:
     parsed = Entry()

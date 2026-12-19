@@ -16,14 +16,14 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(base + 'home.html');
     const result = await page.evaluate(async () => {
-      const s = HeartScenes, files = [...Object.values(s.artNames), 'garden-view', 'living-view', 'leaves', 'loft'];
+      const s = HeartScenes, files = [...Object.values(s.artNames), 'garden-view', 'living-view', 'leaves', 'portals'];
       const art = Object.fromEntries(await Promise.all(files.map(async name => {
         const image = new Image();
         image.src = 'home-' + name + '.webp';
         await image.decode();
         return [name, image];
       })));
-      const views = { garden: art['garden-view'], living: art['living-view'] };
+      const views = { garden: art['garden-view'], living: art['living-view'], portals: art.portals };
       const make = (width, height) => Object.assign(document.createElement('canvas'), {width, height});
       const frame = make(478, 500), c = frame.getContext('2d', { willReadFrequently: true });
       const modes = ['morning', 'afternoon', 'sunset', 'night'], gate = 'bedroom-terrace';
@@ -35,18 +35,22 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
       ['关门', '半开', '全开'].forEach((label, col) => g.fillText(label, 215 + col * 486, 45));
       const stats = [];
       for (let offset = 0; offset <= 1000; offset++) {
-        const pose = s.standing({gate, offset});
-        if (pose.x > 667 && pose.x < 834) throw Error('hidden saved stop ' + offset);
+        for(const [name,lo,hi] of [[gate,821,987],['balcony-kitchen',397,492],['kitchen-living',1140,1241]]){
+          const p=s.standing({gate:name,offset});
+          if(p.x>lo&&p.x<hi)throw Error('hidden saved stop '+name+' '+offset);
+          const reload=s.standing(p.stop);
+          if(Math.abs(reload.x-p.x)>.4)throw Error('unstable saved stop '+name+' '+offset);
+        }
       }
       let frames = 0, peak = 0, worst = 0;
       function render(ctx, mode, finish, crossing) {
         const model = {fixtures: {[gate]: finish}}, house = art[s.artNames[s.baseLight(mode)]];
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(house, 0, 0, s.width, s.height);
-        s.upstairs(ctx, art.loft, mode);
+        s.architecture(ctx,house);
         s.sunlight(ctx, mode);
         s.fixtures(ctx, model, crossing, house, views, mode, art.leaves);
-        s.foreground(ctx, house, crossing, model);
+        s.foreground(ctx,house,crossing,model,art.portals,{night:Number(mode==='night'),sunset:Number(mode==='sunset')});
         s.light(ctx, mode, 0);
       }
       for (const [row, mode] of modes.entries()) {
@@ -54,11 +58,11 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
         g.fillText(['上午    06:00 – 12:00','午后    12:00 – 17:00','晚霞    17:00 – 19:00','星夜    19:00 – 06:00'][row], 14, top-12);
         const wide = make(1584, 810);
         const w = wide.getContext('2d');
-        w.setTransform(1.5, 0, 0, 1.5, -510, -28);
+        w.setTransform(1.5, 0, 0, 1.5, -665, -10);
         render(w, mode, 'oak', [{gate, open: 1}]);
         q.drawImage(wide, row % 2 * 792, Math.floor(row / 2) * 405, 792, 405);
         for (const finish of ['oak', 'cream', 'sage']) {
-          c.setTransform(2, 0, 0, 2, -1490, -278);
+          c.setTransform(2, 0, 0, 2, -1704, -240);
           const sample = crossings => {
             render(c, mode, finish, crossings);
             frames++;

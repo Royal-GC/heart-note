@@ -53,8 +53,9 @@
     const img=new Image();img.src='home-'+key+'.webp';return img;
   }
   const houseArt=Object.fromEntries(Object.entries(scenes.artNames).map(([key,name])=>[key,painting(name)]));
-  const doorViews={garden:painting('garden-view'),living:painting('living-view')};
-  const doorLeaves=painting('leaves'),loft=painting('loft');
+  const meadowArt=Object.fromEntries(Object.keys(houseArt).map(k=>[k,painting('meadow'+(k==='day'?'':'-'+k))]));
+  const doorViews={garden:painting('garden-view'),living:painting('living-view'),portals:painting('portals')};
+  const doorLeaves=painting('leaves');
   const frameSpots={
     living:{wood:'#753e21',gold:'#d5aa60',point:[2.3,.68]},
     bedroom:{wood:'#784933',gold:'#d5aa60',point:[3.58,.58]},
@@ -373,11 +374,11 @@
     // a rotation or a transition between floors. Keep the sampled edges outside
     // the clip even with fractional CSS pixels and a rounded backing store.
     const bleed=2;
-    scale=Math.max(scale,(w+bleed*2)/scenes.width,(h+bleed*2)/scenes.height);
+    scale=Math.max(scale,(w+bleed*2)/scenes.width,(h+bleed*2)/(scenes.height+upperSky+lowerGarden));
     const x0=w/2-cx*scale,y0=h/2-cy*scale;
     const confine=(len,other,v)=>clamp(v,other-len+bleed,-bleed);
     const x=confine(scenes.width*scale,w,x0+dx);
-    const y=confine(scenes.height*scale,h,y0+dy);
+    const y=clamp(y0+dy,h+bleed-(scenes.height+lowerGarden)*scale,upperSky*scale-bleed);
     return {...scene,w,h,x,y,scale,panX:x-x0,panY:y-y0};
   }
   // Reserve the visible area above a game or activity sheet for the actual
@@ -409,22 +410,38 @@
   function cameraTarget(w,h,scene=desiredScene()){
     const [mx,my]=rooms[scene.place].focus,whole=scene.mode==='overview';
     const {width,height}=scenes;
-    const cover=Math.max((w+4)/width,(h+4)/height);
+    const cover=Math.max((w+4)/width,(h+4)/(height+upperSky+lowerGarden));
     const edit=panel==='decorate';
     const compact=h<565;
     const pair=focusSpan>0 && (focusSpan+146)*cover<=w;
     const viewWidth=Math.max(rooms[scene.place].view,pair?focusSpan+142:0);
     const detailScale=Math.max(cover,Math.min(h/490,w/viewWidth));
-    let base=whole?(overviewWide?cover:Math.max(cover,Math.min(cover*1.13,w/viewWidth))):detailScale;
+    // A wide overview shows both storeys. The walk camera can pull back
+    // far enough to see the two returns enclosing the kitchen.
+    let base=whole?(overviewWide?Math.max(cover,w/1090):Math.max(cover,Math.min(h/960,w/700))):detailScale;
     let cx=pair||!focusSpan?(roomFocusX??mx):(viewerX??mx);
     let cy=whole?height/2:my;
-    if(!whole && scene.place==='kitchen' && !standingFor(model.role) && Math.abs(cx-mx)<90)cx=mx;
+    if(!whole&&!edit&&scene.place==='kitchen'&&!standingFor(model.role)){
+      base=Math.max(cover,Math.min(h/900,w/821));
+      cx=mx;cy=465;
+    }
+    if(!whole&&!edit&&scene.place==='living'&&!standingFor(model.role)&&!swingFocus){
+      const center=scenes.project('living',2,2)[0];
+      base=Math.max(cover,Math.min(h/780,w/625));
+      cx=center+clamp(cx-center,-33,33);cy=496;
+    }
+    if(!whole&&!edit&&scene.place==='terrace'&&!standingFor(model.role)&&!swingFocus){
+      base=Math.max(cover,Math.min(h/900,w/852));
+      cx=clamp(viewerX??mx,1130-w*.5/base,743);
+      if(viewerX!=null)cx=Math.min(cx,viewerX+w*.34/base);
+      cy=336;
+    }
     if(whole && overviewWide){
       // Retreat towards the centre, keeping the occupants in the usable area.
       const reach=Math.max(0,(w*.5-102)/base-(pair?focusSpan/2:0));
       cx=clamp(width/2,cx-reach,cx+reach);
     }
-    if(!edit && feetY!=null){
+    if(!edit && feetY!=null && !whole){
       const top=compact?64:88,bottom=compact?82:145;
       const minY=feetY-(h*.5-bottom)/base;
       const maxY=feetY-rooms[scene.place].size*1.15+(h*.5-top)/base;
@@ -441,14 +458,11 @@
     if(edit){
       const available=controls.getBoundingClientRect().top-canvas.getBoundingClientRect().top;
       const [ox,oy,xx,xy,yx,yy]=rooms[scene.place].floor;
-      const targetWidth=Math.abs(xx*4)+16*(rooms[scene.place].spread||0)+68;
-      base=Math.max(cover,Math.min(w/targetWidth,Math.max(260,available-62)/(4*yy+174)));
-      cx=scenes.project(scene.place,2,2)[0];cy=oy+yy*2-24+(h-available-46)/2/base;
-      // Reserve the floor above the sheet, including in rooms near the bottom of the panorama.
-      const floorBottom=oy+yy*4;
-      const required=(h-available+17)/Math.max(1,height-floorBottom);
-      base=Math.max(base,required);
-      cy=Math.max(cy,floorBottom-(available-h/2-15)/base);
+      const {bounds}=rooms[scene.place],wide=bounds[2]-bounds[0];
+      const targetWidth=Math.max(Math.abs(xx*4)+16*(rooms[scene.place].spread||0)+94,wide+32);
+      base=Math.max(cover,Math.min(w/targetWidth,Math.max(245,available-62)/(4*yy+174)));
+      cx=(bounds[0]+bounds[2])/2;
+      cy=oy+yy*2-60+(h-available-52)/2/base;
     }
     const result=frameScene(scene,w,h,base*zoom,cx,cy,panX,panY);
     panX=result.panX;panY=result.panY;
@@ -817,6 +831,80 @@
     const hour=new Date().getHours();
     return hour<6||hour>=19?'night':hour<12?'morning':hour<17?'afternoon':'sunset';
   }
+  // The house owns all room coordinates. Extend only the visible sky and
+  // garden around it, so saved layouts still sit on exactly the same floor.
+  const upperSky=518,lowerGarden=510;
+  const rims=new WeakMap();
+  function edgeLayers(image,meadow){
+    let pair=rims.get(image);
+    if(pair)return pair;
+    const band=(h,draw)=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=scenes.width;canvas.height=h;
+      const c=canvas.getContext('2d');
+      c.imageSmoothingQuality='high';draw(c,canvas.width,h);
+      return canvas;
+    };
+    const upper=band(606,(c,w,h)=>{
+      c.drawImage(meadow,0,0,meadow.width,meadow.height*.481,0,0,w,h);
+      // Feather open sky in front of the cloud layer. Preserve the existing
+      // roof ridge and the chimney caps in front of it with a short overlap.
+      const lip=band(128,(g,w)=>{
+        g.drawImage(image,0,0,w,88,0,40,w,88);
+        // Crown the two overhanging branches with short, broken contours.
+        // Leave open air over the ridge, the moon and the chimney.
+        for(const [a,b] of [[0,711],[1720,w]]){
+          g.save();g.translate(0,40);g.scale(1,-.67);
+          g.drawImage(image,a+2,0,b-a-2,49,a,0,b-a,49);g.restore();
+        }
+        g.globalCompositeOperation='destination-in';
+        g.beginPath();g.moveTo(0,128);g.lineTo(0,18);
+        const leaves=(left,right)=>{
+          for(let x=left;x<right;x+=11){
+            const t=Math.min(1,Math.max(0,(x<1000?x-630:1813-x)/77));
+            const y=22+6*Math.cos(.09*x)+4*Math.sin(.019*x)+22*t;
+            g.quadraticCurveTo(x+4,y-6,x+10,y+8*Math.sin(.247*x));
+          }
+        };
+        leaves(0,705);g.lineTo(714,85);g.lineTo(1711,85);g.lineTo(1720,42);
+        leaves(1720,w);g.lineTo(w,128);g.closePath();g.fillStyle='#000';g.fill();
+        g.globalCompositeOperation='source-over';
+        const atmosphere=band(88,(b,w)=>{
+          b.drawImage(image,0,0,w,88,0,0,w,88);
+          const fade=b.createLinearGradient(0,0,0,37);
+          fade.addColorStop(0,'#0000');fade.addColorStop(.9,'#000');fade.addColorStop(1,'#000');
+          b.globalCompositeOperation='destination-in';b.fillStyle=fade;b.fillRect(0,0,w,88);
+        });
+        g.drawImage(atmosphere,0,40);
+        g.globalCompositeOperation='source-over';
+        g.save();
+        g.beginPath();g.moveTo(1350,89);g.lineTo(1497,40);g.lineTo(1648,89);g.closePath();g.clip();
+        g.drawImage(image,0,0,w,88,0,40,w,88);g.restore();
+      });
+      c.drawImage(lip,0,upperSky-40);
+    });
+    const lower=band(66,(c,w,h)=>{
+      c.drawImage(meadow,0,meadow.height*.51,meadow.width,meadow.height*.49*h/(lowerGarden+51),0,0,w,h);
+      const fade=c.createLinearGradient(0,0,0,h);
+      fade.addColorStop(0,'#0000');fade.addColorStop(.41,'#000b');fade.addColorStop(.72,'#000');
+      c.globalCompositeOperation='destination-in';c.fillStyle=fade;c.fillRect(0,0,w,h);
+    });
+    pair={upper,lower};rims.set(image,pair);
+    return pair;
+  }
+  function surroundings(image,meadow){
+    const w=scenes.width;
+    if(!image.naturalWidth||!meadow.naturalWidth)return;
+    const {upper,lower}=edgeLayers(image,meadow);
+    ctx.drawImage(image,0,0,w,scenes.height);
+    if(camera.y+88*camera.scale>=-3)ctx.drawImage(upper,0,-upperSky);
+    if(camera.y+729*camera.scale<=camera.h+3){
+      const split=.51+.49*47/(lowerGarden+51);
+      ctx.drawImage(meadow,0,meadow.height*split,meadow.width,meadow.height*(1-split),
+        0,776,w,lowerGarden+4);
+      ctx.drawImage(lower,0,729);
+    }
+  }
   function drawSky(mode,now){
     if(lastLight!==mode){
       lightFade=lastLight&&!reduced.matches?{from:{...sky},at:now}:null;
@@ -831,10 +919,9 @@
     for(const [key,weight] of Object.entries({day:sky.morning+sky.afternoon,sunset:sky.sunset,night:sky.night})){
       if(!weight)continue;
       total+=weight;ctx.globalAlpha=weight/total;
-      ctx.drawImage(houseArt[key],0,0,scenes.width,scenes.height);
+      surroundings(houseArt[key],meadowArt[key]);
     }
     ctx.globalAlpha=1;
-    scenes.upstairs(ctx,loft,sky);
     if(t===1)lightFade=null;
   }
   function visible(x,y,reach=0){
@@ -1008,7 +1095,7 @@
       if(travel?.crossing)continue;
       const key=fixtureKey(currentRoom,to);
       const {at:[x,y],hit}=scenes.links[key];
-      const [ax,ay]=key==='bedroom-living'?(to==='bedroom'?[1548,697]:[1488,379]):[x,y+20];
+      const [ax,ay]=key==='bedroom-living'?scenes.links[key].labels[to==='bedroom'?0:1]:[x,y+20];
       const top=ay+26/camera.scale;
       zone('exit',...hit,point);
       Object.assign(hits[hits.length-1],{to,stairs:key==='bedroom-living'});
@@ -1034,7 +1121,7 @@
     }
     const mode=houseLight(),image=houseArt[scenes.baseLight(mode)];
     if(!image.naturalWidth || !doorViews.garden.naturalWidth || !doorViews.living.naturalWidth ||
-       !doorLeaves.naturalWidth || !loft.naturalWidth || !model)return;
+       !doorViews.portals.naturalWidth||!doorLeaves.naturalWidth || !model)return;
     if(camera && Math.abs(camera.w-w)>1 && !pointers.size){
       panX=panY=0;
       if(!travel)focusResidents(currentRoom);
@@ -1044,6 +1131,8 @@
     for(const role of Object.keys(model.positions)){
       const p=entryFor(role,now);if(p)crosses.push(p);
     }
+    const pet=kitten.advance();
+    if(pet&&!draft)crosses.push(pet);
     const crossing=crosses.find(x=>x.role===model.role);
     if(transition){
       const t=(now-transition.start)/transition.duration;
@@ -1070,8 +1159,9 @@
     ctx.setTransform(ratio,0,0,ratio,0,0);
     ctx.clearRect(0,0,w,h);
     ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
-    ctx.beginPath();ctx.rect(0,0,scenes.width,scenes.height);ctx.clip();
+    ctx.beginPath();ctx.rect(0,-upperSky,scenes.width,scenes.height+upperSky+lowerGarden);ctx.clip();
     ctx.imageSmoothingQuality='high';drawSky(mode,now);
+    scenes.architecture(ctx,image);
     scenes.sunlight(ctx,mode,sky.morning,sky.afternoon);
     scenes.fixtures(ctx,model,crosses,image,doorViews,mode,doorLeaves,sky);
     let moving=false;
@@ -1083,10 +1173,10 @@
     }
     for(const cr of crosses){
       ctx.save();scenes.clipPassage(ctx,cr.gate);
-      moving=paintResident({role:cr.role},now,cr)||moving;
+      moving=(cr.pet?kitten.passage(ctx,cr):paintResident({role:cr.role},now,cr))||moving;
       ctx.restore();
     }
-    scenes.foreground(ctx,image,crosses,model);
+    scenes.foreground(ctx,image,crosses,model,doorViews.portals,sky);
     const time=reduced.matches?0:now;
     scenes.light(ctx,mode,time,model.lights,sky.sunset,sky.night,sky.morning,sky.afternoon);
     scenes.motes(ctx,time,mode);
@@ -1799,27 +1889,30 @@
         headers:credential==='native-session'?{}:{Authorization:'Bearer '+credential},
         signal,credentials:'omit',cache:'no-store'
       });
-      if(!result.ok||!result.headers.get('Content-Type')?.startsWith('audio/mpeg'))throw Error('record');
-      return result.blob();
+      if(!result.ok)throw Object.assign(Error('record'),{status:result.status});
+      if(track==='playback')return result.json();
+      if(!result.headers.get('Content-Type')?.startsWith('audio/mpeg'))throw Error('record');
+      return result.arrayBuffer();
     },
     time:sharedTime,el,addButton,command,refresh:()=>{if(active&&panel==='record')render();},
     report:text=>{notice=text;render();},
   });
-  const deviceNames={record:'海棠唱片机',computer:'燕尾电脑桌',sky:'流星观星镜',fire:'栗子暖炉'};
+  const deviceNames={record:'海棠唱片机',computer:'燕尾电脑桌',sky:'小家观星镜',fire:'栗子暖炉'};
   function entryDevice(hit=deviceTarget){
-    if(!hit||hit.place!==currentRoom)return null;
-    const piece=pieces(currentRoom,model,false).find(p=>p.key===hit.slot&&p.id===hit.asset);
+    if(!hit||hit.place!==currentRoom&&hit.asset!=='gramophone')return null;
+    const piece=pieces(hit.place,model,false).find(p=>p.key===hit.slot&&p.id===hit.asset);
     if(!piece)return null;
-    const data=model.devices?.[currentRoom]?.[hit.slot];
+    const data=model.devices?.[hit.place]?.[hit.slot];
     return data?.item===hit.asset?data:{on:false,serial:0,track:0,cursor:0,item:hit.asset};
   }
   function openDevice(hit){
     if(!entryDevice(hit)){notice='家具位置变了，请重新点选。';render();return;}
+    if(hit.id==='record')stereo.ready();
     deviceTarget=hit;delete drawer.dataset.device;
     openPanel(hit.id);
   }
   function devicePanel(){
-    const d=entryDevice(),place=currentRoom,key=deviceTarget?.slot;
+    const d=entryDevice(),place=deviceTarget?.place??currentRoom,key=deviceTarget?.slot;
     const hint=drawer.querySelector('.pc-hint');
     if(hint)hint.textContent=model.paired?partnerPosition():'小家';
     const signature=JSON.stringify([place,key,panel,model.layoutVersions?.[place],d,panel==='record'&&stereo.status()]);
@@ -1835,6 +1928,8 @@
       desktop.render(block,model.paired?partnerPosition():'小家',d);
     }else if(panel==='record'){
       stereo.render(block,d,place,key);
+    }else if(panel==='sky'){
+      window.HeartSky.render(block,{el,addButton,command,paired:model.paired});
     }else{
       const item=el('div',undefined,'device-model');
       const id=deviceTarget.asset;
@@ -1858,42 +1953,30 @@
             preview.getContext('2d').drawImage(frame.image,0,0);icon.replaceWith(preview);
           }
         }
-      }else if(panel==='sky'){
-        const hour=new Date().getHours();
-        info.append(el('strong',hour>=18||hour<6?'一起找流星':'等星星出来'));
-        info.append(el('p','轻点星空，送一颗流星划过湖面。'));
       }
       item.append(info);block.append(item);
-      if(panel==='sky'){
-        const sky=el('button','', 'house-telescope');
-        sky.type='button';sky.setAttribute('aria-label','划过一颗流星');
-        for(let j=0;j<42;j++){
-          const dot=el('i');dot.style.left=(Math.sin(52.7*j)*46+49)+'%';
-          dot.style.top=(Math.cos(23.2*j)*33+39)+'%';dot.style.opacity=.35+(j%6)*.125;
-          sky.append(dot);
-        }
-        sky.onclick=()=>{const star=el('b');star.style.left=(30+Math.random()*61)+'%';
-          star.style.top=4+Math.random()*23+'%';sky.append(star);setTimeout(()=>star.remove(),1300);};
-        block.append(sky);
-      }
       const row=el('div',undefined,'house-options');
-      if(model.paired)command(row,panel==='sky'?'邀请对方看星星':'邀请对方过来','invite');
+      if(model.paired)command(row,'邀请对方过来','invite');
       if(panel==='fire')command(row,'坐到炉边','fireside');
       block.append(row);
     }
     drawer.append(block);
   }
   function seekDevice(id){
-    const piece=pieces(currentRoom,model,false).find(p=>p.id===id);
+    const place=id==='gramophone'?'living':currentRoom;
+    const piece=pieces(place,model,false).find(p=>p.id===id);
     if(piece){
-      const hit=pieceTarget(currentRoom,piece);
+      const hit=pieceTarget(place,piece);
       closePanel();render();draw();
       if(hit.id in deviceNames && hit.id!=='computer')openDevice(hit);else interact(hit);
       return;
     }
     // Only stage the new piece in the user's draft. Saving is explicit,
     // including if there is a pending draft or the partner is rearranging.
-    if(!catalog[id].rooms.includes(currentRoom))return;
+    if(!catalog[id].rooms.includes(currentRoom)){
+      if(id==='gramophone'){notice='先去客厅摆好唱片机，就可以在这里听了。';render();}
+      return;
+    }
     openPanel('decorate');if(!draft)return;
     const staged=pieces(currentRoom).find(p=>p.id===id);
     const key=staged?.key||addPiece(id);
@@ -1927,7 +2010,7 @@
 
   drawer.addEventListener('record-seek',event=>{
     const {key,place,serial,seek}=event.detail;
-    if(!active||panel!=='record'||deviceTarget?.slot!==key||currentRoom!==place||writing||travel||
+    if(!active||panel!=='record'||deviceTarget?.slot!==key||deviceTarget.place!==place||writing||travel||
         entryDevice()?.serial!==serial)return;
     void deviceCommand({command:'seek-song',seek});
   });
@@ -2048,6 +2131,8 @@
       const has=id=>fixtures.some(v=>v.id===id);
       if(currentRoom==='kitchen')shortcuts.push([has('range')?'烘焙':'摆烤箱','open-oven','range']);
       if(currentRoom==='living')shortcuts.push([has('gramophone')?'唱片':'摆唱片机','record-deck','gramophone']);
+      else if(Object.values(model.devices?.living||{}).some(d=>d.item==='gramophone'&&d.on))
+        shortcuts.push(['听唱片','record-deck','gramophone']);
       if(catalog.swing.rooms.includes(currentRoom)&&!sharedSeat()){
         const riding=fixtures.some(v=>v.id==='swing'&&v.key===seated);
         if(riding){
@@ -2187,8 +2272,9 @@
       for(const [id,verb,name] of [['range','烤面包','面包厨房'],['workstation','用电脑','电脑桌'],['taskchair','坐转椅','转椅'],
           ['gramophone','听唱片','唱片机'],['hearth','烤火','壁炉'],['catbed','逗猫','猫窝'],
           ['swing','荡秋千','秋千'],['scope','看星星','观星镜']]){
-        if(!catalog[id].rooms.includes(currentRoom))continue;
-        const has=placed.some(p=>p.id===id);
+        const remote=id==='gramophone'&&currentRoom!=='living'&&pieces('living',model,false).some(p=>p.id===id);
+        if(!remote&&!catalog[id].rooms.includes(currentRoom))continue;
+        const has=remote||placed.some(p=>p.id===id);
         const button=addButton(devices,has?verb:'摆'+name,false,{placeProp:id});
         thumb(button,'furniture',catalog[id].tile,4,atlasRows);
       }
@@ -3145,6 +3231,13 @@
     }
     if(data.cookItem!==undefined){selectCookItem(Number(data.cookItem));return;}
     const cmd=data.command;
+    if(cmd==='find-kitten'){
+      const place=kitten.destination();
+      if(!place||!await visit(place))return;
+      if(!overview&&model&&place===currentRoom&&kitten.destination()===place)openPanel('kitten');
+      else {notice='它又溜去别处了。';render();}
+      return;
+    }
     if(cmd==='kitten'){
       deviceTarget=null;openPanel('kitten');
       try{await window.HomeResidents?.prepareKitten();draw();}
@@ -3461,7 +3554,7 @@
   }
   function zoomAt(next,x,y){
     const rect=canvas.getBoundingClientRect(),world=worldPoint({clientX:x,clientY:y});
-    swingFocus=null;zoom=clamp(next,1,2.6);
+    swingFocus=null;zoom=clamp(next,.58,3.1);
     const nextCamera=cameraTarget(rect.width,rect.height);
     panX+=x-rect.left-nextCamera.x-world.sx*nextCamera.scale;
     panY+=y-rect.top-nextCamera.y-world.sy*nextCamera.scale;
@@ -3563,7 +3656,7 @@
   if(standalone)window.heartHomeNative=(token,platform)=>switchActivity(token,['ios','android'].includes(platform)?platform:'');
   else window.addEventListener('heart-home-visibility',e=>{let token='';try{if(e.detail?.visible)token=localStorage.getItem('heart-note-session');}catch{}switchActivity(token);});
   document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden){stereo.stop();if(poll)poll.abort();}else if(active){render();draw();drawWardrobePreview();void read();}});
-  const assets=[furniture,...Object.values(houseArt),...Object.values(doorViews),doorLeaves,loft], opening=house.querySelector('.house-opening');
+  const assets=[furniture,...Object.values(houseArt),...Object.values(meadowArt),...Object.values(doorViews),doorLeaves], opening=house.querySelector('.house-opening');
   const ready=new Set(),failed=new Set();
   function openingState(){
     const sceneReady=readyModels;

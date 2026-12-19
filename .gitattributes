@@ -7,3 +7,4 @@ shared/home-assets.txt text eol=lf
 ios/OfflineWidget.js text eol=lf
 # Generated bundle embeds Three.js shader literals. Review client/home3d instead.
 server/web/home-residents.js text eol=lf -diff linguist-generated=true
+server/web/home-intros.js text eol=lf -diff linguist-generated=true
