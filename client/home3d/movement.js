@@ -67,7 +67,7 @@ export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
   const stair=pose==='up'||pose==='down',walking=pose==='walk'||stair;
   const sit=opts.sit??Number(pose==='sit'),lie=opts.lie??Number(pose==='sleep');
   const {heart=0,reply=0,gaze=0,fold=0,reach=0,hand=1}=opts;
-  const rock=(opts.swing||0)*sit;
+  const rock=(opts.swing||0)*sit, typing=opts.typing?sit:0;
   const wave=pose==='wave'&&opts.heart===undefined;
   const pace=walking?opts.pace??1:0;
   const breath=now?Math.sin(now/(person.id==='chao'?773:699)):0;
@@ -100,7 +100,7 @@ export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
     person.tail.value.set(.028*pace+.025*fold-.09*lie+.183*rock,0,sway);
   }
   const direction=yaw<0?-1:1;
-  const pitch=lean+.174*fold+.13*reach+.034*reply-.34*lie-.023*sit-.46*rock;
+  const pitch=lean+.174*fold+.13*reach+.034*reply-.34*lie-.023*sit-.46*rock+.124*typing;
   const roll=.021*Math.sin(phase)*pace+.011*breath*(1-lie)+.008*gaze;
   root.rotation.set(pitch,yaw,roll+direction*1.47*lie,'ZXY');
   root.position.set((.375*direction*lie+.008*beat)*size,
@@ -130,7 +130,10 @@ export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
       swing(upperArm,Z,sign*(-.126-.06*sit-.12*lie+.025*pace+.08*fold));
       swing(lowerArm,X,-.078-.36*sit-.09*pace-.064*Math.abs(beat)-.03*breath);
       if(heart>0)reachFor(bones,side,sign,heart,.031,.412+.005*breath,.131,size);
-      else if(reach>0&&hand===sign)reachFor(bones,side,sign,reach,.107,.394,.148,size);
+      else if(typing>0){
+        const tap=opts.quiet?0:.009*Math.sin(opts.now*.016+sign*1.7);
+        reachFor(bones,side,sign,typing,left?.095:.13,.421+tap,.225,size);
+      }else if(reach>0&&hand===sign)reachFor(bones,side,sign,reach,.107,.394,.148,size);
     }
   }
   root.updateMatrixWorld(true);

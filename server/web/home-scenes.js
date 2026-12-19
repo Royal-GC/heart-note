@@ -100,7 +100,14 @@ window.HeartScenes=(()=>{
         yaw:Math.atan2(dx,dy*1.8),phase:climbing?(i-1+ratio)*Math.PI:at/17,
         gate:key,open:Math.max(0,Math.min(1,resume?1:(t-.105)/.225,(1-t)/.22))};
     }
-    return {sample,length,nodes,hinged,stairs:key==='bedroom-living',remaining:length/total};
+    // A live turn uses the continuous clock. Only a persisted pause needs
+    // converting from the shared (direction-independent) gate marker.
+    function clockAt(marker){
+      const u=marker.offset/1000;
+      const t=(first+(backward?1-u:u)*(last-first))/total;
+      return hinged?.24+.57*t:t;
+    }
+    return {sample,clockAt,length,nodes,hinged,stairs:key==='bedroom-living',remaining:length/total};
   }
   function standing(pause){
     const gate=links[pause?.gate];
@@ -639,104 +646,30 @@ window.HeartScenes=(()=>{
     }
     c.restore();
   }
-  // Design at textile scale once. The normal floor projection handles perspective in each room.
-  const rugArt=new Map();
-  function rug(style){
-    if(rugArt.has(style))return rugArt.get(style);
-    const textile=document.createElement('canvas');
-    textile.width=800;textile.height=500;
-    const c=textile.getContext('2d');
-    const oval=(x,y,w,h,color,angle=0)=>{
-      c.beginPath();c.ellipse(x,y,w,h,angle,0,Math.PI*2);c.fillStyle=color;c.fill();
-    };
-    const diamond=(x,y,w,h,color)=>{
-      c.beginPath();c.moveTo(x-w,y);c.lineTo(x,y-h);c.lineTo(x+w,y);c.lineTo(x,y+h);
-      c.closePath();c.fillStyle=color;c.fill();
-    };
-    const flower=(x,y,s,turn)=>{
-      c.save();c.translate(x,y);c.rotate(turn);c.scale(s,s);
-      for(let i=0;i<8;i++){oval(0,-11,5.1,10,'#fff5d6');c.rotate(Math.PI/4);}
-      oval(0,0,7,7,'#c78340');oval(-1,-1,5,5,'#f6c86b');c.restore();
-    };
-    c.translate(400,250);
-    if(style==='daisy'){
-      for(const [d,color] of [[0,'#9d6449'],[5,'#f4cd96'],[12,'#bf8560'],[18,'#ffe2ac'],
-          [26,'#ce8864'],[60,'#f3c78e'],[64,'#a97054'],[68,'#ffe9b9'],[75,'#e1ad77'],[79,'#edc28d']])
-        oval(0,0,392-d,242-d,color);
-      for(let i=0;i<40;i++){
-        const a=i*Math.PI/20,x=349*Math.cos(a),y=199*Math.sin(a);
-        if(i%2===0)flower(x,y,.72,a);
-        else{
-          oval(x-6*Math.sin(a),y+5*Math.cos(a),10,5,'#788055',a+1);
-          oval(x+6*Math.sin(a),y-5*Math.cos(a),10,5,'#a9ad78',a+2.2);
-        }
-      }
-      for(let i=-2;i<=2;i++)for(let j=-3;j<=3;j++){
-        const x=j*80+(i%2)*40,y=i*60;
-        if((x/285)**2+(y/150)**2<1)flower(x,y,.58,i+j);
-      }
-    }else{
-      const blue=style==='indigo',edge=blue?'#50667c':'#6b7857',paper='#ffebc1';
-      for(let y=-226;y<=226;y+=5){
-        c.fillStyle=y%2?'#eacc9e':paper;c.fillRect(-392,y,784,3.5);
-      }
-      c.fillStyle=edge;c.fillRect(-363,-233,726,466);
-      c.fillStyle=paper;c.fillRect(-353,-223,706,446);
-      c.fillStyle=blue?'#849daf':'#b6be91';c.fillRect(-345,-215,690,430);
-      if(blue){
-        for(let i=-2;i<=2;i++)for(let j=-1;j<=1;j++){
-          const x=i*130,y=j*128;
-          diamond(x,y,64,62,edge);diamond(x,y,55,53,paper);
-          diamond(x,y,38,36,'#c68663');diamond(x,y,26,24,'#ffc895');
-          diamond(x,y,13,12,edge);
-        }
-      }else{
-        for(let i=-4;i<=4;i++){
-          c.fillStyle='#fff1cd84';c.fillRect(i*76-16,-215,32,430);
-          c.fillStyle='#59704d8a';c.fillRect(i*76+21,-215,3,430);
-          if(Math.abs(i)>2)continue;
-          c.fillStyle='#fff1cd84';c.fillRect(-345,i*76-16,690,32);
-          c.fillStyle='#59704d8a';c.fillRect(-345,i*76+21,690,3);
-          for(let j=-4;j<=4;j+=2)flower(j*76,i*76,.89,i+j);
-        }
-      }
+  const rugArt=new Map(),loadingRugs=new Set();
+  function paintRug(c,place,style){
+    const spec=window.HeartGeometry.rugs[style];
+    if(!spec?.rooms.includes(place))return;
+    const textile=rugArt.get(style);
+    if(!textile){
+      if(!window.HomeResidents?.prepareRug||loadingRugs.has(style))return;
+      loadingRugs.add(style);
+      window.HomeResidents.prepareRug(style).then(image=>{
+        rugArt.set(style,image);loadingRugs.delete(style);
+        window.dispatchEvent(new CustomEvent('home-prop-ready'));
+      }).catch(()=>{setTimeout(()=>loadingRugs.delete(style),10000);});
+      return;
     }
-    c.globalCompositeOperation='source-atop';
-    for(let i=-250;i<250;i+=4){
-      c.fillStyle='#613b2925';c.fillRect(-400,i,800,1.6);
-      c.fillStyle='#fffcea38';c.fillRect(-400,i+2,800,1);
-    }
-    for(let i=-400;i<400;i+=6){
-      c.fillStyle='#613b291e';c.fillRect(i,-250,2,500);
-    }
-    rugArt.set(style,textile);return textile;
-  }
-  const shadedRugs=new Map();
-  function paintRug(c,style,center,u,v,sky){
-    if(!['daisy','sage','indigo'].includes(style))return;
-    c.save();c.transform(u[0],u[1],v[0],v[1],center[0],center[1]);
-    c.globalAlpha=.92;
-    let textile=rug(style);
-    if(sky&&(sky.night||sky.sunset)){
-      const lighting=Math.round(sky.night*24)*32+Math.round(sky.sunset*24);
-      let tile=shadedRugs.get(style);
-      if(!tile){
-        tile=document.createElement('canvas');tile.width=512;tile.height=320;
-        shadedRugs.set(style,tile);
-      }
-      if(tile.light!==lighting){
-        const g=tile.getContext('2d');
-        g.clearRect(0,0,512,320);g.drawImage(textile,0,0,512,320);
-        g.save();g.globalCompositeOperation='source-atop';
-        g.fillStyle='rgba(13,38,108,'+sky.night*.62+')';g.fillRect(0,0,512,320);
-        g.fillStyle='rgba(202,68,54,'+sky.sunset*.24+')';g.fillRect(0,0,512,320);
-        g.restore();tile.light=lighting;
-      }
-      textile=tile;
-    }
-    c.drawImage(textile,-1.36,-1.15,2.72,2.3);
-    c.restore();
+    const [x,y]=spec.anchor;
+    const center=project(place,x,y);
+    const {floor:[,,xx,xy,yx,yy],spread=0}=rooms[place];
+    const w=spec.width;
+    const h=Math.min((4.04-y)*2,Math.max(place==='bedroom'?1.94:1.14,w*textile.height/textile.width));
+    // Use the room's local floor axes so the edge follows the boards and tiles.
+    c.save();c.transform(xx+spread*y,xy,yx+spread*x,yy,center[0],center[1]);
+    c.shadowColor='#3e23094c';c.shadowBlur=3;c.shadowOffsetY=2;
+    c.drawImage(textile,-w/2,-h/2,w,h);c.restore();
   }
 
-  return {width,height,rooms,frames,artNames,baseLight,upstairs,sunlight,project,unproject,stairs,onStairs,links,course,standing,light,lamps,fixtures,clipPassage,foreground,motes,rug,paintRug};
+  return {width,height,rooms,frames,artNames,baseLight,upstairs,sunlight,project,unproject,stairs,onStairs,links,course,standing,light,lamps,fixtures,clipPassage,foreground,motes,paintRug};
 })();

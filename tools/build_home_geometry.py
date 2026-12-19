@@ -15,7 +15,7 @@ for tile, name in enumerate(props):
         raise ValueError(f'Invalid room list for {name}')
     if not 0 < profile.get('rotateLimit', catalog['rotateLimit']) <= 40:
         raise ValueError(f'Invalid rotation range for {name}')
-    if tile >= 12 and profiles[profile['legacy']]['slot'] != profile['slot']:
+    if 'legacy' in profile and profiles[profile['legacy']]['slot'] != profile['slot']:
         raise ValueError(f'Invalid older client projection for {name}')
     if profile['tile'] != tile or profile['slot'] not in ('seat', 'table', 'accent'):
         raise ValueError(f'Invalid furniture atlas entry {name}')
@@ -24,6 +24,9 @@ for tile, name in enumerate(props):
             raise ValueError(f'Invalid seating profile {name}')
         if tile >= 4 and not profile.get('model'):
             raise ValueError(f'No foreground mask tile for {name}')
+    elif name == 'workstation':
+        if profile.get('seatPose') != 'sit' or len(profile['seats']) != 1 or profile['action'] != 'computer':
+            raise ValueError('Invalid desk chair')
     elif profile['seats'] or profile['action'] not in ('light', 'notes', 'water', 'record', 'wardrobe', 'cook',
                                                         'sky', 'fire', 'nest', 'computer'):
         raise ValueError(f'Invalid furniture action for {name}')

@@ -40,10 +40,11 @@ struct NativeGame: UIViewRepresentable {
         "look-xk09", "look-xk10",
         "mary-jane", "pants",
         "pinafore", "plaid", "prop-bakery", "prop-bed", "prop-boat",
-        "prop-catbed", "prop-chaise", "prop-clicker", "prop-desk", "prop-flowershelf",
+        "rug-lily", "rug-moon", "rug-toast",
+        "kitten", "prop-catbed", "prop-chaise", "prop-clicker", "prop-desk", "prop-flowershelf",
         "prop-gramophone", "prop-hearth", "prop-jam", "prop-keycaps", "prop-lily",
         "prop-moon", "prop-nest", "prop-pond", "prop-scope", "prop-sofa",
-        "prop-swans", "prop-swing", "prop-taskchair", "prop-terminal", "prop-turtle",
+        "prop-swing", "prop-taskchair", "prop-terminal",
         "prop-vanity", "prop-writingdesk", "shirt", "sneaker", "sock",
         "teddy", "tuft", "varsity", "xuan-base", "xuan-beanie",
         "xuan-beret", "xuan-bucket", "xuan-rig-body"

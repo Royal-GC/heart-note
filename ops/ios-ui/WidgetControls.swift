@@ -173,7 +173,7 @@ final class WidgetControls: XCTestCase {
         if index == 3 { XCTAssertTrue(item("17:27").waitForExistence(timeout: 9)) }
         if index == 6 { sleep(6); capture("12-map-ready", spring) }
         if first {
-            XCTAssertTrue(item(missingGroup ? "轻点连接小组件" : photoLayout ? "我们的合照" : "3 张新便签").waitForExistence(timeout: 6))
+            XCTAssertTrue(item(missingGroup ? "轻点连接小组件" : photoLayout ? "我们的合照" : "萱萱在阳台").waitForExistence(timeout: 6))
         }
         guard widget.waitForExistence(timeout: 5), widget.isHittable else {
             XCTFail("Missing installed widget " + kind); return
@@ -373,7 +373,7 @@ final class WidgetControls: XCTestCase {
             sleep(3)
             capture("08-linked", app)
             XCUIDevice.shared.press(.home)
-            let received = item("3 张新便签").waitForExistence(timeout: 20)
+            let received = item("萱萱在阳台").waitForExistence(timeout: 20)
             capture("08-feed", spring)
             guard received else { return XCTFail("did not refresh after approval") }
             item("小家门牌").tap()

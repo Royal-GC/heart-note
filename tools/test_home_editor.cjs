@@ -78,20 +78,23 @@ async function run(browser){
   assert.equal(committed.layoutVersions.living,2);
   assert.equal(committed.decor.living.accent[3],true);assert.notEqual(committed.decor.living.table[1],304);
   await room(b,'living');
-  for(const p of [a,b]){await tap(p,'decorate');await p.locator('[data-placed=table]').tap();}
+  for(const p of [a,b]){
+    await tap(p,'decorate');await tap(p,'layout-placed');await p.locator('[data-placed=table]').tap();
+    await tap(p,'layout-extra');await tap(p,'layout-tune');
+  }
   await a.locator('[data-nudge=left]').tap();await b.locator('[data-nudge=right]').tap();
   await tap(a,'save');await a.locator('.house-drawer').waitFor({state:'hidden'});
   await pause(b,500);await tap(b,'save');
   await b.locator('[data-layout-choice=peer]').waitFor();
   await b.screenshot({path:path.join(output,'editor-conflict.png')});
-  await b.locator('[data-layout-choice=peer]').tap();await tap(b,'save');
+  await b.locator('[data-layout-choice=peer]').tap();assert.ok(await b.locator('[data-command=save]').isDisabled());await tap(b,'close');
   assert.equal((await api(a)).decor.living.table[1],committed.decor.living.table[1]-5);
-  await tap(a,'decorate');await a.locator('[data-placed=table]').tap();await pause(a,300);
+  await tap(a,'decorate');await tap(a,'layout-placed');await a.locator('[data-placed=table]').tap();await pause(a,300);
   await drag(14,true);assert.equal(await a.locator('[data-command=undo]').isDisabled(),true,'second touch cancels furniture drag');
   await a.screenshot({path:path.join(output,'editor-pinch.png')});
-  await a.locator('[data-nudge=down]').tap();await tap(a,'close');await a.getByRole('button',{name:'放弃修改'}).tap();
+  await tap(a,'layout-extra');await tap(a,'layout-tune');await a.locator('[data-nudge=down]').tap();await tap(a,'close');await a.getByRole('button',{name:'放弃修改'}).tap();
   await tap(a,'decorate');assert.ok(await a.locator('[data-command=undo]').isDisabled());
-  await tap(a,'catalog');
+  await tap(a,'catalog');await a.locator('[data-slot=accent]').tap();
   const drawer=a.locator('.house-drawer');
   await drawer.evaluate(n=>n.style.maxHeight='185px');
   const bounds=await drawer.boundingBox();const point={x:bounds.x+bounds.width*.6,y:bounds.y+bounds.height*.8};
@@ -102,6 +105,6 @@ async function run(browser){
   assert.deepEqual(errors,[]);
   console.log('PASS: paired touch drag, first-tap merge, continue/keep/discard, undo restore, two-editor conflict, second-finger cancel, drawer scroll.');
 }
-(async()=>{const browser=await chromium.launch({channel:process.platform==='darwin'?'chrome':'chromium',headless:true});
+(async()=>{const browser=await chromium.launch({channel:'chromium',headless:true});
   try{await run(browser);}finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1;});

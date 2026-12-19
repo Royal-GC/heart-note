@@ -846,7 +846,7 @@ class Store:
             raise ApiError(403, "not_paired")
         result = {
             "anniversary": db.execute("SELECT anniversary FROM rooms WHERE id=?", (room,)).fetchone()[0],
-            "cards": granted, **self.home.widget_status(db, room, str(member["role"])),
+            "cards": granted, **self.home.widget_status(db, room, str(member["role"]), cards=granted),
         }
         if not granted:
             # Let an existing anniversary card ask for permission only when

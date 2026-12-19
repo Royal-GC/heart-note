@@ -463,7 +463,8 @@ public abstract class HeartWidgets extends AppWidgetProvider {
         if (tall && location && subtitle.endsWith(" 更新")) subtitle = subtitle.substring(0, subtitle.length() - 3);
         if (narrow) {
             if (anniversary && primary.startsWith("第")) primary = primary.replace(" ", "");
-            if (card == Card.HOME_CARD) primary = primary.replace(" 张", "张");
+            if (compact && card == Card.HOME_CARD && !stamp.isEmpty() && data != null && data.optJSONObject("peerHome") != null)
+                subtitle = stamp + " 更新";
             if (compact && anniversary) subtitle = subtitle.replace(" 起", "");
         }
         view.setTextViewText(R.id.widget_primary, primary);
@@ -507,11 +508,11 @@ public abstract class HeartWidgets extends AppWidgetProvider {
                 }
                 return new String[]{data.has("peerLocation") ? "暂无共享位置" : "位置待更新", "轻点进入位置页"};
             case HOME_CARD:
-                int notes = data.optInt("unreadNotes");
-                boolean kitchen = data.optBoolean("peerCooking");
-                if (notes > 0) return new String[]{notes + " 张新便签", kitchen ? "对方备好了食材" : "回小家看看"};
-                if (kitchen) return new String[]{"厨房等你接力", "回小家看看"};
-                return new String[]{"我们的小家", "回家坐坐"};
+                JSONObject home = data.optJSONObject("peerHome");
+                if (home == null || home.optString("place").isEmpty())
+                    return new String[]{"位置待更新", "轻点回小家"};
+                return new String[]{home.optString("name", "对方") + "在" + home.optString("place"),
+                        home.optString("floor") + " · 轻点回小家"};
             default:
                 throw new AssertionError(card);
         }

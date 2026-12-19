@@ -5,38 +5,25 @@ import {uploadedTexture,copyTexturePixels} from './texture-upload.js';
 // The same orthographic projection is used for meshes, motion, occlusion and
 // picking. Only the resulting small transparent frames enter the 2D room.
 const rad=Math.PI/180, swingY=.703, swingZ=.009;
-const desktop=['writingdesk','terminal','keycaps','clicker'];
+const desktop=['writingdesk','terminal','keycaps','clicker','taskchair'];
 const clip={
   loveseat:'abs(p.x)>.329 && p.z>-.061 && p.y>.21',
   armchair:'abs(p.x)>.289 && p.z>-.075 && p.y>.112',
+  workstation:'p.y>.39 && p.z<-.085',
   bed:'p.z>-.048 && p.y<.47 || p.z>.302',
   daybed:'p.y<.26 && p.z>.135',
   swing:'(abs(p.x)>.302 && p.z>.022) || (abs(p.x)>.197 && p.z>.041 && p.y>.245)',
 };
-function screen(){
+function surfaceTexture(theme,app){
   const cv=document.createElement('canvas');
   cv.width=512;cv.height=288;
   const c=cv.getContext('2d',copyTexturePixels?{willReadFrequently:true}:undefined);
-  const sky=c.createLinearGradient(0,0,0,288);
-  sky.addColorStop(0,'#77cde6');sky.addColorStop(.54,'#ffdcc4');sky.addColorStop(1,'#fad4bc');
-  c.fillStyle=sky;c.fillRect(0,0,512,288);
-  c.fillStyle='#ffffd3';c.beginPath();c.arc(342,107,46,0,2*Math.PI);c.fill();
-  for(const [y,color,height] of [[143,'#9495bb',53],[170,'#417994',55],[199,'#245d70',25]]){
-    c.fillStyle=color;c.beginPath();c.moveTo(0,y);
-    c.bezierCurveTo(133,y-height*2,188,y+height*1.4,330,y-5);
-    c.bezierCurveTo(429,y-height,455,y-height,512,y-height*1.2);
-    c.lineTo(512,288);c.lineTo(0,288);c.fill();
-  }
-  c.fillStyle='#67bbbd';c.fillRect(0,196,512,92);
-  c.fillStyle='#ffedbf';
-  for(let i=0;i<9;i++)c.fillRect(308+i%3*11,198+i*6,60-i*4,3);
-  c.fillStyle='#fff5de';c.beginPath();c.roundRect(156,234,200,43,19);c.fill();
-  for(let i=0;i<5;i++){
-    c.fillStyle=['#df6c75','#254268','#47867f','#f1b048','#9676bc'][i];
-    c.beginPath();c.roundRect(169+i*37,241,28,28,8);c.fill();
-  }
+  window.HeartDesktop.monitor(c,theme,app);
   const texture=new T.CanvasTexture(cv);texture.colorSpace=T.SRGBColorSpace;
-  const mat=new T.MeshBasicMaterial({map:uploadedTexture(cv,texture),toneMapped:false});
+  return uploadedTexture(cv,texture);
+}
+function screen(){
+  const mat=new T.MeshBasicMaterial({map:surfaceTexture('lake','desktop'),toneMapped:false});
   const shape=new T.Shape();
   const w=.40,h=.224,r=.042;
   shape.moveTo(-w+r,-h);shape.lineTo(w-r,-h);shape.quadraticCurveTo(w,-h,w,-h+r);
@@ -72,7 +59,7 @@ function canonical(source){
 }
 
 function assembleDesktop(parts){
-  const [desk,computer,keyboard,mouse]=parts,display=screen();
+  const [desk,computer,keyboard,mouse,chair]=parts,display=screen();
   computer.add(display);
   computer.scale.setScalar(.49);
   keyboard.traverse(m=>{
@@ -92,6 +79,21 @@ function assembleDesktop(parts){
     part.position.set(x-center.x,base-box.min.y,z-center.z);
     desk.add(part);
   }
+  chair.name='desk-chair';
+  chair.rotation.y=Math.PI-.16;
+  chair.scale.setScalar(.774);
+  // Raise the telescopic column and use a low back so arms remain visible.
+  chair.traverse(m=>{
+    if(!m.isMesh)return;
+    const p=m.geometry.attributes.position;
+    for(let i=0;i<p.count;i++){
+      const y=p.getY(i),rise=.119*Math.min(1,Math.max(0,(y-.18)/.22));
+      p.setY(i,y+rise-.42*Math.max(0,y-.51));
+    }
+    m.geometry.computeBoundingBox();m.geometry.computeBoundingSphere();
+  });
+  chair.position.set(-.106,0,.459);
+  desk.add(chair);
   return display;
 }
 function decorate(id,root){
@@ -99,7 +101,9 @@ function decorate(id,root){
   root.traverse(m=>{
     if(!m.isMesh||!clip[id]&&!['gramophone','hearth'].includes(id))return;
     const mat=m.material;
-    mat.customProgramCacheKey=()=> 'home-source-'+id;
+    const chair=m.parent.name==='desk-chair';
+    const mask=id==='workstation'&&!chair?'false':clip[id];
+    mat.customProgramCacheKey=()=> 'home-source-'+id+(chair?'-back':'');
     mat.onBeforeCompile=s=>{
       Object.assign(s.uniforms,{propPhase:phase,propFront:front,propOn:power});
       const header='varying vec3 partAt; uniform float propPhase; uniform bool propFront,propOn;\n';
@@ -129,7 +133,7 @@ function decorate(id,root){
       `);
       s.fragmentShader=header+s.fragmentShader.replace('#include <opaque_fragment>',`
         vec3 p=partAt;
-        ${clip[id]?'if(propFront && !('+clip[id]+'))discard;':''}
+        ${mask?'if(propFront && !('+mask+'))discard;':''}
         ${id==='hearth'?`
         if(p.y<.46 && p.y>.203 && abs(p.x)<.145 && p.z>.028 && p.z<.235){
           if(!propOn)outgoingLight*=vec3(.18,.12,.10);
@@ -189,11 +193,27 @@ function seated(point,theta){
   return [x,swingY+Math.cos(theta)*(y-swingY)+Math.sin(theta)*(z-swingZ),
     swingZ-Math.sin(theta)*(y-swingY)+Math.cos(theta)*(z-swingZ)];
 }
+function rollChair(asset,theta){
+  const {root,points}=asset;
+  // Roll along the curved runners. Solve the height of the lowest mesh
+  // contact, so the runner never passes through the floor as the chair tilts.
+  const s=Math.sin(theta),c=Math.cos(theta);
+  let low=Infinity;
+  for(let i=1;i<points.length;i+=3)low=Math.min(low,c*points[i]-s*points[i+1]);
+  root.rotation.x=theta;
+  root.position.set(0,-low,.46*(theta-s));
+  root.updateMatrix();
+}
 function frameAnchors(asset,project,theta){
   const {id,spec,base}=asset;
   const depth=({loveseat:.111,armchair:.14,bed:-.193,daybed:.028,taskchair:.119,swing:.097})[id]||0;
   const seats=spec.seats.map((uv,i)=>{
+    if(id==='workstation'){
+      const seat=asset.root.getObjectByName('desk-chair');
+      return project.project(...new T.Vector3(0,.621,.06).applyMatrix4(seat.matrix).toArray());
+    }
     const pin=base.pin(uv,depth+(id==='daybed'?(i?.135:-.115):0));
+    if(id==='armchair')return project.project(...new T.Vector3(...pin).applyMatrix4(asset.root.matrix).toArray());
     return project.project(...(id==='swing'?seated(pin,theta):pin));
   });
   const point=(uv,z)=>project.project(...base.pin([uv[0]-.5,1-uv[1]],z));
@@ -232,7 +252,7 @@ export function createFurnishings(renderer,load){
   }
   async function prepare(id,spec){
     const keys=id==='workstation'?desktop:[spec.model];
-    const parts=await Promise.all(keys.map(async key=>canonical(await load('prop-'+key))));
+    const parts=await Promise.all(keys.map(async key=>canonical(await load('prop-'+key,id))));
     const root=parts[0],display=id==='workstation'?assembleDesktop(parts):null;
     const bindings=decorate(id,root);
     root.updateMatrixWorld(true);
@@ -265,10 +285,11 @@ export function createFurnishings(renderer,load){
     if(errors.has(id)&&performance.now()-errors.get(id)>12000)prepared.delete(id);
     asset.used=performance.now();return asset;
   }
-  function take(asset,{angle=0,phase=0,occupied=false,on=false,track=0,pixels=320}){
+  function take(asset,{angle=0,phase=0,occupied=false,on=false,track=0,theme="lake",app="desktop",pixels=320}){
     const {id,spec,base,root,bindings,display,points,angles}=asset;
     if(!angles.has(angle))angles.set(angle,projector(points,spec.view,angle,base));
     const view=angles.get(angle);
+    if(id==='armchair')rollChair(asset,phase);
     const light=(node,x,y,z)=>node.position.copy(view.right).multiplyScalar(x)
       .addScaledVector(view.up,y).addScaledVector(view.view,z);
     light(sun,-3,4,3);light(fill,4,1,3);light(rim,1,3,-4);
@@ -276,7 +297,15 @@ export function createFurnishings(renderer,load){
     camera.position.copy(view.view).multiplyScalar(6);camera.lookAt(0,0,0);camera.updateProjectionMatrix();
     if(renderer.domElement.width!==pixels)renderer.setSize(pixels,pixels,false);
     bindings.phase.value=phase;bindings.power.value=on;
-    if(display)display.visible=on;
+    if(display){
+      display.visible=on;
+      const key=theme+'/'+app+'/'+new Date().getMinutes();
+      if(on&&display.userData.key!==key){
+        display.material.map.dispose();
+        display.material.map=surfaceTexture(theme,app);
+        display.userData.key=key;
+      }
+    }
     if(bindings.label){
       bindings.label.face.material.color.setHex([0xe57a69,0xa892ed,0x72bc9f,0x5886d7,0xe2a354][track]||0xe57a69);
       bindings.label.disc.rotation.y=phase;
@@ -295,7 +324,8 @@ export function createFurnishings(renderer,load){
       cost:pixels*pixels*(front?2:1)};
   }
   function picture(id,spec,options){
-    const key=[id,options.angle,options.phase,options.on,options.track,options.occupied,options.pixels].join('/');
+    const key=[id,options.angle,options.phase,options.on,options.track,options.theme,options.app,
+      id==="workstation"&&options.on?new Date().getMinutes():0,options.occupied,options.pixels].join('/');
     let result=frames.get(key);
     if(result){frames.delete(key);frames.set(key,result);return result;}
     const asset=ready(id,spec).model;

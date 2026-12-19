@@ -44,7 +44,7 @@ private struct HeartTimelineEntry: TimelineEntry {
 
     func device(for destination: HeartWidgetDestination) -> WidgetDevice? {
         if let link = feed.link { return link }
-        if destination == .miss || destination == .location || (destination == .anniversary && snapshot?.coverWaiting == true) {
+        if destination == .home || destination == .miss || destination == .location || (destination == .anniversary && snapshot?.coverWaiting == true) {
             return feed.upgrade
         }
         return nil
@@ -71,8 +71,9 @@ private struct HeartTimeline: TimelineProvider {
         if context.isPreview {
             let example = HeartWidgetSnapshot(anniversary: "2025-05-20", unreadNotes: 1, peerCooking: true,
                 cards: true, lastMissAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(-600)),
-                peerLocation: .init(lat: 0, lon: 0, at: ISO8601DateFormatter().string(from: now)))
-            completion(HeartTimelineEntry(date: now, feed: HeartFeedResult(snapshot: example),
+                peerLocation: .init(lat: 0, lon: 0, at: ISO8601DateFormatter().string(from: now)),
+                peerHome: .init(name: "萱萱", place: "阳台", floor: "二楼"))
+            completion(HeartTimelineEntry(date: now, feed: HeartFeedResult(snapshot: example, fetched: now),
                                           place: WidgetPlace(label: "上次共享的位置")))
         } else {
             Task {
@@ -101,7 +102,7 @@ private struct HeartTimeline: TimelineProvider {
                 }
                 return HeartTimelineEntry(date: date, feed: feed, place: place)
             }
-            let fast = feed.offline || feed.snapshot == nil || destination == .location || destination == .miss
+            let fast = feed.offline || feed.snapshot == nil || destination != .anniversary
             completion(Timeline(entries: entries, policy: .after(min(now.addingTimeInterval(fast ? 900 : 1500), midnight))))
         }
     }
@@ -138,7 +139,7 @@ private extension HeartWidgetDestination {
         case .anniversary: return "记住在一起的每一天。中号和大号会显示你们的合照。"
         case .miss: return "对方上一次发来「想你了」的时刻。"
         case .location: return "查看对方最近分享的位置和时间。中号和大号带地图。"
-        case .home: return "看看家里有没有新便签，或对方是否备好了食材。"
+        case .home: return "看看对方在小家的哪一层、哪个房间。轻点回到小家。"
         }
     }
 
@@ -214,8 +215,15 @@ private struct HeartWidgetView: View {
                 simple(title: format(time, "HH:mm"), detail: relativeDay(time) + " · 对方发来", size: 35)
             } else { simple(title: "等待一颗心", detail: "还没收到「想你了」") }
         case .home:
-            simple(title: snapshot.unreadNotes > 0 ? "\(snapshot.unreadNotes) 张新便签" : "暂无新便签",
-                   detail: snapshot.peerCooking ? "对方备好了食材" : "轻点回小家")
+            if let home = snapshot.peerHome {
+                let stamp = entry.feed.fetched.map {
+                    format($0, ShanghaiDay.calendar.isDate($0, inSameDayAs: entry.date) ? "HH:mm" : "M月d日 HH:mm")
+                }
+                simple(title: "\(home.name)在\(home.place)",
+                       detail: home.floor + (stamp.map { " · \($0) 更新" } ?? " · 轻点回小家"))
+            } else {
+                simple(title: "位置待更新", detail: "轻点回小家")
+            }
         case .location:
             if let point = snapshot.peerLocation, let time = parse(point.at), let place = entry.place {
                 location(place, date: time)

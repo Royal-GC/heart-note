@@ -50,12 +50,18 @@ struct HeartWidgetSnapshot: Codable, Equatable {
         let lon: Double
         let at: String
     }
+    struct Home: Codable, Equatable {
+        let name: String
+        let place: String
+        let floor: String
+    }
     let anniversary: String?
     let unreadNotes: Int
     let peerCooking: Bool
     var cards: Bool?
     var lastMissAt: String?
     var peerLocation: Point?
+    var peerHome: Home?
     var coverWaiting: Bool?
     var coverKey: String?
     var coverJPEG: Data?

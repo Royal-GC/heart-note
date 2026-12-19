@@ -127,8 +127,7 @@
       ],
       "facing": -0.31,
       "rooms": [
-        "living",
-        "bedroom"
+        "living"
       ],
       "view": [
         111,
@@ -182,10 +181,8 @@
       ],
       "rooms": [
         "living",
-        "bedroom",
-        "kitchen",
-        "terrace",
-        "balcony"
+        "balcony",
+        "terrace"
       ],
       "view": [
         117,
@@ -308,8 +305,7 @@
         ]
       ],
       "rooms": [
-        "bedroom",
-        "living"
+        "bedroom"
       ],
       "view": [
         119,
@@ -456,7 +452,6 @@
         ]
       ],
       "rooms": [
-        "living",
         "bedroom"
       ],
       "view": [
@@ -543,8 +538,7 @@
       "tablePoint": null,
       "rooms": [
         "living",
-        "bedroom",
-        "kitchen"
+        "bedroom"
       ],
       "view": [
         98,
@@ -566,97 +560,9 @@
         ]
       ]
     },
-    "plant": {
-      "name": "小龟漫游花园",
-      "tile": 9,
-      "slot": "accent",
-      "action": "water",
-      "foot": [
-        31,
-        26
-      ],
-      "size": 64,
-      "seats": [],
-      "approach": [
-        0,
-        42
-      ],
-      "touch": 8,
-      "anchor": [
-        0.5,
-        1
-      ],
-      "flip": true,
-      "tablePoint": null,
-      "contacts": [
-        [
-          65,
-          293
-        ],
-        [
-          139,
-          318
-        ],
-        [
-          249,
-          289
-        ]
-      ],
-      "rooms": [
-        "living",
-        "balcony",
-        "bedroom",
-        "terrace",
-        "kitchen"
-      ],
-      "view": [
-        115,
-        21,
-        0.956,
-        0.926
-      ],
-      "model": "turtle"
-    },
-    "flowers": {
-      "name": "天鹅情书花器",
-      "tile": 10,
-      "slot": "accent",
-      "action": "water",
-      "foot": [
-        25,
-        24
-      ],
-      "size": 53,
-      "seats": [],
-      "approach": [
-        0,
-        40
-      ],
-      "touch": 8,
-      "anchor": [
-        0.5,
-        1
-      ],
-      "flip": true,
-      "tablePoint": null,
-      "rooms": [
-        "living",
-        "balcony",
-        "bedroom",
-        "terrace",
-        "kitchen"
-      ],
-      "view": [
-        92,
-        12,
-        0.949,
-        0.917
-      ],
-      "model": "swans"
-    },
     "bookcase": {
       "name": "藏信鸟屋书柜",
-      "tile": 11,
+      "tile": 9,
       "slot": "accent",
       "action": "notes",
       "foot": [
@@ -707,7 +613,7 @@
     },
     "swing": {
       "name": "紫藤双人秋千",
-      "tile": 12,
+      "tile": 10,
       "slot": "seat",
       "action": "sit",
       "size": 135,
@@ -767,7 +673,7 @@
     },
     "gramophone": {
       "name": "海棠唱片机",
-      "tile": 13,
+      "tile": 11,
       "slot": "accent",
       "action": "record",
       "size": 75,
@@ -789,8 +695,7 @@
       "tablePoint": null,
       "legacy": "bookcase",
       "rooms": [
-        "living",
-        "bedroom"
+        "living"
       ],
       "view": [
         112,
@@ -802,7 +707,7 @@
     },
     "vanity": {
       "name": "珍珠贝梳妆台",
-      "tile": 14,
+      "tile": 12,
       "slot": "table",
       "action": "wardrobe",
       "size": 82,
@@ -836,7 +741,7 @@
     },
     "jam": {
       "name": "野莓果酱推车",
-      "tile": 15,
+      "tile": 13,
       "slot": "table",
       "action": "cook",
       "size": 70,
@@ -873,7 +778,7 @@
     },
     "flowershelf": {
       "name": "雨靴花阶",
-      "tile": 16,
+      "tile": 14,
       "slot": "accent",
       "action": "water",
       "size": 77,
@@ -893,7 +798,7 @@
       ],
       "flip": true,
       "tablePoint": null,
-      "legacy": "plant",
+      "legacy": "bookcase",
       "rooms": [
         "balcony",
         "terrace"
@@ -908,7 +813,7 @@
     },
     "scope": {
       "name": "流星观星镜",
-      "tile": 17,
+      "tile": 15,
       "slot": "accent",
       "action": "sky",
       "size": 75,
@@ -942,7 +847,7 @@
     },
     "hearth": {
       "name": "栗子暖炉",
-      "tile": 18,
+      "tile": 16,
       "slot": "accent",
       "action": "fire",
       "size": 85,
@@ -977,18 +882,18 @@
     },
     "catbed": {
       "name": "云朵猫窝",
-      "tile": 19,
+      "tile": 17,
       "slot": "accent",
       "action": "nest",
-      "size": 56,
+      "size": 87,
       "foot": [
-        34,
-        29
+        44,
+        37
       ],
       "seats": [],
       "approach": [
         0,
-        47
+        58
       ],
       "touch": 8,
       "anchor": [
@@ -997,7 +902,7 @@
       ],
       "flip": true,
       "tablePoint": null,
-      "legacy": "flowers",
+      "legacy": "lamp",
       "rooms": [
         "living",
         "bedroom"
@@ -1012,7 +917,7 @@
     },
     "taskchair": {
       "name": "归燕转椅",
-      "tile": 20,
+      "tile": 18,
       "slot": "seat",
       "action": "sit",
       "size": 57,
@@ -1053,18 +958,23 @@
     },
     "workstation": {
       "name": "燕尾电脑桌",
-      "tile": 21,
+      "tile": 19,
       "slot": "table",
       "action": "computer",
-      "size": 89,
+      "size": 96,
       "foot": [
-        46,
-        32
+        51,
+        49
       ],
-      "seats": [],
+      "seats": [
+        [
+          -0.17,
+          0.32
+        ]
+      ],
       "approach": [
         0,
-        50
+        71
       ],
       "touch": 8,
       "anchor": [
@@ -1084,9 +994,47 @@
         0.938,
         0.944
       ],
-      "model": "writingdesk"
+      "model": "writingdesk",
+      "seatPose": "sit",
+      "facing": 2.84
     }
   },
   "rotateLimit": 40,
-  "atlasRows": 6
+  "atlasRows": 5,
+  "rugs": {
+    "lily": {
+      "name": "铃兰花庭毯",
+      "rooms": [
+        "living"
+      ],
+      "anchor": [
+        2.02,
+        2.72
+      ],
+      "width": 2.96
+    },
+    "moon": {
+      "name": "星月云绒毯",
+      "rooms": [
+        "bedroom",
+        "living"
+      ],
+      "anchor": [
+        2.02,
+        2.8
+      ],
+      "width": 2.8
+    },
+    "toast": {
+      "name": "莓果烘焙垫",
+      "rooms": [
+        "kitchen"
+      ],
+      "anchor": [
+        2.03,
+        3.11
+      ],
+      "width": 2.75
+    }
+  }
 }

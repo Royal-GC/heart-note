@@ -29,11 +29,7 @@
         1,
         1
       ],
-      "accent": [
-        "flowers",
-        0,
-        2
-      ]
+      "accent": null
     },
     "living": {
       "seat": [
@@ -64,7 +60,7 @@
         0
       ],
       "accent": [
-        "plant",
+        "flowershelf",
         1,
         0
       ]
@@ -134,7 +130,7 @@
     "balcony": "none",
     "terrace": "none"
   },
-  "journal": [],
+  "kitten": null,
   "bouquet": null,
   "relayVersion": 1,
   "mealHistory": [],

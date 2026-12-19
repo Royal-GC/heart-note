@@ -221,15 +221,15 @@ class LittleHomeTests(unittest.TestCase):
         with self.assertRaises(HomeError):
             home.change(self.first, {**flowers, "step": "keep"})
         home.change(self.second, {**flowers, "step": "keep"})
-        history = Store(self.path).home.get(self.first)["journal"]
-        self.assertEqual(history[-1]["by"], "2")
-        self.assertEqual(history[-1]["text"], "收下了床头的花束")
-        self.assertFalse(home.get(self.guest)["journal"])
+        state = Store(self.path).home.get(self.first)
+        self.assertEqual(state["bouquet"]["step"], "keep")
+        self.assertNotIn("journal", state)
+        self.assertIsNone(home.get(self.guest)["bouquet"])
 
     def test_free_placement_survives_legacy_changes_and_restart(self):
         home = self.store.home
-        items = {"seat":["bed",140,146,True], "table":["desk",237,146,False],
-                 "extra0":["bed",80,275,False]}
+        items = {"seat":["loveseat",140,146,True], "table":["coffee",237,146,False],
+                 "extra0":["armchair",80,275,False]}
         action = {"action":"arrange","place":"living","version":0,"pieces":items}
         after = home.change(self.first, action)
         self.assertEqual(after["decor"]["living"], items)
@@ -245,33 +245,25 @@ class LittleHomeTests(unittest.TestCase):
             home.change(self.first, {**action,"version":2,"pieces":{"extra16":["bed",100,100,False]}})
         self.assertEqual(home.get(self.first)["layoutVersions"]["living"], 2)
 
-    def test_journal_hides_decor_edits_without_altering_stored_history(self):
+    def test_legacy_journal_stays_private_and_is_never_extended(self):
         home = self.store.home
-        visible = home.change(self.first, {"action": "water"})["journal"]
         room = self.first["room_id"]
+        self.assertNotIn("journal", home.change(self.first, {"action": "water"}))
+        original = [{"by": "1", "text": "既有记录", "at": "2026-01-02T00:00:00+00:00"}]
         with closing(self.store.connect()) as db, db:
-            row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
-            model = json.loads(row["model"])
-            original = visible + [
-                {"by": "1", "text": text, "place": "living", "at": visible[0]["at"]}
-                for text in ("重新布置了房间", "布置了房间")
-            ]
+            model = json.loads(db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()[0])
+            self.assertNotIn("journal", model)
             model["journal"] = original
             db.execute("UPDATE little_homes SET model=? WHERE room_id=?", (json.dumps(model), room))
 
-        layout = home.get(self.first)["furniture"]["living"]
-        updated = home.change(self.first, {"action": "layout", "place": "living", "version": 0,
-                                           "layout": layout, "flips": {"seat": True}})
-        self.assertEqual(updated["journal"], visible)
-        pieces = {"seat": ["loveseat", 180, 120, True]}
-        updated = home.change(self.second, {"action": "arrange", "place": "living", "version": 1,
-                                            "pieces": pieces})
-        self.assertEqual(updated["journal"], visible)
+        change = {"action": "note", "text": "纸条仍可读", "id": str(uuid4())}
+        self.assertNotIn("journal", home.change(self.second, change, expanded=3))
+        home.change(self.second, {"action": "water"})
         restarted = Store(self.path).home
-        self.assertEqual(restarted.get(self.first)["decor"]["living"], pieces)
-        self.assertEqual(restarted.get(self.first)["journal"], visible)
-        self.assertEqual(restarted.get(self.second)["journal"], visible)
-        self.assertEqual(restarted.get(self.guest)["journal"], [])
+        for member in (self.first, self.second, self.guest):
+            for version in (False, True, 3):
+                self.assertNotIn("journal", restarted.get(member, expanded=version))
+        self.assertEqual(restarted.get(self.first)["notes"][0]["text"], "纸条仍可读")
         with closing(self.store.connect()) as db:
             row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
             self.assertEqual(json.loads(row["model"])["journal"], original)
@@ -326,8 +318,7 @@ class LittleHomeTests(unittest.TestCase):
         self.assertEqual(restarted["frames"], expected)
         self.assertEqual(home.get(self.first)["frames"], expected)
         self.assertEqual(home.get(self.guest)["frames"], dict.fromkeys(expected))
-        self.assertEqual([event["text"] for event in restarted["journal"]],
-                         ["换了客厅相框", "换了卧室相框", "换了花园相框"])
+        self.assertNotIn("journal", restarted)
         legacy_clear = home.change(self.second, {**frame, "photo": None})
         self.assertIsNone(legacy_clear["frame"])
         self.assertEqual(legacy_clear["frames"], {**expected, "living": None})
@@ -349,28 +340,28 @@ class LittleHomeTests(unittest.TestCase):
         home.change(self.first, dict(action="arrange", place="living", version=0,
                                      pieces={"seat": ["loveseat", 95, 110, False]}))
         home.change(self.first, dict(action="walk", place="living", x=5, y=6, pose="sit", seat="seat", version=1))
-        defaults = {"living": "daisy", "bedroom": "none", "kitchen": "none", "balcony": "none", "terrace": "none"}
+        defaults = {"living": "none", "bedroom": "none", "kitchen": "none", "balcony": "none", "terrace": "none"}
         self.assertNotIn("rugs", home.get(self.second))
         before = home.get(self.second, expanded=True)
         self.assertEqual(before["rugs"], defaults)
-        edit = dict(action="rug", place="living", style="daisy", previous="daisy")
+        edit = dict(action="rug", place="living", style="none", previous="none")
         self.assertEqual(home.change(self.second, edit, expanded=True), before)
         with closing(self.store.connect()) as db:
             row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (self.first["room_id"],)).fetchone()
             self.assertNotIn("rugs", json.loads(row["model"]))
-        after = home.change(self.second, dict(edit, style="none"), expanded=True)
-        self.assertEqual(after, {**before, "revision": before["revision"]+1, "rugs": dict(defaults, living="none")})
+        after = home.change(self.second, dict(edit, style="lily"), expanded=True)
+        self.assertEqual(after, {**before, "revision": before["revision"]+1, "rugs": dict(defaults, living="lily")})
         self.assertEqual(home.get(self.first, expanded=True)["rugs"], after["rugs"])
         self.assertEqual(home.get(self.guest, expanded=True)["rugs"], defaults)
-        home.change(self.first, dict(edit, place="terrace", previous="none", style="sage"), expanded=True)
+        home.change(self.first, dict(edit, place="bedroom", previous="none", style="moon"), expanded=True)
         old = home.change(self.second, dict(action="light", place="bedroom", on=True))
         self.assertNotIn("rugs", old)
         self.assertEqual(Store(self.path).home.get(self.first, expanded=True)["rugs"],
-                         dict(defaults, living="none", terrace="sage"))
+                         dict(defaults, living="lily", bedroom="moon"))
 
     def test_concurrent_rug_edits_reject_stale_writes_but_allow_retries(self):
         home = self.store.home
-        edits = [dict(action="rug", place="living", previous="daisy", style=style) for style in ("sage", "indigo")]
+        edits = [dict(action="rug", place="living", previous="none", style=style) for style in ("lily", "moon")]
         with ThreadPoolExecutor(max_workers=2) as workers:
             results = [workers.submit(home.change, member, edit, expanded=True)
                        for member, edit in zip((self.first, self.second), edits)]
@@ -402,7 +393,7 @@ class LittleHomeTests(unittest.TestCase):
             list(workers.map(lambda change: home.change(*change), zip((self.first, self.second), styles)))
         saved = Store(self.path).home.get(self.second)
         self.assertEqual(saved["fixtures"], {"bedroom-living": "sage", "kitchen-living": "cream"})
-        self.assertFalse(saved["journal"])
+        self.assertNotIn("journal", saved)
         self.assertFalse(home.get(self.guest)["fixtures"])
         self.assertEqual(home.change(self.first, styles[0])["revision"], saved["revision"])
         invalid = (
@@ -416,7 +407,7 @@ class LittleHomeTests(unittest.TestCase):
 
     def test_new_terrace_preserves_existing_garden_layout_and_legacy_fixtures(self):
         home = self.store.home
-        old_furniture = {"seat": ["daybed", 216, 146, False]}
+        old_furniture = {"seat": ["armchair", 216, 146, False]}
         home.change(self.first, {"action": "arrange", "place": "balcony", "version": 0, "pieces": old_furniture})
         old_gate = {"action": "fixture", "fixture": "balcony-living", "finish": "cream"}
         home.change(self.second, old_gate)
@@ -429,7 +420,7 @@ class LittleHomeTests(unittest.TestCase):
         self.assertEqual(home.get(self.first, expanded=True)["fixtures"], {"bedroom-terrace": "sage"})
         self.assertEqual(home.get(self.second)["fixtures"], {"balcony-living": "cream"})
 
-        terrace_furniture = {"table": ["dining", 243, 157, False]}
+        terrace_furniture = {"table": ["coffee", 243, 157, False]}
         home.change(self.second, {"action": "arrange", "place": "terrace", "version": 0,
                                   "pieces": terrace_furniture}, expanded=True)
         restarted = Store(self.path).home

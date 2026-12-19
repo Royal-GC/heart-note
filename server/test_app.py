@@ -112,6 +112,8 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request("POST", "/widget/link", token=first, body=device)[0], 200)
         self.assertFalse(read()[1]["cards"])
         self.assertNotIn("peerLocation", read()[1])
+        self.assertNotIn("peerHome", read()[1])
+        self.assertNotIn("peerHome", self.request("GET", "/widget/feed", token=key)[1])
         self.assertNotIn("peerLocation", self.request("GET", "/widget/feed", token=key)[1])
         self.assertEqual(self.request("POST", "/widget/link", token=peer, body={**device, "cards": True})[0], 409)
         self.assertEqual(self.request("POST", "/widget/link", token=first, body={**device, "cards": 1})[0], 400)
@@ -123,6 +125,7 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.request("GET", "/location", token=key)[0], 401)
         data = read()[1]
         self.assertEqual(data, self.request("GET", "/widget/cards", token=first)[1])
+        self.assertEqual(data["peerHome"], {"name": "萱萱", "place": "卧室", "floor": "二楼"})
         self.assertEqual(set(data["peerLocation"]), {"at", "lat", "lon"})
         self.assertEqual(data["peerLocation"]["lat"], 30.232)
         self.assertEqual(data["peerLocation"]["lon"], 120.161)
@@ -133,6 +136,37 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(read()[1]["peerLocation"])
         self.request("POST", "/widget/unlink", token=first, body=device)
         self.assertEqual(read()[0], 401)
+
+    def test_home_card_only_shows_the_other_resident_in_the_shared_house(self):
+        first, second, _ = self.create_pair()
+        outsider, _, _ = self.create_pair()
+        key = "hw1_" + "b" * 64
+        self.request("POST", "/widget/link", token=first, body={"device": token_hash(key), "cards": True})
+
+        def snapshot(who):
+            return self.request("GET", "/widget/cards", token=who)[1]["peerHome"]
+
+        original = snapshot(outsider)
+        self.assertEqual(snapshot(second), {"name": "超超", "place": "客厅", "floor": "一楼"})
+        self.assertEqual(self.request("POST", "/home?scene=3", token=second,
+                                      body={"action": "resident", "platform": "ios"})[0], 200)
+        for room, gate, place, floor in (
+                ("terrace", None, "阳台", "二楼"),
+                ("bedroom", "bedroom-terrace", "阳台门口", "二楼"),
+                ("bedroom", "bedroom-living", "楼梯上", "一楼 ↔ 二楼"),
+                ("living", None, "客厅", "一楼"),
+                ("kitchen", None, "厨房", "一楼"),
+                ("balcony", None, "后花园", "一楼")):
+            action = {"action": "walk", "place": room, "pose": "idle", "x": 9, "y": 10}
+            if gate:
+                action["passage"] = {"gate": gate, "offset": 500}
+            self.assertEqual(self.request("POST", "/home?scene=3", token=second, body=action)[0], 200)
+            expected = {"name": "超超", "place": place, "floor": floor}
+            self.assertEqual(snapshot(first), expected)
+            self.assertEqual(self.request("GET", "/widget/feed/cards", token=key)[1]["peerHome"], expected)
+            self.assertEqual(snapshot(second), {"name": "萱萱", "place": "客厅", "floor": "一楼"})
+            self.assertEqual(snapshot(outsider), original)
+        self.assertIsNone(self.request("GET", "/widget/cards", token=first)[1]["peerLocation"])
 
     def test_miss_card_distinguishes_automatic_expiry_and_manual_recall(self):
         mine, peer, _ = self.create_pair()

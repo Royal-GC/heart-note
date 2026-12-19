@@ -94,9 +94,8 @@ async function check(browser){
     await go('terrace');
     await a.waitForFunction(()=>window.pos?.pose==='up');
     await wait(540);
-    const avatar=await a.evaluate(()=>pos);
-    await a.touchscreen.tap(avatar.x,avatar.y);
-    const step=await still('02-tap-resident-on-stairs');
+    await tap('stop');
+    const step=await still('02-stop-on-stairs');
     assert.equal(step.actors['1'].passage?.gate,'bedroom-living');
     const oldStep=await a.evaluate(()=>[passage.x,passage.y]);
     await open();
@@ -123,7 +122,7 @@ async function check(browser){
     await go('balcony');await arrived('balcony');await wait(660);
     // Delay the walk acknowledgement so a stop has to supersede it.
     let slow=true;
-    await a.route('**/api/home?scene=3',async route=>{
+    await a.route('**/api/home?scene=3*',async route=>{
       if(slow&&route.request().method()==='POST'&&route.request().postDataJSON().action==='walk'){
         slow=false;const r=await route.fetch();await wait(580);return route.fulfill({response:r});
       }

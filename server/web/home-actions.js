@@ -27,7 +27,7 @@ window.HeartActions=(()=>{
     const [dx,dy]=nav.approach(id,flip,piece.angle,lane*100);
     return [x+dx/100,y+dy/100];
   }
-  function trail(path,place,at,face,reduced,prior){
+  function trail(path,place,at,face,reduced,prior,lastTrail){
     const scene=window.HeartScenes;
     const leaving=!reduced && prior?.room===place && prior.seat && prior.contact>0
       ?{piece:prior.seat,contact:prior.contact,pose:prior.pose}:null;
@@ -41,8 +41,14 @@ window.HeartActions=(()=>{
     });
     const stride=scene.rooms[place].size*.345;
     const cruise=distance/stride*195, ease=Math.min(146,cruise*.45);
-    const end=start+(reduced?0:cruise+ease);
-    return {corners,start,end,face,distance,stride,leaving,at,ease};
+    // Replan from the foot that was actually bearing weight. An in-flight
+    // destination change must not restart both feet at rest on every tap.
+    const live=!reduced&&!leaving&&lastTrail?.place===place?sample(lastTrail,at):null;
+    const same=live?.moving&&live.point.every((v,i)=>Math.abs(v-corners[0].point[i])<.034);
+    const speed=same?live.speed:0,phase=same?live.phase:0;
+    const rise=ease*(1-speed),loss=.5*rise*(1-speed);
+    const end=start+(reduced?0:cruise+loss+.5*ease);
+    return {corners,start,end,face,distance,stride,leaving,at,ease,place,cruise,speed,phase,rise,loss};
   }
   function sample(trail,now){
     const {corners,start,end,face,distance,stride,leaving,at,ease}=trail;
@@ -54,9 +60,9 @@ window.HeartActions=(()=>{
     // Integrate linear acceleration, constant speed and braking. Both foot
     // cadence and the root follow this arc length, including diagonal turns.
     const elapsed=Math.max(0,now-start),remaining=end-now;
-    const s=elapsed<ease?elapsed*elapsed/(2*ease):
-      remaining<ease?end-start-ease-remaining*remaining/(2*ease):elapsed-ease*.5;
-    const along=Math.min(distance,s*distance/(end-start-ease));
+    const s=elapsed<trail.rise?elapsed*trail.speed+elapsed*elapsed/(2*ease):
+      remaining<ease?trail.cruise-remaining*remaining/(2*ease):elapsed-trail.loss;
+    const along=Math.min(distance,s*distance/trail.cruise);
     let i=1;
     while(i<corners.length-1 && corners[i].distance<=along)i++;
     const a=corners[i-1],b=corners[i],t=limit((along-a.distance)/Math.max(.00001,b.distance-a.distance));
@@ -64,8 +70,9 @@ window.HeartActions=(()=>{
     let yaw=b.yaw;
     if(i>1)yaw=angle(a.yaw,yaw,.5+.5*ramp(0,.42,t));
     if(i+1<corners.length)yaw=angle(yaw,corners[i+1].yaw,.5*ramp(.58,1,t));
-    const pace=ramp(0,ease,Math.min(elapsed,remaining));
-    return {point,face:Math.sin(yaw)<0?-1:1,moving:true,phase:along*Math.PI/stride,yaw,pace};
+    const speed=limit(Math.min(trail.speed+elapsed/ease,remaining/ease));
+    return {point,face:Math.sin(yaw)<0?-1:1,moving:true,phase:trail.phase+along*Math.PI/stride,
+      yaw,pace:smooth(speed),speed};
   }
   function contact(trail,pos,seat,now,quiet){
     if(!seat)return 0;

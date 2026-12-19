@@ -88,7 +88,7 @@ struct WidgetHealth: View {
                     Text("小组件最近读取数据 · \(read.formatted(date: .abbreviated, time: .shortened))")
                 }
                 Divider()
-                Text("在主屏幕长按空白处，点「编辑」或「＋」→「添加小组件」，搜索「心上铃」。左右滑动可选纪念日、想你了、对方位置和小家门牌。纪念日中号和大号可放合照，位置大卡显示地图。")
+                Text("在主屏幕长按空白处，点「编辑」或「＋」→「添加小组件」，搜索「心上铃」。左右滑动可选纪念日、想你了、对方位置和小家门牌。纪念日中号和大号可放合照，位置大卡显示地图，小家门牌显示对方在小家中的位置。")
                 if installed?.isEmpty != false {
                     Text("搜不到？本页只能检查包内容和已添加的组件。请让签名方确认扩展也有匹配的签名和描述文件，保留原应用和配对。")
                 }
@@ -100,7 +100,7 @@ struct WidgetHealth: View {
         .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(Color(red: 0.93, green: 0.86, blue: 0.85)) }
         .alert(item: $pending) { device in
             Alert(title: Text("连接小组件 " + device.number + "？"),
-                  message: Text("请核对桌面上的编号。仅在刚点过自己手机上相同编号的组件时确认。确认后，这台设备可在桌面显示你们的纪念日与合照、对方最近一次“想你了”的时间、已共享的大致位置和小家摘要。"),
+                  message: Text("请核对桌面上的编号。仅在刚点过自己手机上相同编号的组件时确认。确认后，这台设备可在桌面显示你们的纪念日与合照、对方最近一次“想你了”的时间、已共享的大致位置和对方在小家中的位置。"),
                   primaryButton: .default(Text("确认连接")) { change("link", device.id) },
                   secondaryButton: .cancel(Text("取消")))
         }

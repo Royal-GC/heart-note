@@ -7,6 +7,10 @@ home-actions.js
 home-records.js
 home-wardrobe.js
 home-scenes.js
+home-kitten.js
+home-desktop.js
+home-bakery.js
+home-layout.js
 home-portrait.js
 home-residents.js
 home-manor.webp
@@ -67,6 +71,10 @@ home-plaid.glb
 home-prop-bakery.glb
 home-prop-bed.glb
 home-prop-boat.glb
+home-kitten.glb
+home-rug-lily.glb
+home-rug-moon.glb
+home-rug-toast.glb
 home-prop-catbed.glb
 home-prop-chaise.glb
 home-prop-clicker.glb
@@ -82,11 +90,9 @@ home-prop-nest.glb
 home-prop-pond.glb
 home-prop-scope.glb
 home-prop-sofa.glb
-home-prop-swans.glb
 home-prop-swing.glb
 home-prop-taskchair.glb
 home-prop-terminal.glb
-home-prop-turtle.glb
 home-prop-vanity.glb
 home-prop-writingdesk.glb
 home-shirt.glb

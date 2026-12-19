@@ -7,6 +7,7 @@ import {storySheets} from './story-features.js';
 import {copyTexturePixels,uploadedTexture} from './texture-upload.js';
 import {applyFace} from './face-ink.js';
 import {applyHair} from './hair-ink.js';
+import {kittenRenderer} from './kitten.js';
 import {createFurnishings} from './furnishings.js';
 import {patternFor,tailor} from './couture.js';
 import {styleHair} from './hairstyles.js';
@@ -83,13 +84,13 @@ function trimLooks(){
     }),()=>{});
   }
 }
-function get(name){
-  if(name.startsWith('look-')&&assets.has(name)){
-    const recent=assets.get(name);
-    assets.delete(name);assets.set(name,recent);
+function get(name,token=name){
+  if(name.startsWith('look-')&&assets.has(token)){
+    const recent=assets.get(token);
+    assets.delete(token);assets.set(token,recent);
     return recent;
   }
-  if(!assets.has(name))assets.set(name,queue(async()=>{
+  if(!assets.has(token))assets.set(token,queue(async()=>{
     let data;
     for(let n=0;n<2;n++){
       try{data=await read(name);break;}catch(err){if(n)throw err;}
@@ -100,7 +101,7 @@ function get(name){
       if(!mesh.isMesh)return;
       const m=mesh.material;
       mesh.frustumCulled=false;
-      if(name.startsWith('look-')||name.startsWith('prop-')){
+      if(name.startsWith('look-')||name.startsWith('prop-')||name.startsWith('rug-')||name==='kitten'){
         m.side=THREE.DoubleSide;m.roughness=.91;m.metalness=m.metalnessMap?.37:.01;
         if(m.map)m.map.anisotropy=4;
         if(name.startsWith('look-')){
@@ -113,8 +114,8 @@ function get(name){
       m.dispose();
     });
     return scene;
-  }).catch(e=>{assets.delete(name);throw e;}));
-  return assets.get(name);
+  }).catch(e=>{assets.delete(token);throw e;}));
+  return assets.get(token);
 }
 
 const features = {
@@ -199,10 +200,11 @@ function init(){
   surface.className='home-webgl';
   engine=new THREE.WebGLRenderer({canvas:surface,alpha:true,antialias:true,powerPreference:'low-power'});
   engine.setClearColor(0,0);
-  props=createFurnishings(engine,async name=>{
-    const source=await get(name);
+  props=createFurnishings(engine,async (name,owner)=>{
+    const token=owner+'/'+name;
+    const source=await get(name,token);
     // Prop templates are owned and released by the furniture cache.
-    assets.delete(name);return source;
+    assets.delete(token);return source;
   });
   scene=new THREE.Scene();
   sun=new THREE.DirectionalLight(0xfff4e4,1.11);
@@ -375,7 +377,7 @@ function paint(ctx,slot,x,y,height,opts={}){
   const sit=opts.sit??Number(pose==='sit'),lie=opts.lie??Number(pose==='sleep');
   const moving=[sit,lie,opts.fold,opts.heart,opts.reply,opts.pace,opts.gaze,opts.reach,opts.swing].map(v=>Math.round((v||0)*100));
   const key=[pose,Math.round(yaw/step),Math.round(phase*18),Math.round(lean*100),Math.round(now/296),
-      now>0&&now%4700<124,bucket,moon,warmth,opts.hand,...moving].join('/');
+      now>0&&now%4700<124,bucket,moon,warmth,opts.hand,opts.typing?Math.floor(now/84):0,...moving].join('/');
   const output=record.canvas;
   const nominal=role.id==='chao'?.834:.786;
   // The crop and view elevation follow the same continuous joint blend as
@@ -418,7 +420,48 @@ function paint(ctx,slot,x,y,height,opts={}){
   ctx.drawImage(output,x-side/2,y-side*(.5+center/1.16),side,side);
   return true;
 }
-window.HomeResidents={ensure,drop,paint,
+let kittenJob,drawKitten;
+function prepareKitten(){
+  init();
+  if(!kittenJob){
+    kittenJob=get('kitten').then(model=>{
+      drawKitten=kittenRenderer(engine,model);
+      return true;
+    }).catch(e=>{kittenJob=null;throw e;});
+  }
+  return kittenJob;
+}
+// Render the bound edge and pile from the actual rug mesh. A static textile
+// can be reused under the household's lighting without keeping a GPU texture.
+const rugDrawings=new Map();
+function prepareRug(id){
+  const spec=window.HeartGeometry.rugs[id];
+  if(!spec)return Promise.reject(Error('Unknown rug'));
+  if(rugDrawings.has(id))return rugDrawings.get(id);
+  init();
+  const key='rug-'+id;
+  const job=get(key).then(model=>{
+    if(unavailable)throw Error('Renderer unavailable');
+    const stage=new THREE.Scene();
+    const sun=new THREE.DirectionalLight(0xfffbf1,1.67);
+    sun.position.set(-2,4,1.5);
+    stage.add(model,sun,new THREE.HemisphereLight(0xfffdf7,0xd3d1c3,2.04));
+    const lens=new THREE.OrthographicCamera(-.51,.51,.51,-.51,.02,8);
+    lens.position.set(0,3,.23);lens.up.set(0,0,-1);lens.lookAt(0,.008,0);
+    const px=768,canvas=document.createElement('canvas');
+    canvas.width=px;canvas.height=Math.ceil(px*(new THREE.Box3().setFromObject(model).getSize(new THREE.Vector3()).z+.02));
+    engine.setSize(px,px,false);engine.render(stage,lens);
+    canvas.getContext('2d').drawImage(surface,0,Math.floor((px-canvas.height)/2),px,canvas.height,0,0,px,canvas.height);
+    assets.delete(key);
+    model.traverse(n=>{
+      if(n.isMesh){n.material.map?.dispose();n.material.map?.image?.close?.();n.material.dispose();n.geometry.dispose();}
+    });
+    return canvas;
+  }).catch(error=>{rugDrawings.delete(id);throw error;});
+  rugDrawings.set(id,job);return job;
+}
+window.HomeResidents={ensure,drop,paint,prepareKitten,prepareRug,
+  kitten:params=>!unavailable&&drawKitten?drawKitten(params):null,
   prop(id,options){init();return unavailable?null:props.picture(id,window.HeartGeometry.pieces[id],options);},
   prepareProp(id){init();return props.prepare(id,window.HeartGeometry.pieces[id]);},
   propStats:()=>props?.status(),

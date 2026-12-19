@@ -22,8 +22,18 @@
     .map(([slot,name])=>[slot,{name,items:furnitureIds.filter(id=>catalog[id].slot===slot).map(id=>[id,catalog[id].name])}]));
   const styles = ['雾蓝毛衣','杏桃背带裙','奶油渔夫帽','丁香毛衣','杏色毛衣','丁香贝雷帽'];
   const wardrobe=window.HomeWardrobe;
-  const rugNames={daisy:'雏菊',indigo:'靛蓝',sage:'青格',none:'不铺'};
-  let rugChoice=null;
+  const rugCatalog=window.HeartGeometry.rugs;
+  const validRug=(id,place)=>id==='none'||rugCatalog[id]?.rooms.includes(place);
+  const roomRug=place=>validRug(model.rugs?.[place],place)?model.rugs[place]:'none';
+  function previewRug(button,id){
+    const image=el('canvas');image.width=240;image.height=128;button.append(image);
+    wardrobe.load().then(x=>x.prepareRug(id)).then(texture=>{
+      if(!image.isConnected)return;
+      const scale=Math.min(234/texture.width,122/texture.height);
+      const w=texture.width*scale,h=texture.height*scale;
+      image.getContext('2d').drawImage(texture,(240-w)/2,(128-h)/2,w,h);
+    }).catch(()=>{image.hidden=true;});
+  }
   const fixtureFinishes={oak:'暖橡木',cream:'奶油白',sage:'鼠尾草绿'};
   const fixtureKey=(from,to)=>[from,to].sort().join('-');
   const standalone = document.documentElement.hasAttribute('data-heart-home-standalone');
@@ -131,7 +141,8 @@
 
   let timer=0, poll=null, writing=false, intent=0;
   let motion=null, motionFlight=null, arrivalTimer=0, floorMark=null, actionEffect=null;
-  let travel=null;
+  let travel=null,stepWrite=null;
+  const busyWithAction=()=>writing && !stepWrite;
   let draft=null, wardrobeDraft=null, wardrobeTab='top';
   let noteText='', reply=null, noteKey='', olderNotes=[], moreNotes=false;
   let gallery=[], galleryNext=null, galleryBusy=false, galleryError='', galleryChoosing=false;
@@ -234,11 +245,18 @@
     return role===model.boyRole?'超超':'萱萱';
   }
 
+  function partnerPosition(){
+    const other=peer(),gate=model.actors?.[other]?.passage?.gate;
+    const passage={'bedroom-living':'楼梯上','bedroom-terrace':'阳台门口',
+      'balcony-kitchen':'花园门口','kitchen-living':'厨房门口'};
+    return memberName(other)+'在'+(passage[gate]||places[model.positions[other]]?.name||'小家');
+  }
   const pieceSize=id=>catalog[id].size;
   const category=id=>catalog[id]?.slot;
   function furnishings(place,state=model){
-    if(state?.decor?.[place])return state.decor[place];
-    return Object.fromEntries(Object.entries(state?.furniture[place]||{}).filter(([,v])=>v).map(([key,[id,x,y]])=>
+    if(state?.decor?.[place])return Object.fromEntries(
+      Object.entries(state.decor[place]).filter(([,row])=>row&&catalog[row[0]]));
+    return Object.fromEntries(Object.entries(state?.furniture[place]||{}).filter(([,v])=>v&&catalog[v[0]]).map(([key,[id,x,y]])=>
       [key,[id,78+x*113,82+y*102,!!state.flips?.[place]?.[key]]]));
   }
   function pieces(place,state=model,preview=true){
@@ -251,6 +269,21 @@
   const cloneLayout=items=>Object.fromEntries(Object.entries(items).map(([key,item])=>[key,[...item]]));
   const sameItem=(a,b)=>a===b || !!(a && b && a[0]===b[0] && a[1]===b[1] && a[2]===b[2] && a[3]===b[3] && (a[4]||0)===(b[4]||0));
   const sameFootprint=sameItem;
+  const layoutUI=window.HeartLayout.create({el,command,addButton,thumb,catalog,categories,atlasRows,turnControl,placedRug:previewRug});
+  const allowedPiece=(id,room)=>catalog[id]?.rooms.includes(room);
+  function choiceOrNone(id,place){return validRug(id,place)?id:'none';}
+  const piecePages=new Set(['piece','extra','rotate','tune','replace']);
+  function layoutPage(page){
+    if(!draft)return;
+    if(piecePages.has(page)&&!draft.items[selected])page='home';
+    if(page==='rugs'&&!layoutUI.rugs(currentRoom).length)page='home';
+    if(!piecePages.has(page))selectPiece('');
+    if(page==='add'){
+      const shelves=layoutUI.shelves(currentRoom);
+      if(!shelves.some(([id])=>id===slot))slot=shelves[0]?.[0]||'seat';
+    }
+    draft.page=page;turningPiece=null;
+  }
   const furnitureName=id=>catalog[id].name;
   const doorClearance=.34;
   function roomExits(place) {
@@ -261,12 +294,13 @@
   }
   function makeDraft(){
     const base=cloneLayout(furnishings(currentRoom));
+    const rug=roomRug(currentRoom);
     return {place:currentRoom,base,items:cloneLayout(base),version:model.layoutVersions?.[currentRoom]||0,
-      catalog:false,adding:false,history:[],conflicts:{}};
+      page:'home',rug:{style:rug,previous:rug},history:[],conflicts:{}};
   }
   function placementProblem(key,item) {
     const spec=catalog[item[0]];
-    if(!spec?.rooms.includes(draft.place)&&draft.base[key]?.[0]!==item[0])return errors.house_geometry_room;
+    if(!spec?.rooms.includes(draft.place))return errors.house_geometry_room;
     if(Math.abs(item[4]||0)>turnLimit(item[0]))return errors.house_geometry_angle;
     if(item[1]<22 || item[2]<22 || item[1]>378 || item[2]>378)return '家具得摆在地板以内。';
     const original=nav.layoutIssues(draft.place,draft.base);
@@ -306,7 +340,7 @@
     return mapped[role];
   }
   function makeTrail(path,now,face=1,place=currentRoom,role=model.role){
-    return actions.trail(path,place,now,face,reduced.matches,occupants.get(role));
+    return actions.trail(path,place,now,face,reduced.matches,occupants.get(role),trails[role]);
   }
   function sample(role,now) {
     return trails[role]?actions.sample(trails[role],now):{point:anchor(role),moving:false,face:1};
@@ -346,11 +380,37 @@
     const y=confine(scenes.height*scale,h,y0+dy);
     return {...scene,w,h,x,y,scale,panX:x-x0,panY:y-y0};
   }
+  // Reserve the visible area above a game or activity sheet for the actual
+  // furniture and the seated player. Keep the room's pan/zoom on return.
+  let activityFocus=null;
+  function focusActivity(){
+    let next=null;
+    if(!overview && model && panel==='kitten'){
+      next=kitten.focus(currentRoom);
+    }else if(!overview && model && (panel==='computer'||panel==='cook'&&kitchenMode==='bake')){
+      const desk=panel==='computer';
+      const key=desk?deviceTarget?.slot:ovenKey;
+      const item=pieces(currentRoom,model,false).find(p=>p.key===key&&p.id===(desk?'workstation':'range'));
+      if(item&&(!desk||model.actors?.[model.role]?.seat===key)){
+        const size=pieceSize(item.id)*sceneSpriteScale(null,currentRoom,item.y);
+        next=[...scenes.project(currentRoom,item.x,item.y),size,size*.44];
+      }
+    }
+    if(!next&&!activityFocus)return;
+    if(next&&activityFocus&&next.every((v,i)=>v===activityFocus[i]))return;
+    if(next&&!activityFocus){
+      editingCamera={zoom,panX,panY};zoom=1;panX=panY=0;
+    }else if(!next&&editingCamera){
+      ({zoom,panX,panY}=editingCamera);editingCamera=null;
+    }
+    activityFocus=next;
+    transition=camera&&!reduced.matches?{from:camera,start:performance.now(),duration:350}:null;
+  }
   function cameraTarget(w,h,scene=desiredScene()){
     const [mx,my]=rooms[scene.place].focus,whole=scene.mode==='overview';
     const {width,height}=scenes;
     const cover=Math.max((w+4)/width,(h+4)/height);
-    const edit=panel==='decorate'||panel==='rugs';
+    const edit=panel==='decorate';
     const compact=h<565;
     const pair=focusSpan>0 && (focusSpan+146)*cover<=w;
     const viewWidth=Math.max(rooms[scene.place].view,pair?focusSpan+142:0);
@@ -370,13 +430,25 @@
       const maxY=feetY-rooms[scene.place].size*1.15+(h*.5-top)/base;
       cy=clamp(cy,minY,Math.max(minY,maxY));
     }
+    if(activityFocus&&!whole){
+      const [x,y,size,lift]=activityFocus;
+      const offset=canvas.getBoundingClientRect().top;
+      const top=heading.getBoundingClientRect().bottom-offset+8;
+      const bottom=controls.getBoundingClientRect().top-offset-10;
+      const scale=Math.max(cover,Math.min(w*.81/size,(bottom-top)*.91/size,2.36))*zoom;
+      return frameScene(scene,w,h,scale,x,y-lift+(h-top-bottom)*.5/scale,panX,panY);
+    }
     if(edit){
-      const available=drawer.getBoundingClientRect().top-canvas.getBoundingClientRect().top;
+      const available=controls.getBoundingClientRect().top-canvas.getBoundingClientRect().top;
       const [ox,oy,xx,xy,yx,yy]=rooms[scene.place].floor;
       const targetWidth=Math.abs(xx*4)+16*(rooms[scene.place].spread||0)+68;
       base=Math.max(cover,Math.min(w/targetWidth,Math.max(260,available-62)/(4*yy+174)));
       cx=scenes.project(scene.place,2,2)[0];cy=oy+yy*2-24+(h-available-46)/2/base;
-      cy=Math.max(cy,oy+yy*4-(available-h/2-7)/base);
+      // Reserve the floor above the sheet, including in rooms near the bottom of the panorama.
+      const floorBottom=oy+yy*4;
+      const required=(h-available+17)/Math.max(1,height-floorBottom);
+      base=Math.max(base,required);
+      cy=Math.max(cy,floorBottom-(available-h/2-15)/base);
     }
     const result=frameScene(scene,w,h,base*zoom,cx,cy,panX,panY);
     panX=result.panX;panY=result.panY;
@@ -401,7 +473,11 @@
     hits.push({id,x,y,w,h,point,slot,place:currentRoom});
   }
   function panoramaRoom(event){
-    const {sx,sy}=worldPoint(event);
+    return roomAt(worldPoint(event));
+  }
+  function roomAt({sx,sy}){
+    if(scenes.onStairs(sx,sy)&&travel?.crossing?.course.stairs)
+      return sy<entryFor(model.role,performance.now()).y?'bedroom':'living';
     if(scenes.onStairs(sx,sy))return ['bedroom','terrace'].includes(currentRoom)?'living':'bedroom';
     return roomOrder.find(id=>{
       const [a,b,c,d]=rooms[id].bounds;
@@ -493,8 +569,6 @@
       if(id==='water'){
         ctx.fillStyle=i%2?'#b0e0ee':'#75adc9';
         ctx.beginPath();ctx.ellipse(px,py,1.4,2.8,dx*.03,0,Math.PI*2);ctx.fill();
-      } else if(id==='pet'){
-        drawHeart(px,py,i%2?2.1:2.9);
       } else {
         ctx.fillStyle=i%2?'#fff6ce':'#ffe391';
         ctx.beginPath();ctx.arc(px,py,1.4,0,Math.PI*2);ctx.fill();
@@ -533,6 +607,10 @@
   }
   let clockDelta=0;
   const sharedTime=()=>Date.now()+clockDelta;
+  const bakery=window.HeartBakery.create({el,addButton,clock:sharedTime,memberName});
+  let kitchenMode='dinner',ovenKey='';
+  const desktop=window.HeartDesktop.create({el,addButton,command});
+  const kitten=window.HeartKitten.create({pieces,el,addButton,clock:sharedTime,reduced});
   // The 3D engine shares one WebGL context with the characters. Static pieces
   // at their original view stay on the atlas until a new view is requested.
   function posePiece(place,piece,now){
@@ -540,17 +618,20 @@
     const device=model?.devices?.[place]?.[key];
     const on=device?.item===id && device.on,track=device?.track||0;
     const special=['workstation','gramophone','hearth'].includes(id);
-    const swinging=id==='swing'&&occupied;
+    const rocking=id==='armchair'&&occupied&&device?.on!==false;
+    const swinging=id==='swing'&&occupied || rocking;
     const timed=!reduced.matches&&draft?.place!==place;
-    if(!angle&&!special&&!swinging)return false;
+    if(!angle&&!special&&!swinging&&!(id==='armchair'&&occupied))return false;
     let phase=0,moving=false,pixels=id==='swing'?342:320;
     if(timed&&swinging){
       const start=model.swings?.[place]?.[key];
       if(start){
-        const time=Math.max(0,(sharedTime()-start)/1000);
+        const rockingStart=rocking&&device?.on?Math.max(start,device.at):start;
+        const time=Math.max(0,(sharedTime()-rockingStart)/1000);
         // Both seats share the same pivot and phase, including on a late join.
         const t=Math.max(0,time-.48);
-        phase=.022*Math.round(13*Math.sin(t*2*Math.PI/2.68)*actions.ramp(0,1.08,t));
+        phase=rocking?.012*Math.round(12*Math.sin(t*2*Math.PI/2.9)*actions.ramp(0,1.1,t)):
+          .022*Math.round(13*Math.sin(t*2*Math.PI/2.68)*actions.ramp(0,1.08,t));
         moving=true;
       }
     }else if(timed&&on&&id==='gramophone'){
@@ -560,8 +641,9 @@
       pixels=234;phase=Math.round(3*(.67*Math.sin(now/231)+.33*Math.sin(now/93)))/3;
       moving=true;
     }
-    const view=window.HomeResidents?.prop?.(id,{angle:flip?-angle:angle,phase,on:!!on,track,pixels,occupied:!!occupied});
-    if(view){piece.view=view;piece.rock=swinging?phase:0;}
+    const view=window.HomeResidents?.prop?.(id,{angle:flip?-angle:angle,phase,on:!!on,track,pixels,occupied:!!occupied,
+      theme:device?.theme,app:occupied?device?.app:'desktop'});
+    if(view){piece.view=view;piece.rock=rocking?-phase:swinging?phase:0;}
     return moving;
   }
   function sameSilhouette(hit,x,y){
@@ -586,20 +668,18 @@
     const local=(x,y,z=0)=>floorPixel(place,x,y,z);
     const detailed=!overview&&currentRoom===place;
     if(model.rugs){
-      const [,,xx,xy,yx,yy]=rooms[place].floor;
-      const style=panel==='rugs' && place===currentRoom?rugChoice.style:model.rugs[place];
-      const spread=rooms[place].spread||0;
-      scenes.paintRug(ctx,style,local(2,2.38),[xx+spread*2.38,xy],[yx+spread*2,yy],
-        place==='balcony'||place==='terrace'?sky:null);
+      const style=draft?.place===place?draft.rug.style:roomRug(place);
+      if(style!=='none')scenes.paintRug(ctx,place,style);
     }
     drawPhotoFrame(place,detailed);
     if(detailed){wallObject(place);drawPlacement(place);}
     let moving=drawFloorMark(place,now);
     const objects=pieces(place).map(p=>({...p,type:'piece',depth:local(p.x,p.y)[1]}));
-    const seats=objects.filter(p=>p.slot==='seat');
+    const chosen=draft?.place===place&&objects.find(p=>p.key===selected);
+    const seats=objects.filter(p=>catalog[p.id].seats.length);
     if(seats.length && !seatFronts.src)seatFronts.src='home-seat-fronts.webp';
-    const cookSpot=place==='kitchen' && (objects.find(p=>p.id==='range') || objects.find(p=>p.slot==='table'));
-    if(model) for(const [role,roomId] of Object.entries(model.positions)) {
+    const cookSpot=place==='kitchen' && (objects.find(p=>p.id==='dining') || objects.find(p=>p.id==='range') || objects.find(p=>p.slot==='table'));
+    if(model&&!draft) for(const [role,roomId] of Object.entries(model.positions)) {
       if(roomId!==place || (role!==model.role && !model.paired) || entryFor(role,now))continue;
       const pos=sample(role,now), [x,y]=pos.point;
       const actor=motion?.role===role && motion.room===place?
@@ -609,7 +689,8 @@
         const prev=pos.exit.piece;
         seat=seats.find(p=>p.key===prev.key&&p.id===prev.id&&p.x===prev.x&&p.y===prev.y&&p.flip===prev.flip&&p.angle===prev.angle);
       }else if(!pos.moving && ['sit','sleep'].includes(actor?.pose)){
-        const available=seats.filter(p=>catalog[p.id].action===actor.pose);
+        const available=seats.filter(p=>actor.seat?(catalog[p.id].seatPose||catalog[p.id].action)===actor.pose:
+          catalog[p.id].action===actor.pose);
         seat=actor.seat?available.find(p=>p.key===actor.seat):
           available.sort((a,b)=>Math.hypot(a.x-x,a.y-y)-Math.hypot(b.x-x,b.y-y))[0];
       }
@@ -629,10 +710,18 @@
         if(cover)objects.push({...seat,source:seat,type:'front',cover,depth:seat.depth+.5});
       }
     }
+    if(!draft){
+      const cat=kitten.frame(place,objects,y=>sceneSpriteScale(camera,place,y));
+      if(cat)objects.push(cat);
+    }
     objects.sort((a,b)=>a.depth-b.depth || String(a.key||a.role).localeCompare(String(b.key||b.role)));
     for(const obj of objects) {
       const [x,y]=local(obj.x,obj.y);
       const spriteScale=sceneSpriteScale(camera,place,obj.y);
+      if(obj.type==='kitten'){
+        moving=kitten.paint(ctx,obj,spriteScale,detailed||travel||motion?hits:null)||moving;
+        continue;
+      }
       if(obj.type==='front'){
         ctx.save();ctx.translate(x,y);if(obj.flip)ctx.scale(-1,1);
         ctx.globalAlpha=obj.cover;
@@ -642,12 +731,16 @@
         ctx.restore();continue;
       }
       if(obj.type==='piece') {
-        const plant=obj.id==='plant' || obj.id==='flowers';
+        const plant=obj.id==='flowershelf';
         const growth=plant?Math.min(1,(model?.careTotal || 0)/12):0;
         const accent=obj.slot==='accent';
-        const size=pieceSize(obj.id)*(1+growth*.26)*spriteScale*
+        const size=pieceSize(obj.id)*(1+growth*.09)*spriteScale*
           (accent?.84:obj.slot==='table'&&place==='balcony'?.78:1);
         const flip=obj.flip;
+        const overlaps=chosen&&obj!==chosen&&obj.depth>=chosen.depth
+          &&Math.abs(x-local(chosen.x,chosen.y)[0])<size*.74&&obj.depth-chosen.depth<size*.83;
+        ctx.save();
+        if(overlaps)ctx.globalAlpha=drag?.key===chosen.key ? .19 : .39;
         ctx.save();ctx.translate(x,y);
         furnitureShadow(obj.id,size,flip,obj.angle);
         ctx.beginPath();ctx.ellipse(0,0,size*.32,size*.08,-.12,0,Math.PI*2);
@@ -663,7 +756,7 @@
           ctx.strokeStyle=invalid?'#b44637':'#597f70';ctx.lineWidth=1.2;ctx.stroke();
         }
         ctx.restore();
-        ctx.save();ctx.translate(x,y);if(flip)ctx.scale(-1,1);if(plant && !reduced.matches)ctx.rotate(Math.sin(now/870+x)*.023);
+        ctx.save();ctx.translate(x,y);if(flip)ctx.scale(-1,1);if(plant && !reduced.matches)ctx.rotate(Math.sin(now/870+x)*.008);
         moving=posePiece(place,obj,now)||moving;
         const actual=size*(obj.view?.scale||1);
         if(obj.view)sprite(obj.view.image,0,1,1,0,3,actual,place);
@@ -687,22 +780,34 @@
         }
         const target=pieceTarget(place,obj);
         const action=target.id;
-        if(obj===cookSpot){
+        if(obj===cookSpot||obj.id==='range'){
           const point=catalog[obj.id].tablePoint||[.5,.57];
           const [u,v]=obj.view?.meal||[point[0]-.5,1-point[1]];
-          renderSupper(place,x+(flip?-1:1)*u*size,y+3-v*size,size);
+          const baking=obj.id==='range'&&model.devices?.[place]?.[obj.key];
+          const tx=x+(flip?-1:1)*u*size,ty=y+3-v*size;
+          if(baking)bakery.tray(ctx,baking,tx,ty,size,reduced.matches?0:now);
+          if(obj===cookSpot)renderSupper(place,tx+(baking?(flip?-1:1)*size*.35:0),ty,size*(baking?.69:1));
         }
-        if(detailed)hits.push({...target,x:x-actual/2,y:y+3-actual,w:actual,h:actual,flipped:flip,silhouette:obj.view?.image});
+        if(detailed||travel||motion)hits.push({...target,x:x-actual/2,y:y+3-actual,w:actual,h:actual,flipped:flip,silhouette:obj.view?.image});
         if(action==='notes' && model?.notes.length && detailed) {
           polygon([[x-6,y-16],[x+4,y-17],[x+6,y-12],[x-4,y-11]],'#fff1b1','#ba9b72');
         }
+        ctx.restore();
       } else {
         moving=paintResident({...obj,room:place},now)||moving;
       }
     }
     if(detailed && place==='bedroom' && model?.bouquet?.step==='leave'){
       const [x,y]=local(1.7,.72);
-      sprite(furniture,10,4,atlasRows,x,y+2,33);zone('gift',x-15,y-28,30,34,[1.7,.72]);
+      ctx.save();ctx.translate(x,y);
+      polygon([[-11,-17],[12,-18],[3,2],[-3,2]],'#fbe1ab','#925938');
+      for(const [cx,cy,color] of [[-6,-19,'#ed9379'],[6,-20,'#f59eaa'],[0,-24,'#d65e6e'],[0,-16,'#fff6cf']]){
+        for(let n=0;n<5;n++){
+          ctx.fillStyle=color;ctx.beginPath();ctx.arc(cx+Math.cos(1.257*n)*3,cy+Math.sin(1.257*n)*3,2.7,0,2*Math.PI);ctx.fill();
+        }
+        ctx.fillStyle='#f5ba49';ctx.beginPath();ctx.arc(cx,cy,2,0,2*Math.PI);ctx.fill();
+      }
+      drawHeart(0,-6,5);ctx.restore();zone('gift',x-15,y-28,30,34,[1.7,.72]);
     }
     return drawActionEffect(place,now)||moving;
   }
@@ -751,10 +856,15 @@
       const still=standingFor(role);
       return still?{...still,role}:null;
     }
-    const t=clamp((now-trip.start)/trip.duration,0,1);
-    if(t>=1 && role!==travel?.role){otherTransfers.delete(role);return null;}
+    const elapsed=clamp((now-trip.start)/trip.duration,0,1);
+    if(elapsed>=1 && role!==travel?.role){otherTransfers.delete(role);return null;}
+    const t=crossingClock(trip,now),pose=trip.course.sample(t);
+    if(trip.reverse){
+      pose.yaw+=Math.PI;
+      if(pose.climbing)pose.pose=pose.pose==='up'?'down':'up';
+    }
     const progress=1-(1-t)*trip.course.remaining;
-    return {...trip.course.sample(t),role,progress,elapsed:t,from:trip.from,to:trip.to};
+    return {...pose,role,progress,elapsed,from:trip.from,to:trip.to};
   }
   function paintResident(obj,now,crossing=null){
     const {seat,role,contact=0}=obj, spec=seat&&catalog[seat.id];
@@ -793,7 +903,7 @@
     const step=crossing?crossing.pose!=='idle':obj.moving;
     const still=!crossing && !step && !seat;
     const changing=!!seat && contact<1;
-    const pose=crossing?.pose || (step?'walk':seat?spec.action:waving?'wave':'idle');
+    const pose=crossing?.pose || (step?'walk':seat?(spec.seatPose||spec.action):waving?'wave':'idle');
     const peerX=together?scenes.project(room,...anchor(other))[0]:px;
     const toward=obj.sharing?(role==='1'?1:-1)*side:Math.sign(peerX-px);
     const {ramp}=actions;
@@ -832,7 +942,9 @@
     ctx.save();ctx.scale(height*(.24+.24*lie),height*(.058+.062*lie));ctx.fillStyle=shadow;
     ctx.fillRect(-1,-1,2,2);ctx.restore();
     const outside=py<395?clamp((790-px)/105,0,1):clamp((614-px)/144,0,1);
+    const typing=seat?.id==='workstation'&&model.devices?.[room]?.[seat.key]?.on;
     const shown=window.HomeResidents?.paint(ctx,role,0,0,height,{pose,yaw,phase,lean:.059*pace,now:time,
+      typing,quiet:!animated,
       sit,lie,fold,pace,heart,reply,swing:(seat?.rock||0)*shift,gaze:toward*glance,reach,hand:Math.sign(targetX)||1,
       moon:outside*sky.night,warmth:sky.afternoon*.29+sky.sunset*.91+sky.night*(1-outside)*.58});
     ctx.restore();
@@ -846,7 +958,7 @@
            height*.45,Math.max(42/camera.scale,height*(.88-.54*lie)),[obj.x,obj.y]);
       hits[hits.length-1].place=room;
     }
-    return animated&&(waving||step||changing||turning.moving||use<.95||(together&&received<2.3));
+    return animated&&(typing||waving||step||changing||turning.moving||use<.95||(together&&received<2.3));
   }
   function drawGreetings(){
     for(const [role,p] of occupants){
@@ -873,8 +985,8 @@
     ctx.restore();
   }
   function paintLabels(){
-    if(panel || travel || !model)return;
-    if(!overview || !overviewWide){
+    if(panel || !model)return;
+    if(!travel&&(!overview || !overviewWide)){
       let last;
       for(const [role,p] of occupants){
         if(p.room!==currentRoom&& !overview || p.pose==='walk' || p.changing)continue;
@@ -893,6 +1005,7 @@
       return;
     }
     for(const [to,name,point] of roomExits(currentRoom)){
+      if(travel?.crossing)continue;
       const key=fixtureKey(currentRoom,to);
       const {at:[x,y],hit}=scenes.links[key];
       const [ax,ay]=key==='bedroom-living'?(to==='bedroom'?[1548,697]:[1488,379]):[x,y+20];
@@ -978,6 +1091,7 @@
     scenes.light(ctx,mode,time,model.lights,sky.sunset,sky.night,sky.morning,sky.afternoon);
     scenes.motes(ctx,time,mode);
     paintLabels();drawGreetings();
+    if(panel==='kitten')kitten.drawPreview();
     ctx.restore();
     if(active && !document.hidden){
       if(moving || lightFade || transition || travel?.walking || crosses.some(p=>!p.still&&p.progress<1))frame=requestAnimationFrame(draw);
@@ -1067,6 +1181,8 @@
     wardrobe.load().then(async residents=>{
       if(ticket!==residentTicket)return;
       await Promise.all(roles.map((role,i)=>residents.ensure(role,looks[i])));
+      if(ticket===residentTicket)residents.prepareKitten().then(()=>{if(ticket===residentTicket)draw();})
+        .catch(()=>{if(ticket===residentTicket){notice='小猫还没到家，点「小奶猫」重试。';render();}});
       if(ticket!==residentTicket)return;
       readyModels=true;draw();openingState();
     }).catch(err=>{
@@ -1077,7 +1193,7 @@
     });
   }
   window.addEventListener('home-prop-ready',()=>{if(active){
-    if(panel==='computer'||panel==='fire'){delete drawer.dataset.device;render();}
+    if(panel==='fire'||(panel==='computer'&&!entryDevice()?.on)){delete drawer.dataset.device;render();}
     draw();
   }});
   window.addEventListener('home-renderer-lost',()=>{
@@ -1127,7 +1243,7 @@
     const removedFromFrame=panel==='frame' && !!framePhoto(currentRoom) &&
       !(next.frames?next.frames[currentRoom]:next.frame);
     const switched=panel==='wardrobe'&&model&&wardrobe.sideFor(model)!==wardrobe.sideFor(next);
-    model=next;stereo.sync(next);
+    model=next;stereo.sync(next);kitten.sync(next);
     if(swingFocus&&(!model.actors?.[model.role]?.seat||model.positions[model.role]!==swingFocus)){
       swingFocus=null;
       if(editingCamera)editingCamera={zoom:1,panX:0,panY:0};
@@ -1192,7 +1308,7 @@
     const stamp=generation, controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),12000);
     writing=true;
-    controls.disabled=true;
+    controls.disabled=action.action!=='walk';
     try {
       // A room change must follow any destination already being sent for the old room.
       if(motionFlight)await motionFlight.request.catch(()=>{});
@@ -1215,12 +1331,16 @@
         }catch{}
       }
       if(stamp===generation){
-        if(error.message==='house_rug_changed' && panel==='rugs')rugChoice={style:model.rugs[currentRoom],previous:model.rugs[currentRoom]};
+        if(error.message==='house_rug_changed'&&draft){
+          const rug=roomRug(currentRoom);draft.rug={style:rug,previous:rug};
+          for(const step of draft.history)step.rug=rug;
+          layoutPage('rugs');
+        }
         if(error.message!=='house_layout_changed' || !notice)notice=errors[error.message] || '没能同步，可以再试一次。';
         render();draw();
       }
       return false;
-    } finally {clearTimeout(timeout);if(stamp===generation){writing=false;controls.disabled=!!travel;sendMotion();}}
+    } finally {clearTimeout(timeout);if(stamp===generation){writing=false;controls.disabled=false;prop('find').disabled=false;sendMotion();}}
   }
   let editingCamera=null;
   let fittingHistory=[],duo=false,fittingMessage='',wardrobeBase=null, pendingLeave=null, closeEditorAfterChoice=false;
@@ -1235,7 +1355,7 @@
     catch {return null;}
   }
   function dirtyEditor() {
-    if(panel==='decorate' && draft) return Object.keys(draft.conflicts).length>0 ||
+    if(panel==='decorate' && draft) return draft.rug.style!==draft.rug.previous || Object.keys(draft.conflicts).length>0 ||
       Object.keys({...draft.base,...draft.items}).some(key=>!sameItem(draft.base[key],draft.items[key]));
     return panel==='wardrobe' && wardrobeDraft && !wardrobe.equal(wardrobeDraft,wardrobeBase);
   }
@@ -1288,6 +1408,7 @@
   window.heartHomeKeepDraft=keep=>{recordDraft(!keep);closeEditorAfterChoice=true;};
   window.addEventListener('pagehide',()=>{stereo.stop();recordDraft();});
   function closePanel() {
+    desktop.close();kitten.close();bakery.close();delete drawer.dataset.kitten;
     if(panel==='wardrobe'){
       ++previewTicket;clearTimeout(previewTick);cancelAnimationFrame(previewFrame);previewFrame=0;
       previewObserver?.disconnect();
@@ -1295,8 +1416,12 @@
     }
     if(panel==='portrait'){portraitSession?.dispose();portraitSession=null;}
     pendingLeave?.();closeEditorAfterChoice=false;++galleryTicket;
+    if(activityFocus){
+      activityFocus=null;
+      transition=camera&&!reduced.matches?{from:camera,start:performance.now(),duration:320}:null;
+    }
     if(editingCamera){({zoom,panX,panY}=editingCamera);editingCamera=null;}
-    delete drawer.dataset.layout;delete drawer.dataset.rugs;delete drawer.dataset.device;rugChoice=null;
+    delete drawer.dataset.layout;delete drawer.dataset.layoutMode;delete drawer.dataset.device;
     panel='';draft=null;turningPiece=null;wardrobeDraft=null;drag=null;reply=null;noteSignature='';
     gallery=[];galleryNext=null;galleryError='';galleryBusy=false;galleryChoosing=false;
     drawer.replaceChildren();delete drawer.dataset.gallery;delete drawer.dataset.wardrobe;drawer.hidden=true;
@@ -1314,13 +1439,26 @@
     const seat=pieces(place).find(p=>p.key===model.actors?.[model.role]?.seat&&p.id==='swing');
     if(seat&&!panel)revealOccupiedSeat(place,seat);else animateCamera();
   }
+  // Keep a single write in flight. A superseded leg may finish its own POST
+  // but cannot start a new one, move the camera or trigger an interaction.
+  async function saveStep(trip,place,x,y){
+    while(stepWrite)await stepWrite;
+    if(travel!==trip)return false;
+    if(trip.crossing)trip.crossing.side=place;
+    const request=stepWrite=update({action:'walk',place,x,y,pose:'idle'});
+    try{return await request;}
+    finally{if(stepWrite===request)stepWrite=null;}
+  }
+  function crossingClock(cr,now){
+    return clamp((cr.offset||0)+(cr.reverse?-1:1)*(now-cr.start)/cr.duration,0,1);
+  }
   async function travelWalk(trip,place,path,face){
     const now=performance.now(),trail=makeTrail(path,now,face,place);
     trip.walking=place;
     trails[trip.role]=trail;
     draw(now);
     const [saved]=await Promise.all([
-      update({action:'walk',place,x:path.x,y:path.y,pose:'idle'}),
+      saveStep(trip,place,path.x,path.y),
       wait(Math.max(0,trail.end-now))
     ]);
     trip.walking=null;
@@ -1336,39 +1474,51 @@
       notice='出入口被家具挡住了，挪开后就能过去。';return false;
     }
     if(outward&&!await travelWalk(trip,from,outward,start.face))return false;
-    const stand=outward?[nav.center(outward.x),nav.center(outward.y)]:exit;
+    const threshold=outward||nav.route(exit,exit,pieces(from),{point:exit,reach:.62});
+    const stand=[nav.center(threshold.x),nav.center(threshold.y)];
     const landing=[nav.center(spawn.x),nav.center(spawn.y)];
-    const course=scenes.course(from,to,stand,landing,paused);
-    const duration=crossingTime(course);
-    trip.origin=camera;
-    trip.crossing={course,from,to,start:performance.now(),duration,landing,stand};
+    const course=scenes.course(from,to,stand,landing);
+    return crossTo(trip,{course,from,to,duration:crossingTime(course),landing,stand,
+      side:model.positions[trip.role]},to,paused?course.clockAt(paused):0,continueWalking);
+  }
+  async function crossTo(trip,previous,to,offset,continueWalking){
+    const reverse=to===previous.from;
+    const landing=reverse?previous.stand:previous.landing;
+    const cr={...previous,offset,reverse,start:performance.now()};
+    trip.origin=camera;trip.crossing=cr;
     transition=null;draw();
-    // Publish one crossing, not two copies of the flight. Polling peers can
-    // animate the same world path between the two confirmed thresholds.
-    await wait(duration*.48);
+    // Retrace the exact same hinge or tread when turning around, even
+    // between two saved markers. Keep both approaches part of that path.
+    const remaining=cr.duration*(reverse?offset:1-offset);
+    await wait(remaining*.48);
     if(travel!==trip)return false;
-    trip.crossing.published=true;
-    const ok=await update({action:'walk',place:to,x:spawn.x,y:spawn.y,pose:'idle'});
+    const ok=await saveStep(trip,to,nav.grid(landing[0]),nav.grid(landing[1]));
     if(travel!==trip)return false;
     if(!ok||model.positions[trip.role]!==to){trip.crossing=null;animateCamera();return false;}
-    await wait(Math.max(0,trip.crossing.start+duration-performance.now()));
+    await wait(Math.max(0,cr.start+remaining-performance.now()));
     if(travel!==trip)return false;
-    trip.crossing=null;showRoom(to);
+    trip.crossing=null;delete trails[trip.role];showRoom(to);
     if(continueWalking)return true;
     const approach=nav.route(landing,[2,2.58],pieces(to));
-    if(approach.x===spawn.x&&approach.y===spawn.y){draw();return true;}
+    if(approach.x===nav.grid(landing[0])&&approach.y===nav.grid(landing[1])){draw();return true;}
     const reached=await travelWalk(trip,to,approach,landing[0]<2?1:-1);
     if(reached){focusResidents(to);panX=panY=0;animateCamera();}
     return reached;
   }
 
   async function visit(place,landOnly=false) {
-    if(!model || writing || travel || !places[place])return;
+    if(!model || busyWithAction() || !places[place])return;
     if(dirtyEditor() && !await leaveChoice())return;
     const role=model.role, from=model.positions[role];
     ++intent;closePanel();notice='';floorMark=null;
-    const paused=standingFor(role);
-    if(from===place && !overview && !paused){showRoom(place);return true;}
+    const crossing=travel?.crossing,paused=!crossing&&standingFor(role);
+    if(from===place && !overview && !paused && !crossing){
+      if(travel || motion&&!motion.stopping){
+        travel=null;render();
+        if(!landOnly)walk([2,2.58]);
+      }else showRoom(place);
+      return true;
+    }
     motion=null;clearTimeout(arrivalTimer);
     const trip={role,destination:place};
     travel=trip;
@@ -1378,17 +1528,22 @@
       if(overview)showRoom(from);
       let fromIndex=roomOrder.indexOf(from);
       const endIndex=roomOrder.indexOf(place);
-      if(paused){
-        const [left,right]=paused.gate.split('-').sort((a,b)=>roomOrder.indexOf(a)-roomOrder.indexOf(b));
+      if(paused||crossing){
+        const endpoints=crossing?[crossing.from,crossing.to]:paused.gate.split('-');
+        const [left,right]=endpoints.sort((a,b)=>roomOrder.indexOf(a)-roomOrder.indexOf(b));
         const side=endIndex<=roomOrder.indexOf(left)?left:right;
         const opposite=side===left?right:left;
-        if(!await travelLeg(trip,opposite,side,landOnly||place!==side,paused.stop))return false;
+        const through=landOnly||place!==side;
+        const crossed=crossing?
+          await crossTo(trip,crossing,side,crossingClock(crossing,performance.now()),through):
+          await travelLeg(trip,opposite,side,through,paused.stop);
+        if(!crossed)return false;
         fromIndex=roomOrder.indexOf(side);
       }
       const step=Math.sign(endIndex-fromIndex);
       for(let index=fromIndex;travel===trip && index!==endIndex;index+=step){
         const next=index+step;
-        if(!await travelLeg(trip,roomOrder[index],roomOrder[next],next!==endIndex))return;
+        if(!await travelLeg(trip,roomOrder[index],roomOrder[next],landOnly||next!==endIndex))return;
       }
       return travel===trip;
     } finally {
@@ -1409,7 +1564,7 @@
   function roomAction(kind) {
     // Room controls are usable as soon as the server confirms arrival, including during the camera fade.
     const matches=pieces(currentRoom).map(piece=>pieceTarget(currentRoom,piece)).filter(target=>target.id===kind);
-    const preferred={notes:'coffee',cook:'range',light:'lamp',water:'plant'};
+    const preferred={notes:'coffee',cook:'range',light:'lamp',water:'flowershelf'};
     return matches.find(target=>target.asset===preferred[kind]) || matches[matches.length-1] ||
       (kind==='light' && !['balcony','terrace'].includes(currentRoom)?{id:'light',place:currentRoom,point:[.78,.58]}:null);
   }
@@ -1470,6 +1625,7 @@
         render();
       } else if(placed && plan.action.seat===placed.key){
         revealOccupiedSeat(plan.room,placed);
+        if(plan.then)plan.then();
       } else if(plan.then)plan.then();
     }
     draw();
@@ -1521,7 +1677,7 @@
     const shown=occupants.get(role);
     // A crossing may already have been published. Queue the stop behind that
     // write, without allowing the old trip's timers to walk the rest of the way.
-    const room=cr?.published?cr.to:model.positions[role];
+    const room=cr?.side||model.positions[role];
     const pos=cr?(room===cr.to?cr.landing:cr.stand):shown?.point||sample(role,now).point;
     const point=nav.landing(pos,pieces(room));
     const action={action:'walk',place:room,x:nav.grid(point[0]),y:nav.grid(point[1]),pose:'idle'};
@@ -1544,7 +1700,7 @@
     render();draw(now);sendMotion();
   }
   function walk(dest,pose='idle',then=null,hit=null) {
-    if(writing || !model || model.positions[model.role]!==currentRoom)return;
+    if(busyWithAction() || !model || model.positions[model.role]!==currentRoom)return;
     if(standingFor(model.role)){
       const room=currentRoom;
       void visit(room,true).then(ok=>{
@@ -1585,9 +1741,26 @@
       const piece=hit.slot && pieces(currentRoom).find(p=>p.key===hit.slot);
       [x,y]=piece?actions.approach(piece,model.role):[x+.35,y+.56];
     }
-    if(id==='wardrobe'){openPanel('wardrobe');return;}
+    if(id==='kitten'){
+      deviceTarget=null;
+      if(motion||hit.approachCat){
+        walk([clamp(x+(x>2?-.47:.47),0,4),clamp(y+.24,0,4)],'idle',()=>openPanel('kitten'));
+      }else openPanel('kitten');
+      return;
+    }
+    if(id==='nest'){walk([x,y],'idle',()=>{deviceTarget=hit;openPanel('kitten');},hit);return;}
+    if(id==='wardrobe'){
+      if(hit.slot)walk([x,y],'idle',()=>openPanel('wardrobe'),hit);
+      else openPanel('wardrobe');
+      return;
+    }
     if(id==='greet'){void clickControl({command:'wave'});return;}
     if(id==='exit'){void visit(hit.to);return;}
+    if(id==='computer'){
+      const actor=model.actors?.[model.role];
+      if(!motion&&actor?.seat===hit.slot){openDevice(hit);return;}
+      walk([x,y],'sit',()=>openDevice(hit),hit);return;
+    }
     if(id==='sit'||id==='sleep'){
       const role=model.role,version=model.layoutVersions?.[currentRoom] || 0;
       if(motion?.room===currentRoom && motion.role===role && motion.action.pose===id &&
@@ -1606,6 +1779,11 @@
     const effect=()=>{
       if(hit){actionEffect={id,place,point:hit.point,at:performance.now()};draw();}
     };
+    if(id==='cook'){
+      kitchenMode=hit?.asset==='range'?'bake':'dinner';
+      ovenKey=kitchenMode==='bake'?hit.slot:'';
+      effect();openPanel('cook');return;
+    }
     if(id==='light')void update({action:'light',place,on:!model.lights[place]}).then(ok=>{if(ok)effect();});
     else if(id==='water') {
       if(model.wateredToday){notice='今天已经浇过水了。';render();return;}
@@ -1627,7 +1805,7 @@
     time:sharedTime,el,addButton,command,refresh:()=>{if(active&&panel==='record')render();},
     report:text=>{notice=text;render();},
   });
-  const deviceNames={record:'海棠唱片机',computer:'燕尾电脑桌',sky:'流星观星镜',fire:'栗子暖炉',nest:'云朵猫窝'};
+  const deviceNames={record:'海棠唱片机',computer:'燕尾电脑桌',sky:'流星观星镜',fire:'栗子暖炉'};
   function entryDevice(hit=deviceTarget){
     if(!hit||hit.place!==currentRoom)return null;
     const piece=pieces(currentRoom,model,false).find(p=>p.key===hit.slot&&p.id===hit.asset);
@@ -1642,13 +1820,20 @@
   }
   function devicePanel(){
     const d=entryDevice(),place=currentRoom,key=deviceTarget?.slot;
+    const hint=drawer.querySelector('.pc-hint');
+    if(hint)hint.textContent=model.paired?partnerPosition():'小家';
     const signature=JSON.stringify([place,key,panel,model.layoutVersions?.[place],d,panel==='record'&&stereo.status()]);
     if(drawer.dataset.device===signature)return;
     drawer.dataset.device=signature;
     drawer.replaceChildren(panelHeading(deviceNames[panel]));
-    if(!d){drawer.append(el('p','这件家具已被收起。'));return;}
+    if(!d){desktop.close();drawer.append(el('p','这件家具已被收起。'));return;}
     const block=el('div',undefined,'house-device '+panel);
-    if(panel==='record'){
+    if(panel==='computer'){
+      if(model.actors?.[model.role]?.seat!==key){
+        desktop.close();drawer.append(el('p','椅子挪过了，请重新坐下。'));return;
+      }
+      desktop.render(block,model.paired?partnerPosition():'小家',d);
+    }else if(panel==='record'){
       stereo.render(block,d,place,key);
     }else{
       const item=el('div',undefined,'device-model');
@@ -1659,13 +1844,11 @@
       icon.style.backgroundPosition=tile%4*100/3+'% '+Math.floor(tile/4)*100/(atlasRows-1)+'%';
       item.append(icon);
       const info=el('div',undefined,'device-info');
-      if(panel==='computer'||panel==='fire'){
-        const pc=panel==='computer';
+      if(panel==='fire'){
         const owner=d.by?memberName(d.by):'';
-        info.append(el('strong',pc?(d.on?'湖畔桌面':'电脑已关机'):(d.on?'炉火正暖':'炉火已熄')));
-        info.append(el('p',owner?owner+(d.on?(pc?'打开了电脑':'点燃了炉火'):(pc?'关闭了电脑':'熄灭了炉火')):
-          pc?'开机后可以看纸条、换装和听歌。':'天冷了，一起烤会儿火吧。'));
-        const power=command(info,pc?(d.on?'关机':'开机'):(d.on?'熄火':'点火'),'power',d.on);
+        info.append(el('strong',d.on?'炉火正暖':'炉火已熄'));
+        info.append(el('p',owner?owner+(d.on?'点燃了炉火':'熄灭了炉火'):'天冷了，一起烤会儿火吧。'));
+        const power=command(info,d.on?'熄火':'点火','power',d.on);
         power.classList.add('device-power');
         {
           const piece=pieces(place,model,false).find(p=>p.key===key);
@@ -1679,18 +1862,8 @@
         const hour=new Date().getHours();
         info.append(el('strong',hour>=18||hour<6?'一起找流星':'等星星出来'));
         info.append(el('p','轻点星空，送一颗流星划过湖面。'));
-      }else{
-        info.append(el('strong','小猫在家'));
-        info.append(el('p','轻轻招呼它，听听回应。'));
-        command(info,'挠挠下巴','pet');
       }
       item.append(info);block.append(item);
-      if(panel==='computer'&&d.on){
-        const row=el('div',undefined,'device-apps');
-        for(const [label,action] of [['看纸条','notes'],['衣橱','wardrobe'],['听唱片','gramophone']])
-          addButton(row,label,false,{desktop:action});
-        block.append(row);
-      }
       if(panel==='sky'){
         const sky=el('button','', 'house-telescope');
         sky.type='button';sky.setAttribute('aria-label','划过一颗流星');
@@ -1715,7 +1888,7 @@
     if(piece){
       const hit=pieceTarget(currentRoom,piece);
       closePanel();render();draw();
-      if(hit.id in deviceNames)openDevice(hit);else interact(hit);
+      if(hit.id in deviceNames && hit.id!=='computer')openDevice(hit);else interact(hit);
       return;
     }
     // Only stage the new piece in the user's draft. Saving is explicit,
@@ -1724,28 +1897,26 @@
     openPanel('decorate');if(!draft)return;
     const staged=pieces(currentRoom).find(p=>p.id===id);
     const key=staged?.key||addPiece(id);
-    if(key){selectPiece(key);draft.catalog=false;notice='已预摆'+furnitureName(id)+'，位置合适后点「保存布置」。';}
+    if(key){selectPiece(key);layoutPage('piece');notice='已预摆'+furnitureName(id)+'，可拖动后保存。';}
     render();draw();
   }
   async function deviceCommand(data){
     const cmd=data.command;
-    if(data.desktop){
-      if(!entryDevice()?.on||panel!=='computer')return;
-      if(data.desktop==='gramophone')seekDevice('gramophone');else openPanel(data.desktop);
-      return;
-    }
     const d=entryDevice();
     if(!d){notice='对方刚调整了布置，请重新打开。';render();return;}
     const {slot,asset,place}=deviceTarget;
     const version=model.layoutVersions?.[place]||0;
     const save=changes=>update({action:'device',place,slot,version,item:asset,serial:d.serial,...changes});
+    if(data.desktop){
+      if(!d.on||panel!=='computer'||model.actors?.[model.role]?.seat!==slot)return;
+      if(data.desktop==='gramophone')seekDevice('gramophone');
+      else if(['notes','wardrobe'].includes(data.desktop))openPanel(data.desktop);
+      else if(data.desktop==='theme')await save({on:true,theme:data.theme});
+      else await save({on:true,app:data.desktop});
+      return;
+    }
     if(cmd==='power')await save({on:!d.on});
-    else if(cmd==='pet'){
-      actionEffect={id:'pet',place,point:deviceTarget.point,at:performance.now()};
-      const block=drawer.querySelector('.device-info strong');
-      if(block)block.textContent='呼噜呼噜…';
-      stereo.purr();draw();
-    }else if(cmd==='fireside'){
+    else if(cmd==='fireside'){
       const p=pieces(place).filter(x=>x.slot==='seat'&&catalog[x.id].action==='sit')
         .sort((a,b)=>distanceFrom(a)-distanceFrom(b))[0];
       function distanceFrom(v){return Math.hypot(v.x-deviceTarget.point[0],v.y-deviceTarget.point[1]);}
@@ -1769,13 +1940,17 @@
       editingCamera={zoom,panX,panY};zoom=1;panX=panY=0;
       const kept=readDraft(kind);
       draft=kept?.draft?.place===currentRoom?kept.draft:makeDraft();
-      selected=kept?.selected||Object.keys(draft.items)[0]||'';
-      slot=category(draft.items[selected]?.[0])||'seat';
+      // Drop retired and out-of-room choices from old drafts and undo states.
+      const valid=id=>allowedPiece(id,currentRoom);
+      for(const layout of [draft.base,draft.items,...draft.history.map(h=>h.items)]){
+        for(const [key,item] of Object.entries(layout))if(!valid(item[0]))delete layout[key];
+      }
+      for(const [key,id] of Object.entries(draft.conflicts))if(!valid(id))delete draft.conflicts[key];
+      const rug=roomRug(currentRoom);
+      if(!draft.rug||!validRug(draft.rug.style,currentRoom)||draft.rug.style===draft.rug.previous)
+        draft.rug={style:rug,previous:rug};
+      selectPiece('');slot='seat';layoutPage('home');
       if(kept){notice='已恢复上次的布置草稿。';mergeLayout();}
-    }
-    if(kind==='rugs'){
-      rugChoice={style:model.rugs[currentRoom],previous:model.rugs[currentRoom]};
-      editingCamera={zoom,panX,panY};zoom=1;panX=panY=0;
     }
     if(kind==='wardrobe'){
       previewYaw=.16;previewPose='idle';previewError=false;closeUp=false;focusY=null;
@@ -1818,31 +1993,32 @@
     prop('decorate').disabled=!!travel;
     prop('more').hidden=overview || !!panel || !model;
     prop('more').disabled=!!travel;
-    controls.disabled=writing || !!travel;
+    controls.disabled=busyWithAction();
     house.classList.toggle('is-room',!overview);
     house.classList.toggle('is-overview',overview);
     house.classList.toggle('is-travelling',!!travel);
     house.classList.toggle('has-panel',!!panel);
-    canvas.setAttribute('aria-label',overview?'小家全景，点房间进入':name+'，点地板走动，行走中点自己或停下按钮停步，点门通行，拖动画面环顾房间');
-    house.classList.toggle('is-decorating',panel==='decorate' || panel==='rugs');
+    focusActivity();
+    house.classList.toggle('is-activity',!!activityFocus);
+    canvas.setAttribute('aria-label',overview?'小家全景，点房间进入':name+'，点地板走动，途中可点地板、家具或房间改道，点停下按钮停步，拖动画面环顾房间');
+    house.classList.toggle('is-decorating',panel==='decorate');
     house.classList.toggle('is-wardrobe',panel==='wardrobe');
     house.classList.toggle('is-portrait',panel==='portrait');
     const message=notice || (travel && currentRoom!==travel.destination?'去'+places[travel.destination].name+'…':model?'':'正在开门…');
     if(status.textContent!==message)status.textContent=message;
     const resident=prop('find');
-    resident.hidden=!model?.paired || !!panel;
-    resident.disabled=!!travel;
+    resident.hidden=!model?.paired || !!panel || overview;
+    resident.disabled=busyWithAction();
     if(!model){tools.replaceChildren();delete tools.dataset.signature;return;}
     const other=peer();
     if(!resident.hidden){
-      const position=places[model.positions[other]]?.name || '';
       const online=model.online?.includes(other);
       const time=model.locationAt?.[other];
       const seen=time?new Date(time).toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}):'';
-      const label=memberName(other)+(position?' · '+position:'');
+      const label=partnerPosition();
       resident.title=online?'对方正在家中':time?'上次位置更新于 '+new Date(time).toLocaleString('zh-CN'):'尚无位置更新时间';
       resident.textContent=label;
-      resident.setAttribute('aria-label','去找'+label+'，'+(online?'在线':seen?'上次 '+seen:'离线'));
+      resident.setAttribute('aria-label',label+'，'+(online?'在线':seen?'上次 '+seen:'离线')+'，轻点去找对方');
       resident.classList.toggle('is-online',!!model.online?.includes(other));
     }
     const unread=model.notes.filter(n=>n.author!==model.role && n.seq>(model.readThrough?.[model.role]||0)).length;
@@ -1851,20 +2027,26 @@
     for(const button of roomBar.children){
       const room=button.dataset.room;
       button.setAttribute('aria-pressed',String(!overview && currentRoom===room));
+      button.toggleAttribute('data-destination',travel?.destination===room);
       const hasNote=room==='living' && unread>0;
       button.toggleAttribute('data-unread',hasNote);
       const label=places[room].floor+' '+places[room].name;
       button.setAttribute('aria-label',hasNote?label+'，有新纸条':label);
     }
     const shortcuts=[];
-    if(overview&&!panel)shortcuts.push(['回到我身边','self',''],['手记','journal','bookcase']);
+    if(overview&&!panel){
+      shortcuts.push(['回到我身边','self']);
+      if(model.paired)shortcuts.push([partnerPosition(),'find-partner','',
+        model.online?.includes(other)?'在线，轻点去找对方':'上次停留的位置，轻点前往']);
+    }
     if(!overview && !panel) {
       const primary=currentRoom==='living'?[['纸条','notes','coffee',unread?'有新纸条':'']]:currentRoom==='kitchen'?[['下厨','cook','range']]:
-        currentRoom==='bedroom'?[['休息','rest','bed'],['花束','flowers','flowers']]:
-        currentRoom==='balcony'?[['浇水','water','plant',plantLabel()],['摘花','flowers','flowers']]:[['坐坐','rest','armchair']];
+        currentRoom==='bedroom'?[['休息','rest','bed'],['花束','flowers','']]:
+        currentRoom==='balcony'?[['浇水','water','flowershelf',plantLabel()],['摘花','flowers','']]:[['坐坐','rest','armchair']];
       shortcuts.push(...primary);
       const fixtures=pieces(currentRoom),seated=model.actors?.[model.role]?.seat;
       const has=id=>fixtures.some(v=>v.id===id);
+      if(currentRoom==='kitchen')shortcuts.push([has('range')?'烘焙':'摆烤箱','open-oven','range']);
       if(currentRoom==='living')shortcuts.push([has('gramophone')?'唱片':'摆唱片机','record-deck','gramophone']);
       if(catalog.swing.rooms.includes(currentRoom)&&!sharedSeat()){
         const riding=fixtures.some(v=>v.id==='swing'&&v.key===seated);
@@ -1875,7 +2057,13 @@
           shortcuts.push(['比个心','wave']);
         }else shortcuts.push([has('swing')?'荡秋千':'摆秋千','swing-seat','swing']);
       }
-      if(seated)shortcuts.push(['起身','stand-up']);
+      if(seated){
+        const piece=fixtures.find(v=>v.key===seated);
+        if(piece?.id==='armchair'&&!reduced.matches)
+          shortcuts.push([model.devices?.[currentRoom]?.[seated]?.on===false?'摇起来':'停摇','rock-chair']);
+        if(piece?.id==='workstation')shortcuts.push(['用电脑','use-pc','workstation']);
+        shortcuts.push(['起身','stand-up']);
+      }
       if(canEditFrame(currentRoom))shortcuts.push(['相框','frame']);
     }
     const companionSeat=!panel && !overview && sharedSeat();
@@ -1898,6 +2086,10 @@
       tools.replaceChildren();
       for(const [label,id,asset,hint] of shortcuts){
         const button=command(tools,label,id);
+        if(id==='find-partner'){
+          button.classList.add('house-peer');
+          button.classList.toggle('is-online',!!model.online?.includes(other));
+        }
         if(asset){
           thumb(button,'furniture',furnitureIds.indexOf(asset),4,atlasRows);
           button.classList.add('house-art-button');
@@ -1912,28 +2104,12 @@
     if(!panel){drawer.hidden=true;delete drawer.dataset.panel;return;}
     drawer.hidden=false;drawer.dataset.panel=panel;
     if(panel==='decorate'){
+      if(drag||turningPiece)return;
       recordDraft();
-      // Poll replies can arrive between touchstart and touchend. Keep unchanged controls mounted.
-      const signature=JSON.stringify([draft.items,draft.conflicts,draft.base,draft.history.length,draft.catalog,draft.adding,selected,slot]);
+      const signature=JSON.stringify([draft.items,draft.conflicts,draft.base,draft.history.length,draft.page,draft.rug,selected,slot]);
       if(drawer.dataset.layout===signature)return;
       drawer.dataset.layout=signature;
-    }
-    if(panel==='rugs'){
-      const key=JSON.stringify([rugChoice,model.rugs[currentRoom]]);
-      if(drawer.dataset.rugs===key)return;
-      drawer.dataset.rugs=key;
-      drawer.replaceChildren(panelHeading(name+'地毯'));
-      const row=el('div',undefined,'house-rugs');
-      for(const [style,label] of Object.entries(rugNames)){
-        const pick=addButton(row,label,rugChoice.style===style,{rug:style});
-        if(style!=='none'){
-          const mat=el('canvas');mat.width=136;mat.height=84;
-          mat.getContext('2d').drawImage(scenes.rug(style),0,0,136,84);
-          pick.prepend(mat);
-        }
-      }
-      drawer.append(row);
-      command(drawer,'保存地毯','rug-save').disabled=rugChoice.style===model.rugs[currentRoom];
+      layoutUI.render(drawer,{room:name,selected,slot,draft,dirty:dirtyEditor()});
       return;
     }
     if(panel==='notes'){renderNotes();return;}
@@ -1951,29 +2127,29 @@
       }
       return;
     }
+    if(panel==='kitten'){
+      const key=JSON.stringify([currentRoom,model.kitten,model.layoutVersions,model.boyRole]);
+      if(drawer.dataset.kitten===key)return;
+      drawer.dataset.kitten=key;
+      drawer.replaceChildren(panelHeading('小奶猫'));
+      kitten.panel(drawer,model,currentRoom,places,memberName);
+      if(!kitten.findBed(currentRoom)&&catalog.catbed.rooms.includes(currentRoom))
+        addButton(drawer,'摆一个云朵猫窝',false,{placeProp:'catbed'}).classList.add('kitten-bed-link');
+      return;
+    }
     if(panel in deviceNames){devicePanel();return;}
     if(panel==='wardrobe'){renderWardrobe();return;}
     if(panel==='cook' && drawer.querySelector('.cook-station') &&
         (kitchenPointer || drawer.dataset.kitchen===kitchenViewKey()))return;
     if(panel==='frame' && drawer.dataset.gallery===galleryViewKey())return;
     drawer.replaceChildren();delete drawer.dataset.gallery;
-    const titles={frame:name+'相框',cook:'厨房接力',decorate:'布置'+name,wardrobe:'衣橱',more:'房间互动',journal:'回家手记',flowers:'床头花束'};
+    const titles={frame:name+'相框',cook:kitchenMode==='bake'?'晨光面包厨房':'厨房接力',wardrobe:'衣橱',more:'房间互动',flowers:'床头花束'};
     drawer.append(panelHeading(panel==='fixtures'?'门与楼梯':titles[panel]));
 
-    if(panel==='decorate')renderLayout();
-    else if(panel==='fixtures')renderFixtures();
+    if(panel==='fixtures')renderFixtures();
     else if(panel==='frame')renderGallery();
     else if(panel==='cook'){renderCook();drawer.dataset.kitchen=kitchenViewKey();}
-    else if(panel==='journal'){
-      const log=el('div',undefined,'house-note-list');
-      if(!model.journal?.length)log.append(el('p','你们浇花、做饭、留纸条的日子会记在这里。'));
-      for(const event of [...(model.journal || [])].reverse()){
-        const entry=el('article');entry.append(el('strong',memberName(event.by)+event.text));
-        entry.append(el('p',new Date(event.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})));
-        log.append(entry);
-      }
-      drawer.append(log);
-    } else if(panel==='flowers'){
+    else if(panel==='flowers'){
       const bouquet=model.bouquet;
       if(bouquet?.step==='leave'){
         drawer.append(el('p',memberName(bouquet.by)+'摘了一束花，放在卧室床头。'));
@@ -1989,7 +2165,6 @@
     }
     else if(panel==='more') {
       const list=el('div',undefined,'house-options');
-      if(model.rugs)command(list,'换地毯','rugs');
       command(list,'门与楼梯','fixtures');
       command(list,reduced.matches?'减弱动态 · 已开':'减弱动态 · 已关','quiet-motion',reduced.matches)
         .disabled=systemMotion.matches;
@@ -2003,10 +2178,13 @@
           (invitation.acceptedAt?'对方已到达':recent?'15 分钟内可赴约':'已过期')));
       }
       if(pieces(currentRoom).some(p=>p.slot==='seat'))command(list,'坐一会儿','rest');
-      command(list,'读纸条','notes');command(list,'回家手记','journal');drawer.append(list);
+      command(list,'读纸条','notes');
+      command(list,'小奶猫','kitten');
+      if(model.paired)command(list,partnerPosition(),'find-partner');
+      drawer.append(list);
       const devices=el('div',undefined,'house-options house-quick');
       const placed=pieces(currentRoom,model,false);
-      for(const [id,verb,name] of [['workstation','用电脑','电脑桌'],['taskchair','坐转椅','转椅'],
+      for(const [id,verb,name] of [['range','烤面包','面包厨房'],['workstation','用电脑','电脑桌'],['taskchair','坐转椅','转椅'],
           ['gramophone','听唱片','唱片机'],['hearth','烤火','壁炉'],['catbed','逗猫','猫窝'],
           ['swing','荡秋千','秋千'],['scope','看星星','观星镜']]){
         if(!catalog[id].rooms.includes(currentRoom))continue;
@@ -2507,78 +2685,8 @@
     command(group,'回正','straighten').disabled=!entry[4];
     return group;
   }
-  function renderLayout() {
-    if(nav.layoutIssues(draft.place,draft.base).size)
-      drawer.append(el('p','旧布置里有家具挡路。可以保留现状，也可以挪动家具腾出空间。','house-placement-hint'));
-    const placed=el('div',undefined,'house-strip');
-    for(const [key,[id]] of Object.entries(draft.items)){
-      addButton(placed,furnitureName(id),selected===key,{placed:key});
-    }
-    if(model.rugs){
-      const rugs=command(placed,'换地毯','rugs');
-      placed.prepend(rugs);
-    }
-    if(placed.children.length)drawer.append(placed);
-    for(const [key,id] of Object.entries(draft.conflicts)){
-      const conflict=el('div',undefined,'house-layout-conflict');
-      const summary=item=>item?furnitureName(item[0])+' ('+item[1]+', '+item[2]+')'+(item[3]?' · 翻面':'')+(item[4]?' · '+item[4]+'°':''):'收起';
-      conflict.append(el('p',furnitureName(id)+'被两个人同时改动了。'));
-      conflict.append(el('p','我的　'+summary(draft.items[key])+'　对方　'+summary(draft.base[key])));
-      const preview=el('canvas');preview.width=200;preview.height=92;
-      const chart=preview.getContext('2d');
-      for(const [i,item] of [draft.items[key],draft.base[key]].entries()){
-        chart.fillStyle=i?'#f3dfc6':'#dce8df';chart.fillRect(i*100,0,96,90);
-        if(item){chart.fillStyle='#614a38';chart.beginPath();chart.arc(i*100+3+item[1]*.22,4+item[2]*.20,5,0,2*Math.PI);chart.fill();}
-      }
-      preview.setAttribute('aria-label','双方家具落点');conflict.append(preview);
-      const icon=el('span',undefined,'house-thumb furniture');
-      icon.style.backgroundSize='400% '+(100*atlasRows)+'%';
-      const tile=furnitureIds.indexOf(id);icon.style.backgroundPosition=(tile%4)*100/3+'% '+Math.floor(tile/4)*100/(atlasRows-1)+'%';
-      conflict.prepend(icon);
-      const options=el('div',undefined,'house-options');
-      addButton(options,'用我的摆法',false,{layoutChoice:'mine',piece:key});
-      addButton(options,'用对方的摆法',false,{layoutChoice:'peer',piece:key});
-      conflict.append(options);drawer.append(conflict);
-    }
-    const row=el('div',undefined,'house-options house-layout-actions');
-    const entry=draft.items[selected];
-    command(row,draft.catalog?'收起家具册':'家具册','catalog',draft.catalog);
-    if(entry)command(row,'换朝向','flip').disabled=!catalog[entry[0]].flip;
-    command(row,'撤销','undo').disabled=!draft.history.length;
-    command(row,'保存布置','save').disabled=Object.keys(draft.conflicts).length>0;
-    drawer.append(row);
-    if(entry && !draft.catalog){
-      drawer.append(turnControl(entry));
-      const arrows=el('div',undefined,'house-nudges');
-      for(const [name,label] of [['left','向左'],['right','向右'],['up','向后'],['down','向前']])
-        addButton(arrows,label,false,{nudge:name});
-      drawer.append(arrows);
-    }
-    if(!draft.catalog && placed.children.length){
-      drawer.append(el('p','拖动家具或点地板移位，橙色虚线留给出入口。','house-placement-hint'));
-      return;
-    }
-    const tabs=el('div',undefined,'house-slots');
-    for(const [key,group] of Object.entries(categories))addButton(tabs,group.name,key===slot,{slot:key});
-    drawer.append(tabs);
-    const list=el('div',undefined,'house-picks furnishings');
-    const mode=el('div',undefined,'house-choice-mode');
-    command(mode,'添加家具','add-mode',!!draft.adding||!entry);
-    if(entry)command(mode,'替换选中','replace-mode',!draft.adding);
-    mode.append(el('span',places[currentRoom].name+'适用'));
-    drawer.append(mode);
-    for(const [id,name] of categories[slot].items){
-      if(!catalog[id].rooms.includes(currentRoom))continue;
-      thumb(addButton(list,name,!draft.adding&&entry?.[0]===id,{item:id}),'furniture',catalog[id].tile,4,atlasRows);
-    }
-    drawer.append(list);
-    if(entry){
-      const inventory=el('div',undefined,'house-options');
-      command(inventory,'添一件','copy');command(inventory,'收起这件','remove');drawer.append(inventory);
-    }
-  }
   function rememberLayout(items=draft.items){
-    draft.history.push({items:cloneLayout(items),selected});
+    draft.history.push({items:cloneLayout(items),selected,rug:draft.rug.style});
     if(draft.history.length>24)draft.history.shift();
   }
   function selectPiece(key){
@@ -2592,6 +2700,19 @@
     }
     return true;
   }
+  // A near miss on a small touch screen can still land against a wall.
+  // Never move a different piece or silently jump across the room.
+  function dropPiece(key,item){
+    if(!placementProblem(key,item))return positionPiece(key,item);
+    const [id,x,y,...pose]=item;
+    for(const radius of [4,9,15,22,30]){
+      for(const [u,v] of [[1,0],[-1,0],[0,1],[0,-1],[.71,.71],[-.71,.71],[.71,-.71],[-.71,-.71]]){
+        const row=[id,x+Math.round(u*radius),y+Math.round(v*radius),...pose];
+        if(!placementProblem(key,row)&&!sameItem(draft.items[key],row))return positionPiece(key,row);
+      }
+    }
+    return positionPiece(key,item);
+  }
   function addPiece(id,source=null){
     if(!catalog[id]?.rooms.includes(currentRoom)){notice=errors.house_geometry_room;return;}
     const group=category(id);
@@ -2603,6 +2724,15 @@
     for(let x=34;x<=366;x+=16)for(let y=34;y<=366;y+=16)candidates.push([x,y]);
     const distance=([x,y])=>(x-cx)**2+(y-cy)**2;
     candidates.sort((a,b)=>distance(a)-distance(b));
+    if(!source&&id==='catbed'){
+      if(draft.place==='living')candidates.unshift([125,306],[108,314],[94,308],[118,340],[184,330],[236,340]);
+      else candidates.unshift([118,302],[106,307],[98,324],[244,278],[306,232]);
+    }
+    if(!source&&id==='range')candidates.unshift([306,232],[79,232],[142,278],[240,278]);
+    if(!source&&id==='workstation'){
+      if(draft.place==='living')candidates.unshift([284,276],[282,268],[259,279],[189,232]);
+      else candidates.unshift([220,278],[217,278],[292,219],[316,218],[106,314]);
+    }
     if(!source&&id==='swing'){
       // Prefer side-by-side seating to keep both silhouettes and the
       // doorway clear, including when the original chair is still there.
@@ -2626,7 +2756,7 @@
       else delete merged[key];
     }
     draft.base=latest;draft.items=merged;draft.version=version;draft.conflicts=conflicts;draft.history=[];
-    if(!draft.items[selected])selectPiece(Object.keys(merged)[0]);
+    if(!draft.items[selected]||Object.keys(conflicts).length)layoutPage('home');
     notice=Object.keys(conflicts).length?'你的草稿已保留，请选定冲突家具的摆法。':'已合并对方的更新，可以检查后保存。';
     return true;
   }
@@ -2675,7 +2805,8 @@
     return {id:meal.id,meal:meal.id,dish:meal.dish,items,progress};
   }
   function kitchenViewKey() {
-    return JSON.stringify([model.role,model.boyRole,model.paired,model.supper,kitchenDraft]);
+    return JSON.stringify([model.role,model.boyRole,model.paired,kitchenMode,ovenKey,model.layoutVersions.kitchen,
+      kitchenMode==='bake'?model.devices?.kitchen?.[ovenKey]:model.supper,kitchenMode==='dinner'&&kitchenDraft]);
   }
   function renderSupper(place,x,y,size) {
     if(place!=='kitchen' || !model?.supper)return;
@@ -2686,6 +2817,24 @@
     else recipe.items.forEach((item,i)=>sprite(kitchenArt,item,3,3,x+(i-.5)*size*.24,top,size*.26));
   }
   function renderCook() {
+    bakery.close();
+    const ovens=pieces('kitchen',model,false).filter(p=>p.id==='range');
+    const oven=ovens.find(p=>p.key===ovenKey)||(!ovenKey?ovens[0]:null);
+    const tabs=el('div',undefined,'bake-tabs');
+    addButton(tabs,'双人做饭',kitchenMode==='dinner',{kitchenMode:'dinner'});
+    addButton(tabs,oven?'面包烘焙':'摆面包厨房',kitchenMode==='bake',{kitchenMode:'bake'});
+    drawer.append(tabs);
+    if(kitchenMode==='bake'){
+      const station=el('div',undefined,'cook-station');
+      drawer.append(station);
+      if(!oven){station.append(el('p','面包厨房刚刚被收起来了。'));return;}
+      ovenKey=oven.key;
+      const d=model.devices?.kitchen?.[ovenKey]||{};
+      station.dataset.serial=String(d.serial||0);
+      station.dataset.version=String(model.layoutVersions.kitchen||0);
+      bakery.render(station,d,model.role);
+      return;
+    }
     loadKitchenArt();
     const meal=model.supper, prepared=meal?.step==='prepare';
     const canCook=prepared && meal.by!==model.role;
@@ -2893,14 +3042,13 @@
     drawer.append(row);
   }
   function pickFurniture(id) {
+    if(!allowedPiece(id,currentRoom))return;
     const existing=draft.items[selected];
-    if(!draft.adding && existing && category(existing[0])===slot){
-      if(existing[0]!==id){
-        const row=[id,...existing.slice(1,4)],limit=turnLimit(id);
-        positionPiece(selected,turned(row,clamp(existing[4]||0,-limit,limit)));
-      }
-    }
-    else addPiece(id);
+    if(draft.page==='replace' && existing && category(existing[0])===category(id)){
+      const row=[id,...existing.slice(1,4)],limit=turnLimit(id);
+      if(!catalog[id].flip)row[3]=false;
+      if(positionPiece(selected,turned(row,clamp(existing[4]||0,-limit,limit))))layoutPage('piece');
+    }else if(draft.page==='add'&&addPiece(id))layoutPage('piece');
     render();draw();
   }
   function openOverview() {
@@ -2926,21 +3074,24 @@
     }
     if(data.command==='self'&&!panel&&!travel){showRoom(model.positions[model.role]);return;}
     if(data.room){await visit(data.room);return;}
+    if(data.command==='find'||data.command==='find-partner'){
+      if(!model.paired)return;
+      const room=model.positions[peer()];
+      if(!await visit(room))return;
+      if(model && !overview && currentRoom===room && model.positions[peer()]===room){
+        roomFocusX=standingFor(peer())?.x??scenes.project(room,...anchor(peer()))[0];panX=0;draw();
+      }
+      return;
+    }
     if(writing || travel)return;
     if(panel==='wardrobe'){await changeWardrobe(data);return;}
     if(panel==='portrait'){await portraitSession?.act(data);return;}
     if(data.command==='portrait'){openPanel('portrait');return;}
-    if(data.command==='rugs' && model.rugs && !overview){
-      if(await leaveChoice())openPanel('rugs');
-      return;
-    }
-    if(panel==='rugs'){
-      if(data.rug && Object.keys(rugNames).includes(data.rug)){
-        rugChoice={style:data.rug,previous:model.rugs[currentRoom]};notice='';render();draw();
-      }else if(data.command==='rug-save' && await update({action:'rug',place:currentRoom,...rugChoice})){
-        closePanel();notice='地毯已保存。';render();draw();
+    if(draft?.page==='rugs'&&data.rug&&validRug(data.rug,currentRoom)){
+      if(data.rug!==draft.rug.style){
+        rememberLayout();draft.rug.style=data.rug;notice='';
       }
-      return;
+      render();draw();return;
     }
     if(data.fixture && data.stairType && panel==='fixtures'){
       await update({action:'fixture',fixture:data.fixture,type:data.stairType});return;
@@ -2953,7 +3104,7 @@
       const [id,x,y,...pose]=draft.items[selected], [dx,dy]={left:[-5,0],right:[5,0],up:[0,-5],down:[0,5]}[data.nudge];
       positionPiece(selected,[id,x+dx,y+dy,...pose]);render();draw();return;
     }
-    if(data.placed && draft){draft.adding=false;selectPiece(data.placed);render();draw();return;}
+    if(data.placed && draft){selectPiece(data.placed);layoutPage('piece');notice='';render();draw();return;}
     if(data.layoutChoice && draft?.conflicts[data.piece]){
       const key=data.piece;
       if(data.layoutChoice==='peer'){
@@ -2961,35 +3112,77 @@
         else delete draft.items[key];
       }
       delete draft.conflicts[key];
-      if(!draft.items[selected])selectPiece(Object.keys(draft.items)[0]);
+      if(!draft.items[selected])layoutPage('home');
       notice=Object.keys(draft.conflicts).length?'请选定剩余家具的摆法。':'可以检查布置后保存。';
       render();draw();return;
     }
-    if(data.slot && draft){slot=data.slot;selectPiece(Object.keys(draft.items).find(k=>category(draft.items[k][0])===slot));render();draw();return;}
+    if(data.slot && draft){slot=data.slot;notice='';drawer.scrollTop=0;render();draw();return;}
     if(data.item && draft){pickFurniture(data.item);return;}
     if(data.photo && panel==='frame' && canEditFrame(currentRoom)){
       if(await update({action:'frame',place:currentRoom,photo:data.photo})){closePanel();render();draw();}
       return;
     }
     if(data.reply){reply=[...model.notes,...olderNotes].find(n=>n.seq===Number(data.reply));noteKey='';render();drawer.querySelector('textarea').focus();return;}
+    if(data.kitchenMode&&panel==='cook'){
+      if(data.kitchenMode==='bake'){
+        const oven=pieces('kitchen',model,false).find(p=>p.id==='range'&&p.key===ovenKey)
+          ||pieces('kitchen',model,false).find(p=>p.id==='range');
+        if(!oven){closePanel();seekDevice('range');return;}
+        ovenKey=oven.key;
+      }
+      kitchenMode=data.kitchenMode;render();return;
+    }
+    if(data.bake&&panel==='cook'&&kitchenMode==='bake'){
+      const source=drawer.querySelector('.cook-station')?.dataset;
+      if(!source)return;
+      await update({action:'device',item:'range',place:'kitchen',slot:ovenKey,bake:data.bake,
+        recipe:data.recipe,topping:data.topping,serial:Number(source.serial),version:Number(source.version)});
+      return;
+    }
     if(data.dish && recipes[data.dish] && model.supper?.step!=='prepare'){
       kitchenDraft={id:uid(),previousId:model.supper?.id || null,dish:data.dish,items:[],progress:0};
       render();return;
     }
     if(data.cookItem!==undefined){selectCookItem(Number(data.cookItem));return;}
     const cmd=data.command;
+    if(cmd==='kitten'){
+      deviceTarget=null;openPanel('kitten');
+      try{await window.HomeResidents?.prepareKitten();draw();}
+      catch{notice='没能载入小猫，请重新打开。';render();}
+      return;
+    }
+    if(data.trick&&panel==='kitten'){
+      const place=currentRoom;
+      const slot=kitten.findBed(place,deviceTarget?.asset==='catbed'?deviceTarget.slot:null)?.key
+        ||kitten.findBed(place)?.key||null;
+      if(data.trick==='pat')stereo.purr();
+      await update({action:'pet',trick:data.trick,place,slot,version:model.layoutVersions?.[place]||0,
+        serial:model.kitten?.serial||0});return;
+    }
+    if(cmd==='open-oven'){seekDevice('range');return;}
     if(data.placeProp){seekDevice(data.placeProp);return;}
     if(cmd==='record-deck'||cmd==='swing-seat'){seekDevice(cmd==='record-deck'?'gramophone':'swing');return;}
+    if(cmd==='rock-chair'||cmd==='use-pc'){
+      const slot=model.actors?.[model.role]?.seat,place=currentRoom;
+      const piece=pieces(place).find(p=>p.key===slot);
+      if(piece?.id==='workstation'&&cmd==='use-pc')openDevice(pieceTarget(place,piece));
+      if(piece?.id==='armchair'&&cmd==='rock-chair'){
+        const d=model.devices?.[place]?.[slot];
+        await update({action:'device',place,slot,item:piece.id,serial:d?.serial||0,
+          version:model.layoutVersions?.[place]||0,on:d?.on===false});
+      }
+      return;
+    }
     if(cmd==='stand-up'){
       const seat=pieces(currentRoom).find(p=>p.key===model.actors?.[model.role]?.seat);
       if(seat){closePanel();render();walk(actions.approach(seat,model.role));}
       return;
     }
-    if(data.desktop||data.track!==undefined||['power','pet','fireside','listen','pause-song','mute-here'].includes(cmd)){
+    if(data.desktop||data.track!==undefined||['power','fireside','listen','pause-song','mute-here'].includes(cmd)){
       await deviceCommand(data);return;
     }
     if(cmd==='quiet-motion'){
-      quietMotion=!quietMotion;
+      quietMotion=!quietMotion;kitten.sync(model);
       try{localStorage.setItem('heart-home-quiet',quietMotion?'1':'0');}catch{}
       draw();render();return;
     }
@@ -3001,19 +3194,16 @@
       if(cmd==='rest' && !seat){notice='可以先在这里摆一张床或椅子。';render();return;}
       const target=cmd==='rest'?pieceTarget(currentRoom,seat):roomAction(cmd);
       closePanel();render();draw();
-      if(target)interact(target);
+      if(cmd==='cook'&&target?.asset==='range'){
+        const piece=pieces(currentRoom).find(p=>p.key===target.slot);
+        walk(actions.approach(piece,model.role),'idle',()=>{
+          kitchenMode='dinner';ovenKey=target.slot;openPanel('cook');
+        },target);
+      }else if(target)interact(target);
       else{++intent;useFurniture(cmd,null);}
       return;
     }
-    if(cmd==='flowers'||cmd==='journal'){openPanel(cmd);return;}
-    if(cmd==='find'){
-      const room=model.positions[peer()];
-      if(!await visit(room))return;
-      if(model && !overview && currentRoom===room && model.positions[peer()]===room){
-        roomFocusX=scenes.project(room,...anchor(peer()))[0];panX=0;draw();
-      }
-      return;
-    }
+    if(cmd==='flowers'){openPanel(cmd);return;}
     if(cmd==='accept-invite' && model.invite){
       const {place,id}=model.invite;
       if(!await visit(place))return;
@@ -3084,24 +3274,38 @@
       const {id,dish}=kitchenDraft;
       await update({action:'cook',id,dish,step:'serve'});return;
     }
-    if(cmd==='add-mode'||cmd==='replace-mode'){if(draft){draft.adding=cmd==='add-mode';render();}return;}
-    if(cmd==='straighten' && draft?.items[selected]){positionPiece(selected,turned(draft.items[selected],0));render();draw();return;}
-    if(cmd==='catalog' && draft){draft.catalog=!draft.catalog;draft.adding=draft.catalog;render();draw();return;}
-    if(cmd==='undo' && draft?.history.length){
-      const old=draft.history.pop();draft.items=old.items;selectPiece(old.selected);render();draw();return;
+    if(draft){
+      const page=({'layout-back':({extra:'piece',replace:'piece',rotate:'piece',tune:'extra'})[draft.page]||'home',
+        'layout-placed':'placed','layout-extra':'extra','layout-rotate':'rotate','layout-tune':'tune',
+        'replace-mode':'replace',catalog:'add',rugs:'rugs'})[cmd];
+      if(page){layoutPage(page);notice='';render();draw();return;}
     }
-    if(cmd==='copy' && draft?.items[selected]){addPiece(draft.items[selected][0],draft.items[selected]);render();draw();return;}
+    if(cmd==='straighten' && draft?.items[selected]){positionPiece(selected,turned(draft.items[selected],0));render();draw();return;}
+    if(cmd==='undo' && draft?.history.length){
+      const old=draft.history.pop(),rug=choiceOrNone(old.rug??draft.rug.previous,currentRoom);
+      const onlyRug=draft.rug.style!==rug;draft.rug.style=rug;draft.items=old.items;
+      selectPiece(old.selected);layoutPage(onlyRug?'rugs':draft.items[selected]?'piece':'home');
+      notice='';render();draw();return;
+    }
+    if(cmd==='copy' && draft?.items[selected]){if(addPiece(draft.items[selected][0],draft.items[selected]))layoutPage('piece');render();draw();return;}
     if(cmd==='flip' && draft?.items[selected] && catalog[draft.items[selected][0]].flip){const row=[...draft.items[selected]];row[3]=!row[3];positionPiece(selected,row);render();draw();return;}
-    if(cmd==='remove' && draft){rememberLayout();delete draft.items[selected];selectPiece(Object.keys(draft.items)[0]);render();draw();return;}
+    if(cmd==='remove' && draft?.items[selected]){
+      rememberLayout();delete draft.items[selected];layoutPage('home');notice='已收起，可以撤销。';render();draw();return;
+    }
     if(cmd==='save' && draft){
       mergeLayout();
       if(Object.keys(draft.conflicts).length){render();draw();return;}
       for(const [key,item] of Object.entries(draft.items)){
         if(sameFootprint(draft.base[key],item))continue;
         const problem=placementProblem(key,item);
-        if(problem){selectPiece(key);notice=furnitureName(item[0])+'：'+problem;render();draw();return;}
+        if(problem){selectPiece(key);layoutPage('piece');notice=furnitureName(item[0])+' · '+problem;render();draw();return;}
       }
-      if(await update({action:'arrange',place:currentRoom,pieces:draft.items,version:draft.version})){
+      const rug=draft.rug.style!==draft.rug.previous?draft.rug:null;
+      const furniture=Object.keys({...draft.base,...draft.items}).some(k=>!sameItem(draft.base[k],draft.items[k]));
+      if(!furniture&&!rug){recordDraft(true);closePanel();notice='布置已同步。';render();draw();return;}
+      const payload=furniture?{action:'arrange',place:currentRoom,pieces:draft.items,version:draft.version,...(rug?{rug}:{})}
+        :{action:'rug',place:currentRoom,...rug};
+      if(await update(payload)){
         recordDraft(true);closePanel();notice='布置已保存。';render();draw();
       }return;
     }
@@ -3140,7 +3344,7 @@
     if(cmd==='unframe' && panel==='frame' && canEditFrame(currentRoom) &&
         await update({action:'frame',place:currentRoom,photo:null})){closePanel();render();draw();}
   }
-  const roomIcons={living:'loveseat',kitchen:'range',bedroom:'bed',balcony:'plant',terrace:'armchair'};
+  const roomIcons={living:'loveseat',kitchen:'range',bedroom:'bed',balcony:'flowershelf',terrace:'armchair'};
   for(const place of roomOrder){
     const {name,floor}=places[place],button=addButton(roomBar,name,false,{room:place,floor});
     button.replaceChildren(el('span',name,'house-room-caption'),el('small',floor,'house-room-floor'));
@@ -3190,31 +3394,69 @@
   drawer.addEventListener('pointerup',endKitchenGesture);
   drawer.addEventListener('pointercancel',endKitchenGesture);
   drawer.addEventListener('lostpointercapture',endKitchenGesture);
-  function hitAt(p) {
+  function hitAt(p,room=currentRoom) {
     // A stopped resident is in front of the stairs and the open doorway.
     // Their body remains tappable, the rest of the passage stays navigable.
-    const sorted=[...hits].reverse();
+    const sorted=[...hits].reverse().filter(h=>!draft||h.slot&&draft.items[h.slot]);
+    if(draft&&selected)sorted.sort((a,b)=>Number(b.slot===selected)-Number(a.slot===selected));
     if(standingFor(model.role)||standingFor(peer()))sorted.sort((a,b)=>Number(a.id==='exit')-Number(b.id==='exit'));
     return sorted.find(h=>{
-      if(h.place!==currentRoom || p.sx<h.x || p.sx>=h.x+h.w || p.sy<h.y || p.sy>=h.y+h.h)return false;
+      if(h.place!==room || p.sx<h.x || p.sx>=h.x+h.w || p.sy<h.y || p.sy>=h.y+h.h)return false;
       if(h.stairs)return scenes.onStairs(p.sx,p.sy);
       return sameSilhouette(h,p.sx-h.x,p.sy-h.y);
     });
   }
-  function targetAt(point,touch) {
-    const hit=hitAt(point);
+  function targetAt(point,touch,room=currentRoom) {
+    const hit=hitAt(point,room);
     if(hit || !touch)return hit;
     const tolerance=8/camera.scale;
     for(const [dx,dy] of [[0,-1],[0,1],[-1,0],[1,0]]){
-      const near=hitAt({sx:point.sx+dx*tolerance,sy:point.sy+dy*tolerance});
+      const near=hitAt({sx:point.sx+dx*tolerance,sy:point.sy+dy*tolerance},room);
       if(near)return near;
     }
+  }
+  function tapTarget(p,touch){
+    // Take the world position at touch-down. A tracking camera can already
+    // have moved by the time the same finger is released.
+    const moving=!panel&&!overview&&!!(travel||motion||transition);
+    const place=moving?(roomAt(p)||currentRoom):currentRoom;
+    let hit=targetAt(p,touch,place);
+    if(!travel?.crossing && place!==currentRoom){
+      const gate=targetAt(p,touch);
+      if(gate?.id==='exit')hit=gate;
+    }
+    if(moving && ['wardrobe','greet'].includes(hit?.id) && !hit.slot)hit=null;
+    const floor=scenes.unproject(place,p.sx,p.sy);
+    return {place,hit,floor,moving,world:p};
+  }
+  async function goToTap({place,hit,floor,moving,world}){
+    if(hit?.id==='exit')return visit(hit.to);
+    const onFloor=floor.every(n=>n>=0&&n<=4);
+    if(!moving&&!hit&&!onFloor){
+      const room=roomAt(world);
+      if(room&&room!==currentRoom)return visit(room);
+      return;
+    }
+    if(travel?.crossing||place!==currentRoom||standingFor(model.role)){
+      const stamp=generation;
+      if(!await visit(place,true)||stamp!==generation||!active||travel||panel||currentRoom!==place)return;
+    }else if(travel){
+      travel=null;++intent;notice='';render();
+    }
+    if(hit?.slot){
+      const item=pieces(place).find(item=>item.key===hit.slot);
+      if(!item||item.id!==hit.asset||item.x!==hit.point[0]||item.y!==hit.point[1]){
+        notice='家具挪了位置，再点一下。';render();return;
+      }
+    }
+    if(hit)interact(moving&&hit.id==='kitten'?{...hit,approachCat:true}:hit);
+    else walk(floor.map(n=>clamp(n,0,4)));
   }
   function pinchDistance(){
     const [a,b]=Array.from(pointers.values());return Math.hypot(a.x-b.x,a.y-b.y);
   }
   function cancelDrag(){
-    if(drag && draft)draft.items[drag.key]=drag.original;
+    if(drag && draft){draft.items[drag.key]=drag.original;selectPiece(drag.previous);}
     drag=null;
   }
   function zoomAt(next,x,y){
@@ -3227,27 +3469,19 @@
   }
   canvas.addEventListener('pointerdown',e=>{
     if(!active || !model || !camera || (e.pointerType==='mouse' && e.button!==0))return;
-    if(canStop() && !pointers.size){
-      const own=occupants.get(model.role),p=worldPoint(e);
-      if(own && Math.abs(p.sx-own.x)<Math.max(own.height*.29,22/camera.scale) &&
-          p.sy>own.topY-9/camera.scale && p.sy<own.y+10/camera.scale){
-        canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
-        gesture={x:e.clientX,y:e.clientY,panX,panY,stop:true,moved:false};
-        return;
-      }
-    }
-    if(writing || travel || transition)return;
+    if(busyWithAction() || (transition&&!!panel))return;
     canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(pointers.size===2){
       cancelDrag();gesture={pinch:Math.max(1,pinchDistance()),zoom,moved:true};return;
     }
     if(pointers.size!==1)return;
-    const p=worldPoint(e),hit=targetAt(p,e.pointerType==='touch');
-    gesture={x:e.clientX,y:e.clientY,panX,panY,moved:false,hit};
-    if(hit?.slot && panel==='decorate' && draft.items[hit.slot]){
-      selectPiece(hit.slot);
-      drag={key:hit.slot,original:[...draft.items[hit.slot]],x:p.x,y:p.y};
-      notice='';render();draw();
+    const p=worldPoint(e),tap=tapTarget(p,e.pointerType==='touch'),hit=tap.hit;
+    gesture={x:e.clientX,y:e.clientY,panX,panY,moved:false,...tap};
+    if(hit?.slot && panel==='decorate' && draft.items[hit.slot] && !Object.keys(draft.conflicts).length){
+      const previous=selected;selectPiece(hit.slot);
+      drag={previous,key:hit.slot,original:[...draft.items[hit.slot]],x:p.x,y:p.y};
+      // Do not resize the sheet while a finger still owns a drag.
+      notice='';draw();
     } else if(hit)draw();
   });
   canvas.addEventListener('pointermove',e=>{
@@ -3261,7 +3495,7 @@
     const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
     if(!gesture.moved && Math.hypot(dx,dy)<6)return;
     gesture.moved=true;
-    if(gesture.stop && travel)return;
+    if(travel?.crossing)return;
     if(drag && draft){
       const p=worldPoint(e),item=draft.items[drag.key];
       item[1]=clamp(Math.round(drag.original[1]+(p.x-drag.x)*100),22,378);
@@ -3270,23 +3504,23 @@
   });
   canvas.addEventListener('pointerup',e=>{
     if(!pointers.delete(e.pointerId))return;
-    const last=gesture,placed=drag && last?.moved,finishedDrag=drag;
+    const last=gesture,finishedDrag=drag;
     if(!pointers.size)gesture=null;
     drag=null;
-    if(last?.stop&&!last.moved){stopWalking();return;}
-    if(!active || writing || !last){draw();return;}
-    if(placed && panel==='decorate' && draft){
+    if(!active || busyWithAction() || !last){draw();return;}
+    if(finishedDrag && panel==='decorate' && draft){
+      layoutPage('piece');
       const item=draft.items[finishedDrag.key];
       draft.items[finishedDrag.key]=finishedDrag.original;
-      if(!sameItem(item,finishedDrag.original))positionPiece(finishedDrag.key,item);
+      if(!sameItem(item,finishedDrag.original))dropPiece(finishedDrag.key,item);
       render();draw();return;
     }
     if(last.moved){draw();return;}
-    if(panel==='rugs')return;
     if(panel==='decorate'){
+      if(Object.keys(draft.conflicts).length)return;
       const p=worldPoint(e),item=draft?.items[selected];
-      if(item && !last.hit?.slot && p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4){
-        positionPiece(selected,[item[0],clamp(Math.round(p.x*100),22,378),clamp(Math.round(p.y*100),22,378),...item.slice(3)]);
+      if(item && piecePages.has(draft.page) && !last.hit?.slot && p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4){
+        dropPiece(selected,[item[0],clamp(Math.round(p.x*100),22,378),clamp(Math.round(p.y*100),22,378),...item.slice(3)]);
         render();draw();
       }
       return;
@@ -3297,10 +3531,7 @@
       if(last.hit?.id==='greet'&&model.positions[peer()]===currentRoom){interact(last.hit);return;}
       const room=panoramaRoom(e);if(room)void visit(room);return;
     }
-    if(last.hit){interact(last.hit);return;}
-    const p=worldPoint(e);
-    if(p.x>=0 && p.x<=4 && p.y>=0 && p.y<=4)walk([p.x,p.y]);
-    else{const room=panoramaRoom(e);if(room&&room!==currentRoom)void visit(room);}
+    void goToTap(last);
   });
   function cancelPointer(e) {
     if(!pointers.delete(e.pointerId))return;
@@ -3315,14 +3546,14 @@
     const bundledIOS=next===true && platform==='ios' && standalone && window.location.protocol==='file:';
     next=bundledIOS?'native-session':typeof next==='string' && /^[A-Za-z0-9_-]{43}$/.test(next)?next:'';
     if(next===credential && platform===nativePlatform)return;
-    stereo.stop();deviceTarget=null;swingFocus=null;
+    stereo.stop();kitten.clear();deviceTarget=null;swingFocus=null;
     residentTicket++;residentSignature='';readyModels=false;modelError='';otherTransfers.clear();facing.clear();occupants.clear();
     cancelAnimationFrame(frame);clearTimeout(ambientTimer);
     if(!next){for(const slot of ['1','2'])window.HomeResidents?.drop(slot);}
     if(!closeEditorAfterChoice && active && next!==credential && dirtyEditor())recordDraft();
     ++generation;++intent;++galleryTicket;
     clearTimeout(timer);if(poll)poll.abort();poll=null;writing=false;
-    clearTimeout(arrivalTimer);motionFlight?.controller.abort();motionFlight=null;motion=null;floorMark=null;actionEffect=null;travel=null;
+    clearTimeout(arrivalTimer);motionFlight?.controller.abort();motionFlight=null;motion=null;floorMark=null;actionEffect=null;travel=null;stepWrite=null;
     active=!!next;credential=next;nativePlatform=platform;controls.disabled=false;
     seatOffer=null;flowerRequest=null;model=null;markingRead=0;framePhotos.clear();noteText='';noteKey='';olderNotes=[];trails={};notice='';
     kitchenDraft=null;kitchenPointer=null;kitchenServeTap=null;kitchenDraggedAt=-Infinity;
@@ -3363,7 +3594,7 @@
 
   if(window.ResizeObserver)new ResizeObserver(()=>{
     house.style.setProperty('--editing-inset',Math.max(0,drawer.offsetHeight+parseFloat(getComputedStyle(controls).paddingBottom)-28)+'px');
-    if(active && house.classList.contains('is-decorating'))draw();
+    if(active && (activityFocus||house.classList.contains('is-decorating')))draw();
   }).observe(controls);
   const resizeScene=()=>{
     draw();
