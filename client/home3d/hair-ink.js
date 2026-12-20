@@ -1,3 +1,4 @@
+import {tuckUnderCap} from './headwear.js';
 import * as THREE from 'three';
 
 // sRGB samples for the shadow, body and sunlit tips of each style.
@@ -101,15 +102,17 @@ export function applyHair(object, style, hat='none', variant=0) {
     material.customProgramCacheKey = () => 'heart-note-hair-ink-' + hat + style;
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
-        inkToHead: {value: toHead}, toHair: { value: toHair }, inkDark: { value: dark },
+        inkToHead: {value: toHead}, inkFromHead:{value:toHead.clone().invert()}, toHair: { value: toHair }, inkDark: { value: dark },
         inkBase: { value: base }, inkLight: { value: light },
         inkCurl: { value: style === 'crop' ? 1.18 : .74 },
       });
-      shader.vertexShader = 'uniform mat4 toHair, inkToHead; varying vec3 vInkPoint, vHead;\n' +
+      shader.vertexShader = 'uniform mat4 toHair, inkToHead, inkFromHead; varying vec3 vInkPoint, vHead;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', `
           #include <begin_vertex>
           vInkPoint = (toHair * vec4(position, 1.)).xyz;
           vHead = (inkToHead * vec4(position, 1.)).xyz;
+          ${tuckUnderCap(hat,'vHead')}
+          ${hat==='none'?'':'transformed=(inkFromHead*vec4(vHead,1.)).xyz;'}
         `);
       shader.fragmentShader = ink + shader.fragmentShader.replace('#include <opaque_fragment>', `
         // Occlude the inner edge of the wig behind the ears and the crown inside a cap.
@@ -126,6 +129,7 @@ export function applyHair(object, style, hat='none', variant=0) {
         `}
         ${hat === 'none' ? '' : 'if (vHead.y > ' + ({bucket:'.864',beanie:'.831',beret:'.920'})[hat] + ') discard;'}
         outgoingLight = inkHair(outgoingLight, normal);
+        ${hat==='none'?'':'outgoingLight*=1.-.23*smoothstep(.45,.716,vHead.y);'}
         #include <opaque_fragment>
       `);
     };

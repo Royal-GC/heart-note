@@ -76,6 +76,13 @@ async function watch(page) {
         const m=this.getTransform(),c=this.canvas,r=c.getBoundingClientRect();
         checks.matrix=[m.a*r.width/c.width,m.e*r.width/c.width,m.f*r.height/c.height];
         checks.frames++;
+        // The artwork has extra bleed on tall phones. It should never
+        // become extra pan space, even halfway through a door transition.
+        const above=m.f/m.d,below=(c.height-m.f)/m.d-HeartScenes.height;
+        const span=above+below;
+        if(span<=514?(above>259.5||below>255.5):Math.abs(above-span*259/514)>.5){
+          checks.gaps.push(['vertical framing',above,below,span]);
+        }
         if(m.e>0||m.f-518*m.d>0||m.e+m.a*HeartScenes.width<c.width||m.f+m.d*(HeartScenes.height+510)<c.height){
           checks.gaps.push([m.e,m.f,m.a,m.d,c.width,c.height]);
         }
@@ -193,7 +200,7 @@ async function run(a,b) {
     }
     await a.mouse.move(mx,my);await a.mouse.wheel(0,2300);
     await checkEdges(a,'restored-'+tag);
-    console.log('PASS',tag,'zoom + extreme drags + corners');
+    console.log('PASS',tag,'zoom + half sky/lawn limits + extreme drags + corners');
   }
   assert.deepEqual((await home(a)).positions,start.positions);
   await tap(a,'self');await sleep(a);

@@ -191,7 +191,7 @@ async function check(){
       await p.setViewportSize({width:393,height:852});
       await p.locator('[data-command=wardrobe-save]').tap();
       await p.locator('.wardrobe-closet').waitFor({state:'hidden'});
-      const getHome=async member=>(await (await context.request.get(url+'api/home?scene=3&wardrobe=separates',
+      const getHome=async member=>(await (await context.request.get(url+'api/home?scene=4&wardrobe=separates',
         {headers:{Authorization:'Bearer '+member.token}})).json());
       const own=await getHome(user), other=await getHome(side?room:peer);
       assert.equal(own.features[own.role].hair,side+4);

@@ -118,7 +118,7 @@ async function run(browser){
     }
     await route.continue();
   };
-  await a.route('**/home?scene=3',holdSeat);
+  await a.route('**/home?scene=4*',holdSeat);
   const conflictStart=walks.length;
   await command(a,'more').tap();await command(a,'rest').tap();
   await Promise.race([received,delay(4000).then(()=>{throw Error('Seat request missing');})]);
@@ -129,7 +129,7 @@ async function run(browser){
     flips:{...old.flips.living,seat:!old.flips.living?.seat},version:old.layoutVersions.living || 0});
   release();
   await a.getByText('座位的布置有了变化，请重新点选。').waitFor();
-  await a.unroute('**/home?scene=3',holdSeat);
+  await a.unroute('**/home?scene=4*',holdSeat);
   const rejected=walks.slice(conflictStart).filter(x=>x.pose==='sit').length;
   assert.equal(rejected,1);
   const changed=await state(b);
@@ -142,14 +142,9 @@ async function run(browser){
   assert.equal(saved[0].version,changed.layoutVersions.living);
   assert.equal((await state(b)).actors['1'].seat,'seat');
   console.log('Repeated pending taps: '+rejected+' request; stale seat rejected. Next tap: '+saved.length+' request at current version.');
-  // A second transition used to open notes with no walk because camera hit boxes were empty.
   await command(a,'overview').tap();await delay(700);await press(room(a,'living'));
-  const firstNoteStart=walks.length;
-  await command(a,'notes').waitFor();await press(command(a,'notes'));await delay(120);
-  assert.equal(walks.slice(firstNoteStart).filter(x=>x.pose==='idle').length,1);
-  await a.locator('.house-drawer textarea').waitFor();
-  console.log('First paper-note shortcut during entry sent one approach walk and opened the note drawer.');
-  await command(a,'close').tap();await command(a,'more').tap();await command(a,'quiet-motion').tap();await command(a,'close').tap();
+  assert.equal(await a.locator('[data-command=notes],[data-unread]').count(),0);
+  await command(a,'more').tap();await command(a,'quiet-motion').tap();await command(a,'close').tap();
   await room(a,'terrace').tap();
   const stableRest=command(a,'rest');
   await a.waitForFunction(()=>!document.querySelector('.is-travelling') && document.querySelector('.house-room-name h2')?.textContent==='阳台');

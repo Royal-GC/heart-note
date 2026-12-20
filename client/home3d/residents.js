@@ -7,6 +7,7 @@ import {storySheets} from './story-features.js';
 import {copyTexturePixels,uploadedTexture} from './texture-upload.js';
 import {applyFace} from './face-ink.js';
 import {applyHair} from './hair-ink.js';
+import {fitHeadwear} from './headwear.js';
 import {kittenRenderer} from './kitten.js';
 import {createFurnishings} from './furnishings.js';
 import {patternFor,tailor} from './couture.js';
@@ -271,10 +272,7 @@ async function assemble(look){
   }
   let hatLayer,accessoryLayer;
   if(cap){
-    const hatModel=cap.clone();
-    hatModel.traverse(m=>{if(m.isMesh)m.material=m.material.clone();});
-    hatModel.scale.set(1.405,1.15,1.41);hatModel.position.set(0,-.032,.015);
-    tint(hatModel,{'moss-beret':[.48,1.12,.59],'cherry-beret':[1.25,.29,.39],'star-cap':[.71,.7,1.36],'berry-bonnet':[1.21,.46,.61],'honey-wool':[1.07,.48,.18],'snow-knit':[.42,.81,1.66],'vanilla-wool':[1.32,1.08,.72],'tea-beret':[.72,1.39,.85]}[g.hat]);
+    const hatModel=fitHeadwear(cap,hat,g.hat,id,hairIndex);
     head.add(hatModel);hatLayer=hatModel;
   }
   if(pin){
@@ -339,7 +337,7 @@ function release(role){
   role.root.removeFromParent();
   role.root.traverse(m=>{if(m.isMesh){
     m.material.dispose();m.skeleton?.dispose();
-    if(m.userData.tailored)m.geometry.dispose();
+    if(m.userData.tailored||m.userData.hatDecoration)m.geometry.dispose();
   }});
 }
 function ensure(slot,look){

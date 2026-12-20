@@ -41,7 +41,10 @@ def check(temp):
     home.change(first, {"action": "outfit", "avatar": 2, "outfit": old_outfit}, expanded=True)
     pieces = {"seat": ["armchair", 216, 190, True], "extra0": ["coffee", 283, 294, False]}
     for place in ("living", "kitchen", "balcony", "bedroom", "terrace"):
-        home.change(first, {"action": "arrange", "place": place, "version": 0, "pieces": pieces}, expanded=True)
+        # Keep the 3.1 room-specific furniture rules when constructing a v2 save.
+        allowed = {"bedroom": {"table": ["desk", 218, 160, False]},
+                   "kitchen": {"table": ["dining", 198, 180, False]}}.get(place, pieces)
+        home.change(first, {"action": "arrange", "place": place, "version": 0, "pieces": allowed}, expanded=True)
     meal = {"action": "cook", "dish": "青菜面", "id": str(uuid4()), "step": "prepare"}
     home.change(first, meal)
     note = {"action": "note", "text": "临时配对的升级记录", "id": str(uuid4())}
@@ -76,8 +79,11 @@ def check(temp):
     assert upgraded.authenticate(a["token"])["id"] == first["id"]
     assert upgraded.authenticate(b["token"])["id"] == second["id"]
     after = new.get(second, expanded=True)
-    for field in ("avatars", "outfits", "furniture", "layoutVersions", "decor", "frames", "fixtures", "notes"):
+    for field in ("avatars", "outfits", "furniture", "layoutVersions", "decor", "frames", "fixtures"):
         assert before[field] == after[field], field
+    assert not {"notes", "olderNotes", "readThrough"}.intersection(after)
+    with closing(upgraded.connect()) as db:
+        assert db.execute("SELECT text FROM home_notes").fetchone()[0] == note["text"]
     assert after["stairType"] == "solid"
     assert after["supper"]["id"] == meal["id"]
     assert after["garments"]["1"]["top"] == "cable-cardigan"
@@ -95,7 +101,7 @@ def check(temp):
     new.change(first, {"action": "walk", "place": "bedroom", "x": 2, "y": 3, "pose": "idle"})
     new.change(first, {"action": "wave", "place": "bedroom", "id": str(uuid4())})
     assert new.get(first, expanded=True)["positions"]["1"] == "terrace"
-    print("Initial upgrade: same pair and note, five layouts including extras, outfit, frame and pending kitchen relay.")
+    print("Initial upgrade: same pair, old note retained privately, five layouts including extras, outfit, frame and pending kitchen relay.")
 
     # Take an online SQLite snapshot (including committed WAL), restore to another path, and open it.
     with closing(upgraded.connect()) as src, closing(sqlite3.connect(temp / "backup.db")) as backup:

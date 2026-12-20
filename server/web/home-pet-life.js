@@ -6,7 +6,9 @@ window.HeartPetLife=(()=>{
   const floor=window.HeartFloor,actions=window.HeartActions,scene=window.HeartScenes;
   const rooms=['balcony','kitchen','living','bedroom','terrace'];
   const doors=window.HeartGeometry.doors;
-  const cycle=240000,slots=[0,12900,26500,42300,56500,72500,88000,103500,119500,135000,149000,164000,179500,194000];
+  // A longer slot leaves time for the slow route to finish before the next
+  // activity. A joining client can start at the previous scheduled stop.
+  const cycle=360000,slots=[0,27000,51500,76000,90000,114500,139000,163500,188000,202000,226500,251000,265000,290000];
   const route=[2,1,0,0,1,2,3,4,4,3,2,2,3];
   const activities={
     living:['groom','play','stretch','watch'],kitchen:['sniff','groom','watch'],
@@ -83,7 +85,10 @@ window.HeartPetLife=(()=>{
       let room=from.place,point=from.point,at=goal.at;
       const fromBed=from.bed&&(!goal.bed||goal.place!==room||from.slot!==goal.slot);
       if(fromBed&&!quiet)at+=385;
-      const walk=(a,b,start,loc)=>actions.trail(floor.route(a,b,things(loc)),loc,start,1,quiet);
+      // Slow down the shared walk clock, not the stride length. The paws and
+      // the body still travel together. Keep recalls and chasing a toy brisk.
+      const rate=goal.kind==='follow'?1.08:goal.manual?1:.62;
+      const walk=(a,b,start,loc,pace=rate)=>actions.trail(floor.route(a,b,things(loc)),loc,start,1,quiet,null,null,pace);
       function move(to){
         const trail=walk(point,to,at,room);
         legs.push({place:room,trail,start:at,end:trail.end});
@@ -92,7 +97,11 @@ window.HeartPetLife=(()=>{
       }
       // Turn around after landing, never in midair or halfway through a wall.
       if(from.gate&&!quiet){
-        legs.push(from.gate);room=from.gate.to;point=from.gate.land;at=from.gate.end;
+        // A call can arrive halfway down the stairs. Keep the exact current
+        // progress and change only the time needed for the remaining steps.
+        const gate=from.gate,elapsed=at-gate.start,ratio=gate.rate/rate;
+        const leg=ratio===1?gate:{...gate,start:at-elapsed*ratio,end:at+(gate.end-at)*ratio,rate};
+        legs.push(leg);room=leg.to;point=leg.land;at=leg.end;
       }
       let index=rooms.indexOf(room);
       const stop=rooms.indexOf(goal.place);
@@ -101,8 +110,8 @@ window.HeartPetLife=(()=>{
         const to=rooms[index],entry=floor.landing(door(to,room),things(to));
         move(floor.landing(door(room,to),things(room)));
         const course=scene.course(room,to,point,entry);
-        const end=at+(quiet?0:course.stairs?3150:Math.max(1640,course.length*6.45));
-        legs.push({course,from:room,to,land:entry,stand:point,start:at,end});
+        const end=at+(quiet?0:(course.stairs?3150:Math.max(1640,course.length*6.45))/rate);
+        legs.push({course,from:room,to,land:entry,stand:point,start:at,end,rate});
         at=end;room=to;point=entry;
       }
       const arrival=move(goal.target);
@@ -111,8 +120,8 @@ window.HeartPetLife=(()=>{
       if(goal.kind==='play'){
         const [x,y]=point;
         const away=floor.landing([x+(x>2?-1.08:1.08),y+(y>2?-.54:.54)],things(room));
-        outward=walk(point,away,start+480,room);
-        back=walk(last(outward),point,outward.end+570,room);
+        outward=walk(point,away,start+480,room,1);
+        back=walk(last(outward),point,outward.end+570,room,1);
       }
       return {...goal,arrival,start,outward,back,legs,fromBed,oldSlot:from.slot,oldRoom:from.place};
     }

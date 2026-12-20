@@ -11,7 +11,7 @@ async function run(browser){
   const owner=await(await api.post(root+'api/rooms',{data:{}})).json();
   const guest=await(await api.post(root+'api/join',{data:{invite:owner.invite}})).json();
   const home=async(data,who=data?owner:guest)=>{
-    const r=await api.fetch(root+'api/home?scene=3&wardrobe=separates',{method:data?'POST':'GET',
+    const r=await api.fetch(root+'api/home?scene=4&wardrobe=separates',{method:data?'POST':'GET',
       headers:{Authorization:'Bearer '+who.token},...(data?{data}:{})});
     const result=await r.json();assert.ok(r.ok(),result.error);return result;
   };
@@ -28,6 +28,8 @@ async function run(browser){
         const now=performance.now(),cr=travel?.crossing,s=sample(model.role,now);
         return {panel,notice,currentRoom,active:!!(travel||motion||writing||motionFlight||transition),
           dest:travel?.destination,clock:cr?crossingClock(cr,now):null,reverse:!!cr?.reverse,
+          mark:floorMark&&[floorMark.room,...floorMark.point],preview:!!travel?.peek,transition:!!transition,
+          edge:edgeTarget&&[edgeTarget.cx,edgeTarget.cy],gate:cr?.course.stairs?'stairs':cr?'hinge':'',started:cr?.start,
           point:s.point,moving:s.moving,travel:!!travel,plan:motion?.action};
       };
       window.pick=(place,id,x,y)=>{
@@ -42,7 +44,7 @@ async function run(browser){
     await route.fulfill({response,body});
   });
   let hold,notify;
-  await page.route('**/api/home?scene=3*',async route=>{
+  await page.route('**/api/home?scene=4*',async route=>{
     const r=route.request();
     if(r.method()!=='POST')return route.continue();
     const data=r.postDataJSON();
@@ -110,6 +112,9 @@ async function run(browser){
     await page.waitForSelector('.house-device.computer');
     assert.equal((await home()).actors['1'].seat,'table');
     await command('close');
+    // The camera is still pulling out of the desk. Establish a stationary
+    // reference for the next exact-tile assertion before delaying the POST.
+    await page.waitForFunction(()=>!walkInfo().active);
     console.log('PASS floor to interactive desk, seated before opening');
     const sent=delayNext(d=>d.place==='living'&&d.pose==='idle');
     await room('balcony');await sent;
@@ -129,6 +134,69 @@ async function run(browser){
     await room('kitchen');
     await settled('kitchen');
     console.log('PASS double turn at open hinge');
+    // Tap the off-screen pointer to see the destination. Keep changing the
+    // real landing across the hinge. No intermediate room-center walk.
+    const evidence=process.argv[3],shot=async name=>{
+      if(evidence)await page.screenshot({path:require('path').join(evidence,name+'.png')});
+    };
+    await room('living');
+    await page.waitForFunction(()=>walkInfo().edge);
+    const otherRoom=await info();assert.equal(otherRoom.mark[0],'living');
+    await shot('direction');
+    await page.touchscreen.tap(...otherRoom.edge);
+    await page.waitForFunction(()=>walkInfo().preview&&!walkInfo().transition);
+    assert.equal(await page.locator('.house-room-name h2').innerText(),'客厅');
+    await shot('peek');
+    await floor(2.125,3.625,'living');
+    assert.deepEqual((await info()).mark,['living',2.125,3.625]);
+    await page.waitForFunction(()=>walkInfo().clock>.25&&walkInfo().clock<.71&&!walkInfo().transition);
+    const crossing=await info();
+    await floor(.875,3.125,'living');
+    const retarget=await info();
+    assert.equal(retarget.started,crossing.started,'a landing edit must not restart the hinge');
+    assert.deepEqual(retarget.mark,['living',.875,3.125]);
+    await shot('hinge');
+    await settled('living',3,12);
+    console.log('PASS edge peek, new landing and a second tap mid-door, no hinge restart');
+    await room('bedroom');
+    await page.waitForFunction(()=>walkInfo().gate==='stairs'&&walkInfo().clock>.18);
+    const upstairs=await info();
+    assert.equal(upstairs.mark[0],'bedroom');
+    await room('bedroom');
+    await page.waitForFunction(()=>walkInfo().preview&&!walkInfo().transition);
+    await floor(2.375,3.125,'bedroom');
+    assert.deepEqual((await info()).mark,['bedroom',2.375,3.125]);
+    await page.waitForFunction(()=>!walkInfo().transition&&walkInfo().clock>.57);
+    await floor(3.375,3.375,'bedroom');
+    assert.equal((await info()).started,upstairs.started);
+    await shot('stairs');
+    await settled('bedroom',13,13);
+    console.log('PASS two upstairs landing edits while climbing with the same steps');
+    // A floor tap from rest in a different visible room should use its
+    // actual grid cell rather than replacing it with the default center.
+    // Bring the ground floor clear of the bottom navigation before tapping.
+    await page.mouse.move(179,640);await page.mouse.down();await page.mouse.move(179,476,{steps:10});await page.mouse.up();
+    await floor(3.375,3.375,'living');
+    assert.deepEqual((await info()).mark,['living',3.375,3.375]);
+    await settled('living',13,13);
+    console.log('PASS adjacent-room floor tap from a stationary camera');
+    // Set a point two rooms away. While the first door is still opening,
+    // change the point, then check that the second room keeps it, even
+    // if the first POST arrives after the second tap.
+    const pending=delayNext(data=>data.place==='kitchen');
+    await room('balcony');
+    await room('balcony');
+    await page.waitForFunction(()=>walkInfo().preview&&!walkInfo().transition);
+    await floor(2.125,3.625,'balcony');
+    await pending;
+    await room('balcony');
+    await page.waitForFunction(()=>walkInfo().preview&&!walkInfo().transition);
+    await floor(3.125,3.375,'balcony');
+    assert.deepEqual((await info()).mark,['balcony',3.125,3.375]);
+    await page.waitForFunction(()=>walkInfo().currentRoom==='kitchen'&&walkInfo().gate==='hinge');
+    assert.deepEqual((await info()).mark,['balcony',3.125,3.375]);
+    await settled('balcony',12,13);
+    console.log('PASS multi-room destination persists over two doors and a delayed save');
     await command('find');
     await settled('bedroom');
     assert.equal((await home()).positions['2'],'bedroom');

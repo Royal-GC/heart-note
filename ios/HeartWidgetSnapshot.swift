@@ -56,7 +56,6 @@ struct HeartWidgetSnapshot: Codable, Equatable {
         let floor: String
     }
     let anniversary: String?
-    let unreadNotes: Int
     let peerCooking: Bool
     var cards: Bool?
     var lastMissAt: String?

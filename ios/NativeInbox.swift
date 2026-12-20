@@ -353,7 +353,7 @@ private struct ChatRowFrames: PreferenceKey {
         widgetRefresh?.cancel()
         widgetGeneration += 1
         widgetRefresh = nil
-        var value = cards ?? HeartWidgetSnapshot(anniversary: roomState?.anniversary, unreadNotes: 0, peerCooking: false)
+        var value = cards ?? HeartWidgetSnapshot(anniversary: roomState?.anniversary, peerCooking: false)
         value.coverJPEG = jpeg
         value.coverKey = jpeg.map { SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined() }
         cards = value

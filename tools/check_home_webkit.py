@@ -88,7 +88,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const nativeFetch=window.fetch, seats=[];
       window.fetch=(path,options={})=>{
         const reply=nativeFetch(path,options);
-        if(options.method==='POST' && path==='/heart-note/api/home?scene=3'){
+        if(options.method==='POST' && path==='/heart-note/api/home?scene=4&wardrobe=separates'){
           const body=JSON.parse(options.body);
           if(body.action==='walk' && body.pose==='sit')seats.push({body,reply});
         }
@@ -101,15 +101,13 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       document.querySelector('.house-drawer [data-command=rest]').click();
       await until('seat POST',()=>seats.length>0);
       if(!(await seats[0].reply).ok)throw Error('Seat write rejected');
-      const confirmed=await read('home?scene=3');
+      const confirmed=await read('home?scene=4&wardrobe=separates');
       const seat=seats[0].body, actor=confirmed.actors[confirmed.role];
       if(seats.length!==1 || seat.place!=='living' || seat.seat!=='seat' ||
           seat.version!==(confirmed.layoutVersions.living || 0) || actor?.seat!=='seat' || actor.pose!=='sit')
         throw Error('First room entry seat request mismatch');
       window.fetch=nativeFetch;
-      const write = await fetch('/heart-note/api/home?scene=3',{method:'POST',body:JSON.stringify({action:'note',id:noteID,text:'WebKit 回环验证'})});
-      if(!write.ok) throw Error('write '+write.status);
-      const notes=await read('home/notes?before=9999');
+      if('notes' in confirmed || 'olderNotes' in confirmed)throw Error('retired content');
       const list=await read('vault');
       const photo=await fetch('/heart-note/api/vault/photos/'+list.photos[0].id);
       const png=new Uint8Array(await photo.arrayBuffer());
@@ -133,7 +131,7 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const upload=(fields,path='vault')=>fetch('/heart-note/api/'+path,{method:'POST',body:JSON.stringify(fields)});
       const capture={id:photoID,mime:'image/jpeg',data:booth.toDataURL('image/jpeg',.92).split(',')[1]};
       if(capture.data.length<32768)throw Error('Expected a photo larger than the ordinary write limit');
-      await rejected(upload(capture,'home?scene=3'),'oversize home request');
+      await rejected(upload(capture,'home?scene=4&wardrobe=separates'),'oversize home request');
       await rejected(upload(capture,'vault?extra=1'),'query in upload path');
       await rejected(upload({...capture,mime:'image/png'}),'wrong MIME');
       await rejected(upload({...capture,id:'00000000-0000-0000-0000-000000000000'}),'non-v4 UUID');
@@ -144,14 +142,14 @@ let game = NativeGame(token: readLine()!, openMeals: {}, didWrite: {didWrite=tru
       const jpeg=await fetch('/heart-note/api/vault/photos/'+photoID);
       if(jpeg.headers.get('Content-Type')!=='image/jpeg' ||
          (await jpeg.arrayBuffer()).byteLength!==atob(capture.data).length)throw Error('Photo readback failed');
-      return !!live.role && notes.notes[0].text==='WebKit 回环验证' && photo.headers.get('Content-Type')==='image/png' && png[0]===137 && png[1]===80;
+      return !!live.role && photo.headers.get('Content-Type')==='image/png' && png[0]===137 && png[1]===80;
       }catch(error){return String(error.message || error)}
     """
-    view.callAsyncJavaScript(script, arguments: ["noteID": UUID().uuidString.lowercased(), "photoID": UUID().uuidString.lowercased()], in: nil, in: .page) { result in
+    view.callAsyncJavaScript(script, arguments: ["photoID": UUID().uuidString.lowercased()], in: nil, in: .page) { result in
         switch result {
         case .success(let value):
             guard value as? Bool == true && didWrite else {print("Bridge assertion failed:",value as? String ?? "unexpected result");exit(1)}
-            print("macOS WKWebView: file HomeScene, five rooms, continuous stairs, 3D clothing and rig (seven poses, two directions), first room-entry control sent one confirmed sit, live scene=2 GET, note POST + write callback, notes, album and binary image/png all passed.")
+            print("macOS WKWebView: file HomeScene, five rooms, continuous stairs, 3D clothing and rig (seven poses, two directions), first room-entry control sent one confirmed sit, live scene=2 GET, scene 4 without notes, album and binary image/png all passed.")
             exit(0)
         case .failure(let error): print("Bridge failure:",error.localizedDescription);exit(1)
         }

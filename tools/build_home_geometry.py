@@ -27,7 +27,7 @@ for tile, name in enumerate(props):
     elif name == 'workstation':
         if profile.get('seatPose') != 'sit' or len(profile['seats']) != 1 or profile['action'] != 'computer':
             raise ValueError('Invalid desk chair')
-    elif profile['seats'] or profile['action'] not in ('light', 'notes', 'water', 'record', 'wardrobe', 'cook',
+    elif profile['seats'] or profile['action'] not in ('light', 'approach', 'water', 'record', 'wardrobe', 'cook',
                                                         'sky', 'fire', 'nest', 'computer'):
         raise ValueError(f'Invalid furniture action for {name}')
 

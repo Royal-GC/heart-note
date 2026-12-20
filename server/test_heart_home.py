@@ -182,21 +182,16 @@ class LittleHomeTests(unittest.TestCase):
         self.assertEqual(actual['actors']['2']['x'], 7)
         self.assertEqual(home.change(self.second, dict(action='move', place='kitchen'))['positions']['2'], 'kitchen')
 
-    def test_notes_retry_reply_read_and_isolation(self):
+    def test_retired_notes_are_private_and_cannot_be_changed(self):
         home = self.store.home
-        note = {"action": "note", "id": str(uuid4()), "text": "Weekend"}
-        seq = home.change(self.first, note)["notes"][0]["seq"]
-        self.assertEqual(len(home.change(self.first, note)["notes"]), 1)
-        reply = {"action": "note", "id": str(uuid4()), "text": "Yes!", "replyTo": seq}
-        with self.assertRaises(HomeError):
-            home.change(self.guest, reply)
-        home.change(self.second, reply)
-        home.change(self.second, {"action": "read", "seq": seq})
-        after = Store(self.path).home.get(self.first)
-        self.assertEqual(after["notes"][0]["quote"], "Weekend")
-        self.assertEqual(after["readThrough"]["2"], seq)
-        self.assertFalse(home.notes(self.guest, 99)["notes"])
-        self.assertEqual(home.notes(self.first, seq+1)["notes"][0]["seq"], seq)
+        for member in (self.first, self.second):
+            for action in (dict(action="note", id=str(uuid4()), text="Weekend"),
+                           dict(action="read", seq=1)):
+                with self.assertRaises(HomeError):
+                    home.change(member, action, expanded=3)
+            self.assertTrue({"notes", "olderNotes", "readThrough"}.isdisjoint(home.get(member)))
+        with closing(self.store.connect()) as db:
+            self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='home_notes'").fetchone())
 
     def test_layout_versioning_and_kitchen_relay(self):
         home = self.store.home
@@ -256,14 +251,14 @@ class LittleHomeTests(unittest.TestCase):
             model["journal"] = original
             db.execute("UPDATE little_homes SET model=? WHERE room_id=?", (json.dumps(model), room))
 
-        change = {"action": "note", "text": "纸条仍可读", "id": str(uuid4())}
+        change = {"action": "light", "place": "bedroom", "on": True}
         self.assertNotIn("journal", home.change(self.second, change, expanded=3))
         home.change(self.second, {"action": "water"})
         restarted = Store(self.path).home
         for member in (self.first, self.second, self.guest):
             for version in (False, True, 3):
                 self.assertNotIn("journal", restarted.get(member, expanded=version))
-        self.assertEqual(restarted.get(self.first)["notes"][0]["text"], "纸条仍可读")
+        self.assertNotIn("notes", restarted.get(self.first))
         with closing(self.store.connect()) as db:
             row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
             self.assertEqual(json.loads(row["model"])["journal"], original)

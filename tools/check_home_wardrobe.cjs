@@ -50,7 +50,7 @@ async function run() {
       const group=await groupFor(page,name);
       if(group)assert.equal(await page.locator('[data-wardrobe-group="'+group+'"]').getAttribute('aria-pressed'),'true');
     };
-    const state=async(page)=>page.evaluate(async()=> (await fetch('/heart-note/api/home?scene=3&wardrobe=separates',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}})).json());
+    const state=async(page)=>page.evaluate(async()=> (await fetch('/heart-note/api/home?scene=4&wardrobe=separates',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}})).json());
     await command('wardrobe');
     assert.equal(await p.locator('#house-sheet-title').innerText(),'超超的衣橱');
     await tab('top');

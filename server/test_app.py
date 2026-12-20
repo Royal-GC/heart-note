@@ -90,7 +90,6 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(self.request("POST", path, token=key, body=body)[0], 401)
         self.assertEqual(self.request("POST", "/widget/feed", token=key, body={})[0], 405)
         self.assertEqual(self.request("POST", "/state", token=first, body={"anniversary": "2023-05-20"})[0], 200)
-        self.request("POST", "/home", token=peer, body={"action": "note", "id": str(uuid.uuid4()), "text": "private"})
         self.assertEqual(read(), self.request("GET", "/widget", token=first))
         self.assertNotIn("private", str(read()))
         info = self.request("GET", "/widget/devices", token=first)[1]["devices"][0]
@@ -331,21 +330,26 @@ class ApiTests(unittest.TestCase):
                     body={**photo, "id": str(uuid.uuid4()), "meal": slot})[0], 200)
         self.request("POST", "/home", token=second, body={"action": "cook", "id": str(uuid.uuid4()),
             "dish": "双人饭团", "step": "prepare"})
-        response = self.request("POST", "/home", token=second, body={"action": "note", "id": str(uuid.uuid4()),
-            "text": "Shared note body"})
-        seq = response[1]["notes"][0]["seq"]
+        self.assertEqual(self.request("GET", "/home/notes", token=first)[0], 404)
+        self.assertEqual(self.request("POST", "/home", token=second, body={
+            "action": "note", "id": str(uuid.uuid4()), "text": "Shared note body"})[0], 400)
+        for method in ("GET", "POST"):
+            options = {"body": {"action": "light", "place": "living", "on": True}} if method == "POST" else {}
+            scene = self.request(method, "/home?scene=4&wardrobe=separates", token=first, **options)
+            self.assertEqual(scene[0], 200)
+            self.assertTrue({"notes", "olderNotes", "readThrough"}.isdisjoint(scene[1]))
+            self.assertEqual(self.request(method, "/home?scene=3", token=first, **options)[1]["notes"], [])
         feeds = ["hw1_" + ch * 64 for ch in "bc"]
         for token, key in zip((first, second), feeds):
             self.assertEqual(self.request("POST", "/widget/link", token=token, body={"device": token_hash(key)})[0], 200)
         with patch("app.meal_now", return_value=instant):
             expected = {"anniversary": "2025-08-20", "today": "2026-12-05", "myMeals": ["breakfast"],
-                        "peerMeals": ["lunch"], "unreadNotes": 1, "peerCooking": True}
+                        "peerMeals": ["lunch"], "unreadNotes": 0, "peerCooking": True}
             self.assertEqual(self.request("GET", "/widget", token=first), (200, expected))
             self.assertEqual(self.request("GET", "/widget/feed", token=feeds[0]), (200, expected))
             self.assertEqual(self.request("GET", "/widget/feed", token=feeds[1]), (200, {
                 **expected, "myMeals": ["lunch"], "peerMeals": ["breakfast"], "unreadNotes": 0, "peerCooking": False,
             }))
-            self.request("POST", "/home", token=first, body={"action": "read", "seq": seq})
             self.assertEqual(self.request("GET", "/widget", token=first)[1]["unreadNotes"], 0)
             self.assertEqual(self.request("GET", "/widget/feed", token=feeds[0])[1]["unreadNotes"], 0)
             self.assertEqual(self.request("GET", "/widget", token=second)[1]["peerCooking"], False)

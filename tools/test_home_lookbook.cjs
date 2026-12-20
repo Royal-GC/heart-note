@@ -18,7 +18,7 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     p.on('pageerror',e=>errors.push(e.message));
     p.on('console',m=>{if(m.type()==='error'&&/shader|webgl|three\.|uncaught/i.test(m.text()))errors.push(m.text());});
     const home=async(user,body)=>{
-      const result=await context.request.fetch(url+'api/home?scene=3&wardrobe=separates',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+user.token},data:body});
+      const result=await context.request.fetch(url+'api/home?scene=4&wardrobe=separates',{method:body?'POST':'GET',headers:{Authorization:'Bearer '+user.token},data:body});
       assert.equal(result.status(),200);
       return result.json();
     };

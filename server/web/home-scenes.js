@@ -30,7 +30,7 @@ window.HeartScenes=(()=>{
   const link=(a,b)=>[a,b].sort().join('-');
   // From the first rounded nosing to the flush edge of the upper floor.
   // These are the centers of actual treads, traversed in reverse when descending.
-  const treads=[679,652,627,603,580,559,540,522,505,489,474,460,446,432,419,407,395,384,373];
+  const treads=[677,646,619,596,574,554,535,517,500,484,468,453,438,423,409,394,379];
   const stairs=treads.map(y=>[Math.round(1941-(y-373)*.106),y]);
   function onStairs(x,y){
     if(y<368||y>699)return false;
@@ -209,29 +209,46 @@ window.HeartScenes=(()=>{
   function layer(c,image,outline){
     c.save();path(c,outline);c.clip();c.drawImage(image,0,0,width,height);c.restore();
   }
-  const rail=[[1809,677],[1818,658],[1821,547],[1818,534],[1826,523],[1838,523],
-    [1879,388],[1879,359],[1886,344],[1894,349],[1896,377],[1845,581],[1841,667],[1837,678]];
-  const stairStops=treads.map((y,i)=>[Math.round(1891-(y-373)*.235),y,2003-i*.78,y,0]);
-  function stairDetails(c,model){
+  // Trace the outer sweep of the actual balustrade. The front post occludes
+  // the walker, while the stair treads and the far stringer stay behind them.
+  const rail=[[1810,677],[1811,667],[1819,661],[1819,640],[1825,630],[1822,572],
+    [1818,565],[1818,544],[1825,540],[1823,530],[1828,519],[1839,519],
+    [1854,485],[1872,424],[1880,378],[1879,356],[1886,345],[1893,349],[1895,378],
+    [1893,427],[1885,476],[1875,525],[1864,568],[1850,612],[1846,640],[1844,677]];
+  // Front lips measured in all three paintings. Shade the recesses *between*
+  // them, leaving the existing painted edges, turned posts and shoes untouched.
+  const treadLeft=[1846,1851,1857,1865,1872,1877,1881,1885,1887,1890,1892,1894,1895,1896,1896,1896,1896];
+  const treadRight=y=>1990+(y-379)*.048;
+  const stairFace=treads.map((y,i)=>[treadLeft[i],y]).concat(treads.map(y=>[treadRight(y),y]).reverse());
+  function stairDetails(c,model,railOnly=false){
     const finish=model.fixtures?.['bedroom-living']||'oak',open=model.stairType==='open';
     if(!open&&finish==='oak')return;
     c.save();
-    const trim=finish==='sage'?'#607859':finish==='cream'?'#ffecc2':'#ffd08c';
-    for(let i=1;i<stairStops.length;i++){
-      const [l,y,r,z,bend]=stairStops[i];
-      const line=d=>{c.beginPath();c.moveTo(l,y+d);c.quadraticCurveTo((l+r)/2,(y+z)/2+bend+d,r,z+d);};
-      if(open){
-        // A short recessed lip following each riser, always behind the resident's shoes.
-        const gap=Math.min(6,(stairStops[i-1][1]-y)*.35);
-        c.lineWidth=gap;c.strokeStyle='#371d15ac';line(gap*.5+1.8);c.stroke();
+    if(open&&!railOnly){
+      c.save();path(c,stairFace);c.clip();
+      for(let i=1;i<treads.length;i++){
+        const y=treads[i],dy=treads[i-1]-y;
+        const depth=c.createLinearGradient(0,y,0,y+dy);
+        for(const [position,alpha] of [[0,0],[.16,0],[.32,.58],[.54,.46],[.72,.28],[.92,0],[1,0]])
+          depth.addColorStop(position,'rgba(40,18,12,'+alpha+')');
+        c.fillStyle=depth;c.fillRect(1840,y,170,dy);
       }
-      c.lineWidth=finish==='oak'?.75:1.9;c.strokeStyle=trim;line(.35);c.stroke();
+      c.restore();
     }
     if(finish!=='oak'){
-      c.lineCap='round';
-      c.beginPath();c.moveTo(1886,376);c.bezierCurveTo(1881,433,1855,486,1834,529);
-      c.lineWidth=4.2;c.strokeStyle=trim;c.stroke();
-      c.lineWidth=.9;c.strokeStyle='#fff6d1';c.stroke();
+      const sage=finish==='sage';
+      // Tint the existing wood grain instead of drawing a second staircase.
+      // No colored strokes can bridge the steps and the handrail.
+      for(const area of railOnly?[rail]:[stairFace,rail]){
+        c.save();path(c,area);c.clip();
+        const side=area===rail;
+        c.globalCompositeOperation='color';
+        c.fillStyle=sage?'#839367':'#ffe4b5';
+        c.globalAlpha=side?.84:.57;c.fillRect(1800,340,217,368);
+        c.globalCompositeOperation='source-over';
+        c.globalAlpha=sage?(side?.21:.085):(side?.23:.13);
+        c.fillRect(1800,340,217,368);c.restore();
+      }
     }
     c.restore();
   }
@@ -617,7 +634,7 @@ window.HeartScenes=(()=>{
       }
       else if(key==='bedroom-living'){
         layer(c,image,rail);
-        c.save();path(c,rail);c.clip();stairDetails(c,model);c.restore();
+        stairDetails(c,model,true);
       }
     }
   }

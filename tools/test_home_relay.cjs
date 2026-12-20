@@ -80,12 +80,7 @@ async function scenario(browser) {
   console.log('Garden: water once, withdraw unclaimed flowers, leave another bouquet and receive it in the bedroom.');
   await Promise.all([command(a,'close'),command(b,'close')]);
   await Promise.all([room(a,'living'),room(b,'living')]);
-  await Promise.all([command(a,'notes'),command(b,'notes')]);
-  await a.locator('.house-drawer textarea').fill('傍晚一起看花');await command(a,'send-note');
-  await b.locator('[data-reply]').tap();await b.locator('.house-drawer textarea').fill('我带上相机');await command(b,'send-note');
-  await a.getByText('我带上相机').waitFor();await a.getByText('已读',{exact:true}).first().waitFor();
-  await shot(a,'relay-notes');
-  await Promise.all([command(a,'close'),command(b,'close')]);
+  for(const page of [a,b])assert.equal(await page.locator('[data-command=notes],[data-unread],[data-reply]').count(),0);
   const picture=await a.evaluate(()=>{
     const c=document.createElement('canvas');c.width=120;c.height=90;const g=c.getContext('2d');
     g.fillStyle='#f0d29d';g.fillRect(0,0,120,90);g.fillStyle='#5b7754';g.fillRect(12,12,96,66);
@@ -116,7 +111,7 @@ async function scenario(browser) {
   await api(a,'vault/remove',{id:picture.id});
   await b.locator('.house-frame-preview').waitFor({state:'hidden'});
   assert.equal((await api(b,'home?scene=2')).frame,null);
-  console.log('Notes: quote and read receipts. Album: 403, 404, offline and retry, pair photo renders on peer, then removal.');
+  console.log('Album: 403, 404, offline and retry, pair photo renders on peer, then removal.');
   await command(b,'close');
   await room(a,'terrace');
   await command(a,'more');await command(a,'invite');

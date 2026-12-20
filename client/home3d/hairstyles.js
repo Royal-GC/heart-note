@@ -1,3 +1,4 @@
+import {tuckUnderCap} from './headwear.js';
 import {Matrix4,Vector3} from 'three';
 
 // Measurements are relative to the approved doll's chin, never to the body.
@@ -32,11 +33,13 @@ export function styleHair(role,id,hat,source,mount){
         float end=smoothstep(.06,1.1,-p.y);
         p.x+=end*tail.z;
         p.z-=end*(tail.x+abs(tail.z)*.5);
+        ${tuckUnderCap(hat,'p')}
         lockAt=p;
         vec3 transformed=(fromHead*vec4(p,1.)).xyz;
       `);
       shader.fragmentShader='uniform float brim; varying vec3 lockAt;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
         if(lockAt.y>brim)discard;
+        ${hat==='none'?'':'outgoingLight*=1.-.22*smoothstep(.45,.705,lockAt.y);'}
         #include <opaque_fragment>
       `);
     };

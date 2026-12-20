@@ -1,7 +1,9 @@
 // The close-up and the actual monitor share artwork, wallpaper and the active app.
 window.HeartDesktop=(()=>{
-  const themes={lake:'湖畔',night:'星夜',orchard:'花野'};
-  const apps={stack:'花砖叠叠',bounce:'星光弹球',notes:'纸条',wardrobe:'衣橱',gramophone:'唱片'};
+  const games={stack:'花砖叠叠',bounce:'星光弹球'};
+  function gameId(app){
+    return app==='stack'||app==='pairs'?'stack':app==='bounce'||app==='stars'?'bounce':'desktop';
+  }
   const inks=['#ed7971','#e5a336','#599f95','#8973b7','#34657c','#f0ae77'];
   function wallpaper(c,theme){
     const night=theme==='night',pink=theme==='orchard';
@@ -61,21 +63,43 @@ window.HeartDesktop=(()=>{
     path('M390 327 Q473 254 640 252 V388 H0 V351 Q188 361 390 327Z',night?'#172340':pink?'#405649':'#1a535a');
     for(let i=0;i<47;i++)dot(441+i*49%211,337+i*19%51-i%5*9,1+i%3,night?'#ffe790':pink?'#ffbbad':'#fae4ae');
   }
-  function icon(c,i,x,y,r){
-    c.save();c.translate(x,y);c.scale(r/24,r/24);
-    c.fillStyle=inks[i];c.beginPath();c.roundRect(-24,-24,48,48,12);c.fill();
-    c.strokeStyle='#fffbee';c.fillStyle='#fffbee';c.lineWidth=3.1;c.lineJoin='round';c.lineCap='round';
-    const paths=['M-13 -12 H-3 V-2 H-13 Z M-13 3 H-3 V13 H-13 Z M2 3 H12 V13 H2 Z',
-      'M0 -16 L5 -5 L16 -4 L8 4 L10 15 L0 9 L-10 15 L-8 4 L-16 -4 L-5 -5Z',
-      'M-15 -10 H15 V11 H-15Z M-14 -8 L0 2 L14 -8',
-      'M-5 -11 Q0 -3 5 -11 L14 -6 L12 1 L8 -1 V12 H-8 V-1 L-12 1 L-14 -6Z',
-      'M-5 8 V-10 L11 -13 V4 M-5 -4 L11 -7'];
-    const shape=new Path2D(paths[i]);
-    if(i===1){
-      c.fill(shape);c.beginPath();c.moveTo(-11,17);c.lineTo(11,17);c.stroke();
-    }else c.stroke(shape);
-    if(i===4)for(const [a,b] of [[-9,8],[7,5]]){c.beginPath();c.ellipse(a,b,5,4,-.3,0,Math.PI*2);c.fill();}
-    c.restore();
+  function gameArt(c,game){
+    const stack=game==='stack',gradient=c.createLinearGradient(0,0,0,118);
+    gradient.addColorStop(0,stack?'#154d50':'#262867');
+    gradient.addColorStop(1,stack?'#398781':'#555196');
+    const box=(x,y,w,h,r,fill)=>{c.fillStyle=fill;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();};
+    const star=(x,y,r,color)=>{
+      c.fillStyle=color;c.beginPath();
+      for(let n=0;n<10;n++){
+        const R=r*(n%2?.51:1),a=n*Math.PI/5-Math.PI*.5;
+        c.lineTo(x+R*Math.cos(a),y+R*Math.sin(a));
+      }
+      c.closePath();c.fill();
+    };
+    const brick=(x,y,w,color)=>{
+      box(x,y+2,w,17,4,'#0a152876');box(x,y,w,17,4,color);
+      box(x+2,y+1,w-4,3,1.4,'#ffffff50');
+    };
+    box(0,0,172,118,12,gradient);
+    const palette=['#ff927a','#efbd52','#90dab5','#d99ad7','#90bfff'];
+    for(let i=0;i<18;i++)star(9+i*41%151,7+i*i*53%101,i%4===1?2.9:1.4,'#fffada87');
+    if(stack){
+      for(const [x,y,k] of [[1,0,0],[2,0,0],[3,0,2],[4,0,2],[5,0,3],[6,0,3],
+        [1,1,0],[2,1,0],[3,1,3],[5,1,2],[6,1,2],[6,2,2],[1,2,3],[2,2,2],
+        [3,4,1],[4,4,1],[4,3,1],[5,4,1]]){
+        const px=7+x*20,py=92-y*20;
+        brick(px,py,18,palette[k]);
+        c.fillStyle='#fff6dbbb';
+        for(let a=0;a<4;a++){
+          c.beginPath();c.arc(px+9+2.6*Math.cos(a*Math.PI/2),py+9+2.6*Math.sin(a*Math.PI/2),2.1,0,7);c.fill();
+        }
+      }
+    }else{
+      for(let i=0;i<5;i++)for(let j=0;j<2;j++)if(!(i===3&&j))brick(12+30*i,11+j*20,27,palette[(i+j)%5]);
+      box(29,97,58,9,4,'#ffcd70');box(32,98,52,2,1,'#fff3cf');
+      for(let i=1;i<8;i++)box(105-i*5,58+i*4,4,4,2,'rgba(255,243,213,'+(.85-i*.1)+')');
+      star(106,59,10,'#ffdc66');star(106,59,5,'#fff9c7');
+    }
   }
   function monitor(c,theme,app){
     c.save();c.scale(c.canvas.width/640,c.canvas.height/388);wallpaper(c,theme);
@@ -90,22 +114,20 @@ window.HeartDesktop=(()=>{
       for(let i=0;i<7;i++)for(let j=0;j<4;j++)if(i+j!==3)box(65+i*74,42+j*34,67,28,8,inks[j]);
       box(178,319,154,19,9,'#ffe298');box(343,224,22,22,11,'#fff4c2');
     }else{
-      box(54,46,189,82,21,'#17354b96');
-      c.font='bold 51px system-ui';c.fillStyle='#fffbe4';
-      c.fillText(new Date().toTimeString().slice(0,5),76,105);
-      box(116,285,408,86,25,'#fffdf1e8');
-      for(let j=0;j<5;j++)icon(c,j,164+j*78,328,31);
+      box(62,87,516,204,27,'#fff7eceb');
+      for(const [i,game] of Object.keys(games).entries()){
+        c.save();c.translate(82+i*248,111);c.scale(1.32,1.32);gameArt(c,game);c.restore();
+      }
     }
     c.restore();
   }
   function create({el,addButton,command}){
-    let timer,release;
-    const cancel=()=>{clearTimeout(timer);timer=0;release?.();release=null;};
-    function close(){cancel();}
-    function render(container,info,device){
-      cancel();
+    let release;
+    function close(){release?.();release=null;}
+    function render(container,device){
+      close();
       const {on,theme='lake'}=device;
-      const app=({pairs:'stack',stars:'bounce'})[device.app]||device.app||'desktop';
+      const app=gameId(device.app);
       const casing=el('div',undefined,'pc-case');
       if(!on){
         const pane=el('div',undefined,'pc-sleep');
@@ -116,26 +138,25 @@ window.HeartDesktop=(()=>{
         command(text,'开机','power').classList.add('cook-primary');
         pane.append(art,text);container.append(pane);return;
       }
-      const display=el('div',undefined,'pc-display');
-      const cv=el('canvas');cv.width=960;cv.height=582;
-      const ctx=cv.getContext('2d');ctx.scale(1.5,1.5);wallpaper(ctx,theme);
-      display.append(cv);casing.append(display);
-      const bar=el('div',undefined,'pc-bar');
+      const display=el('div',undefined,'pc-display'),bar=el('div',undefined,'pc-bar');
+      casing.append(display);
       if(app==='desktop'){
-        const time=el('strong',new Date().toTimeString().slice(0,5),'pc-time');
-        const sync=()=>{if(!time.isConnected)return;time.textContent=new Date().toTimeString().slice(0,5);timer=setTimeout(sync,1000);};
-        timer=setTimeout(sync,1000);
-        const hint=el('small',info,'pc-hint');display.append(time,hint);
+        const cv=el('canvas');cv.width=960;cv.height=582;
+        const ctx=cv.getContext('2d');ctx.scale(1.5,1.5);wallpaper(ctx,theme);
         const dock=el('div',undefined,'pc-dock');
-        Object.entries(apps).forEach(([name,label],i)=>{
+        display.append(cv,dock);
+        for(const [name,label] of Object.entries(games)){
           const button=addButton(dock,label,false,{desktop:name});
-          const canvas=el('canvas');canvas.width=canvas.height=84;
-          icon(canvas.getContext('2d'),i,42,42,42);button.prepend(canvas);
-        });
-        display.append(dock);
-        for(const [key,label] of Object.entries(themes))addButton(bar,label,key===theme,{desktop:'theme',theme:key});
+          const canvas=el('canvas');canvas.width=344;canvas.height=236;
+          const c=canvas.getContext('2d');c.scale(2,2);gameArt(c,name);
+          button.setAttribute('aria-label',label);button.removeAttribute('aria-pressed');
+          button.prepend(canvas);
+          let best=0;
+          try{best=Math.max(0,Number(localStorage.getItem('heart-arcade-'+name))||0);}catch{}
+          button.append(el('small',best?'最高 '+best+' 分':name==='stack'?'拼色消除':'接球闯关'));
+        }
       }else{
-        addButton(bar,'桌面',false,{desktop:'desktop'});
+        addButton(bar,'选游戏',false,{desktop:'desktop'});
         release=window.HeartArcade.mount(app,casing,bar,display,addButton,el);
       }
       command(bar,'关机','power');

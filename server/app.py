@@ -1413,20 +1413,22 @@ class Handler(BaseHTTPRequestHandler):
             if not audio:
                 raise ApiError(404, "not_found")
             return AttachmentPayload("audio/mpeg", audio)
-        if path == "/home/notes" and self.command == "GET":
-            query = parse_qs(route.query, max_num_fields=2)
-            return store.home.notes(self.member(), self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))
         if path == "/home":
             query = parse_qs(route.query, keep_blank_values=True, max_num_fields=5)
-            expanded = 3 if query.get("scene") == ["3"] else query.get("scene") == ["2"]
+            modern = query.get("scene") == ["4"]
+            expanded = 3 if modern or query.get("scene") == ["3"] else query.get("scene") == ["2"]
             separates = expanded == 3 and query.get("wardrobe") == ["separates"]
             if self.command == "GET":
-                return store.home.get(self.member(), query.get("live") == ["1"],
-                                      self.query_integer(query, "after", -1, SQLITE_MAX_INTEGER),
-                                      query.get("online", [""])[0], expanded=expanded, separates=separates)
-            if self.command == "POST":
-                return store.home.change(self.member(), self.read_json(), expanded=expanded, separates=separates)
-            raise ApiError(405, "method_not_allowed")
+                result = store.home.get(self.member(), query.get("live") == ["1"],
+                                        self.query_integer(query, "after", -1, SQLITE_MAX_INTEGER),
+                                        query.get("online", [""])[0], expanded=expanded, separates=separates)
+            elif self.command == "POST":
+                result = store.home.change(self.member(), self.read_json(), expanded=expanded, separates=separates)
+            else:
+                raise ApiError(405, "method_not_allowed")
+            # Installed versions through 3.2 unconditionally call .filter on this field.
+            # No historical content is loaded, served, or written by either client.
+            return result if modern else {**result, "notes": [], "olderNotes": False, "readThrough": {}}
         if path.startswith("/push/"):
             return self.dispatch_push(path, store.push)
         if path == "/vault" or path.startswith("/vault/"):

@@ -62,7 +62,7 @@ class Fixture(BaseHTTPRequestHandler):
                 'messages': {'messages': [], 'state': {'version': 1, 'anniversary': '2024-05-20'}},
                 'meals': {'meals': [], 'today': today},
                 'widget': {'anniversary': '2024-05-20', 'today': today, 'myMeals': ['breakfast'],
-                           'peerMeals': ['breakfast', 'lunch'], 'peerCooking': True, 'unreadNotes': 3}
+                           'peerMeals': ['breakfast', 'lunch'], 'peerCooking': True}
             }.get(path, {})
         if recall_check:
             if path == 'state' and self.command == 'POST':
@@ -136,10 +136,10 @@ class Fixture(BaseHTTPRequestHandler):
             else:
                 devices[key]["lastRead"] = int(time.time())
                 data = {"anniversary": "2024-05-20", "today": today, "myMeals": ["breakfast"],
-                        "peerMeals": ["breakfast", "lunch"], "peerCooking": True, "unreadNotes": 3}
+                        "peerMeals": ["breakfast", "lunch"], "peerCooking": True}
         if path == "cards" and status == 200:
             digest = hashlib.sha256(jpeg).hexdigest()
-            data = {"cards": True, "anniversary": "2024-05-20", "unreadNotes": 3, "peerCooking": True,
+            data = {"cards": True, "anniversary": "2024-05-20", "peerCooking": True,
                     "peerHome": {"name": "萱萱", "place": "阳台", "floor": "二楼"},
                     "lastMissAt": "2026-12-13T09:27:22.000Z", "peerLocation": point, "coverKey": digest}
             if "known=" + digest not in self.path:

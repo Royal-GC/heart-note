@@ -233,7 +233,6 @@ def remove_retired_furniture(model):
 
 
 POSES = ("idle", "sit", "sleep", "wave")
-NOTE_LIMIT = 24
 ID_PATTERN = re.compile(r"[a-f0-9-]{36}")
 DEFAULT_POSITIONS = {"1": "living", "2": "bedroom"}
 ROOM_LABELS = {"living": "客厅", "bedroom": "卧室", "kitchen": "厨房", "balcony": "后花园", "terrace": "阳台"}
@@ -277,12 +276,6 @@ CREATE TABLE IF NOT EXISTS home_relay_history (
     UNIQUE(room_id, kind, task_id)
 );
 CREATE INDEX IF NOT EXISTS home_relay_recent ON home_relay_history(room_id,kind,seq DESC);
-CREATE TABLE IF NOT EXISTS home_notes (
-    seq INTEGER PRIMARY KEY, room_id INTEGER NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
-    author TEXT NOT NULL, client_id TEXT NOT NULL, text TEXT NOT NULL, at TEXT NOT NULL,
-    reply_to INTEGER REFERENCES home_notes(seq), UNIQUE(room_id, author, client_id)
-);
-CREATE INDEX IF NOT EXISTS home_notes_room_seq ON home_notes(room_id,seq);
 """
 
 
@@ -319,30 +312,13 @@ class LittleHomes:
         return db.execute("""SELECT 1 FROM private_vault p JOIN members m ON m.id=p.owner_id
                              WHERE p.id=? AND m.room_id=? AND p.state='ready'""", (photo, room)).fetchone() is not None
 
-    def _notes(self, db, room, before):
-        rows = db.execute("""SELECT n.seq,n.author,n.text,n.at,n.reply_to AS replyTo,p.text AS quote
-                             FROM home_notes n LEFT JOIN home_notes p ON p.seq=n.reply_to
-                             WHERE n.room_id=? AND n.seq<? ORDER BY n.seq DESC LIMIT ?""",
-                          (room, before, NOTE_LIMIT+1)).fetchall()
-        return {"notes": [dict(r) for r in rows[:NOTE_LIMIT]], "olderNotes": len(rows) > NOTE_LIMIT}
-
-    def notes(self, member, before):
-        room = member["room_id"]
-        with closing(self.connect()) as db:
-            self._role(db, member["id"], room)
-            return self._notes(db, room, before)
-
     def widget_status(self, db, room, role, *, cards=False):
         row = db.execute("SELECT model FROM little_homes WHERE room_id=?", (room,)).fetchone()
         model = json.loads(row["model"]) if row is not None else {}
-        read_through = model.get("readThrough", {}).get(role, 0)
-        unread = db.execute(
-            "SELECT count(*) FROM home_notes WHERE room_id=? AND author<>? AND seq>?",
-            (room, role, read_through),
-        ).fetchone()[0]
         supper = model.get("supper") or {}
         return {
-            "unreadNotes": unread,
+            # Old iPhone widget decoders require this integer even if they never display it.
+            "unreadNotes": 0,
             "peerCooking": supper.get("step") == "prepare" and supper.get("by") != role,
             **({"peerHome": partner_home(model, role)} if cards else {}),
         }
@@ -403,7 +379,6 @@ class LittleHomes:
             "bouquet": model.get("bouquet"),
             "relayVersion": 1, "mealHistory": [json.loads(meal[0]) for meal in meals],
             "locationAt": model.get("locationAt", {}),
-            "readThrough": model.get("readThrough", {}), **self._notes(db, room, 2**63-1),
         }
 
     @staticmethod
@@ -716,7 +691,7 @@ class LittleHomes:
     def change(self, member, body, expanded=False, separates=False):
         kind = body.get("action")
         place = body.get("place")
-        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "note", "read", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug", "device", "pet"):
+        if kind not in ("move", "light", "furnish", "avatar", "outfit", "water", "invite", "wave", "walk", "layout", "arrange", "frame", "cook", "resident", "bouquet", "enjoy", "fixture", "rug", "device", "pet"):
             raise HomeError()
         if kind in ("device", "pet") and (expanded != 3 or place not in ROOMS):
             raise HomeError()
@@ -761,9 +736,6 @@ class LittleHomes:
                     or place not in passage["gate"].split("-")
                     or type(passage["offset"]) is not int or not 0 <= passage["offset"] <= 1000):
                 raise HomeError()
-        if kind == "note" and (not valid_id(body.get("id")) or not isinstance(body.get("text"), str)
-                               or not 1 <= len(body["text"].strip()) <= 240):
-            raise HomeError()
         if kind in ("avatar", "outfit") and (type(body.get("avatar")) is not int or not 0 <= body["avatar"] < 6):
             raise HomeError()
         if kind == "outfit":
@@ -826,7 +798,6 @@ class LittleHomes:
                     and not (untouched_garden and key == "accent" and row[0] == "flowershelf")
                     for key, row in old_layout.items()):
                 raise HomeError("house_layout_changed")
-            mutated = False
             if kind in ("move", "walk"):
                 previous = model["positions"][role]
                 old_actor = model.get("actors", {}).get(role)
@@ -919,23 +890,6 @@ class LittleHomes:
                 model.setdefault("furniture", {})[place] = layout
                 model.setdefault("flips", {})[place] = flips
                 model.setdefault("layoutVersions", {})[place] = version + 1
-            elif kind == "note":
-                parent = body.get("replyTo")
-                if parent is not None and (type(parent) is not int or not 0 < parent < 2**63 or not db.execute(
-                        "SELECT 1 FROM home_notes WHERE seq=? AND room_id=?", (parent, room)).fetchone()):
-                    raise HomeError()
-                inserted = db.execute("""INSERT INTO home_notes(room_id,author,client_id,text,at,reply_to)
-                                       VALUES(?,?,?,?,?,?) ON CONFLICT(room_id,author,client_id) DO NOTHING""",
-                                      (room, role, body["id"], body["text"].strip(),
-                                       datetime.now(timezone.utc).isoformat(timespec="seconds"), parent))
-                mutated = inserted.rowcount > 0
-            elif kind == "read":
-                seq = body.get("seq")
-                if type(seq) is not int or not 0 < seq < 2**63 or not db.execute(
-                        "SELECT 1 FROM home_notes WHERE seq=? AND room_id=?", (seq, room)).fetchone():
-                    raise HomeError()
-                seen = model.setdefault("readThrough", {})
-                seen[role] = max(seen.get(role, 0), seq)
             elif kind == "frame":
                 photo = body.get("photo")
                 if photo is not None and not self._photos(db, room, photo):
@@ -1089,7 +1043,7 @@ class LittleHomes:
                 else:
                     model.pop("swings", None)
             updated = json.dumps(model, sort_keys=True)
-            if mutated or before != updated:
+            if before != updated:
                 db.execute(
                     """INSERT INTO little_homes(room_id, revision, model) VALUES(?, 1, ?)
                        ON CONFLICT(room_id) DO UPDATE SET revision=revision+1, model=excluded.model""",
@@ -1097,6 +1051,6 @@ class LittleHomes:
                 )
             view = self._view(db, room, role)[1]
         with self.changed:
-            if mutated or before != updated:
+            if before != updated:
                 self.changed.notify_all()
             return {**self._scene_view(view, expanded, separates), "online": self._live(room)}

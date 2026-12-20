@@ -66,7 +66,7 @@ async function run(browser){
   const a=await(await api.post(root+'api/rooms',{data:{}})).json();
   const b=await(await api.post(root+'api/join',{data:{invite:a.invite}})).json();
   async function home(data,who=data?a:b){
-    const r=await api.fetch(root+'api/home?scene=3&wardrobe=separates',{method:data?'POST':'GET',
+    const r=await api.fetch(root+'api/home?scene=4&wardrobe=separates',{method:data?'POST':'GET',
       headers:{Authorization:'Bearer '+who.token},...(data?{data}:{})});
     const result=await r.json();assert.ok(r.ok(),result.error);return result;
   }
@@ -130,11 +130,10 @@ async function run(browser){
     await page.waitForSelector('.pc-sleep');
     assert.equal((await home()).actors['1'].seat,'table');
     await tap('power');await page.waitForSelector('.pc-dock');await shot('desktop');
-    for(const theme of ['orchard','night']){
-      await tap('[data-theme='+theme+']');await page.locator('[data-theme='+theme+'][aria-pressed=true]').waitFor();
-      assert.equal((await home()).devices.living.table.theme,theme);
-    }
-    await shot('night');
+    assert.deepEqual(await page.locator('.pc-dock button').evaluateAll(list=>list.map(b=>b.dataset.desktop)),['stack','bounce']);
+    assert.equal(await page.locator('.house-device [data-theme],.house-device .pc-hint,.house-device .pc-time').count(),0);
+    assert.equal(await page.locator('[data-command=notes],.house-drawer textarea,[data-unread]').count(),0);
+    assert.ok(!('notes' in (await home())));
     const game=page.locator('.pc-game');
     const action=name=>tap('[data-arcade='+name+']');
     await tap('[data-desktop=stack]');await game.waitFor();
@@ -156,7 +155,7 @@ async function run(browser){
     await page.setViewportSize({width:390,height:844});await action('again');
     assert.equal(await game.getAttribute('data-state'),'ready');
     await tap('power');await page.waitForSelector('.pc-sleep');await tap('close');
-    console.log('PASS desk seat, wallpapers, flower tiles, bounce, pause, restart and power off');
+    console.log('PASS desk seat, games-only launcher, flower tiles, bounce, pause, restart and power off');
     await stage('terrace');await tap('rest');
     await page.waitForFunction(()=>new Set(rockFrames.map(a=>a[0])).size>=4);
     const run=await page.evaluate(()=>rockFrames.slice(-26));

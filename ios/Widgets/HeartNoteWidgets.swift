@@ -69,7 +69,7 @@ private struct HeartTimeline: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (HeartTimelineEntry) -> Void) {
         let now = Date()
         if context.isPreview {
-            let example = HeartWidgetSnapshot(anniversary: "2025-05-20", unreadNotes: 1, peerCooking: true,
+            let example = HeartWidgetSnapshot(anniversary: "2025-05-20", peerCooking: true,
                 cards: true, lastMissAt: ISO8601DateFormatter().string(from: now.addingTimeInterval(-600)),
                 peerLocation: .init(lat: 0, lon: 0, at: ISO8601DateFormatter().string(from: now)),
                 peerHome: .init(name: "萱萱", place: "阳台", floor: "二楼"))

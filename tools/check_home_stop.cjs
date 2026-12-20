@@ -14,7 +14,7 @@ async function check(browser){
   const self=await (await api.post(base+'api/rooms',{data:{}})).json();
   const partner=await (await api.post(base+'api/join',{data:{invite:self.invite}})).json();
   async function read(){
-    const res=await api.get(base+'api/home?scene=3',{headers:{Authorization:'Bearer '+partner.token}});
+    const res=await api.get(base+'api/home?scene=4',{headers:{Authorization:'Bearer '+partner.token}});
     assert(res.ok());return res.json();
   }
   const tap=cmd=>a.locator('[data-command="'+cmd+'"]:visible').first().tap();
@@ -122,7 +122,7 @@ async function check(browser){
     await go('balcony');await arrived('balcony');await wait(660);
     // Delay the walk acknowledgement so a stop has to supersede it.
     let slow=true;
-    await a.route('**/api/home?scene=3*',async route=>{
+    await a.route('**/api/home?scene=4*',async route=>{
       if(slow&&route.request().method()==='POST'&&route.request().postDataJSON().action==='walk'){
         slow=false;const r=await route.fetch();await wait(580);return route.fulfill({response:r});
       }

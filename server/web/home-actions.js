@@ -27,7 +27,7 @@ window.HeartActions=(()=>{
     const [dx,dy]=nav.approach(id,flip,piece.angle,lane*100);
     return [x+dx/100,y+dy/100];
   }
-  function trail(path,place,at,face,reduced,prior,lastTrail){
+  function trail(path,place,at,face,reduced,prior,lastTrail,rate=1){
     const scene=window.HeartScenes;
     const leaving=!reduced && prior?.room===place && prior.seat && prior.contact>0
       ?{piece:prior.seat,contact:prior.contact,pose:prior.pose}:null;
@@ -40,7 +40,7 @@ window.HeartActions=(()=>{
       return {point,distance,yaw:Math.atan2(dx,dy)};
     });
     const stride=scene.rooms[place].size*.345;
-    const cruise=distance/stride*195, ease=Math.min(146,cruise*.45);
+    const cruise=distance/stride*195/rate, ease=Math.min(146/rate,cruise*.45);
     // Replan from the foot that was actually bearing weight. An in-flight
     // destination change must not restart both feet at rest on every tap.
     const live=!reduced&&!leaving&&lastTrail?.place===place?sample(lastTrail,at):null;

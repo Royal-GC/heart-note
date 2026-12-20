@@ -320,7 +320,7 @@
       "name": "双人小舟茶几",
       "tile": 4,
       "slot": "table",
-      "action": "notes",
+      "action": "approach",
       "kitchenAction": "cook",
       "foot": [
         38,
@@ -373,7 +373,7 @@
       "name": "锦鲤荷塘餐桌",
       "tile": 5,
       "slot": "table",
-      "action": "notes",
+      "action": "approach",
       "kitchenAction": "cook",
       "foot": [
         52,
@@ -411,7 +411,7 @@
       "name": "远山旅行书桌",
       "tile": 6,
       "slot": "table",
-      "action": "notes",
+      "action": "approach",
       "kitchenAction": "cook",
       "foot": [
         42,
@@ -466,7 +466,7 @@
       "name": "晨光面包厨房",
       "tile": 7,
       "slot": "table",
-      "action": "notes",
+      "action": "approach",
       "kitchenAction": "cook",
       "foot": [
         50,
@@ -564,7 +564,7 @@
       "name": "藏信鸟屋书柜",
       "tile": 9,
       "slot": "accent",
-      "action": "notes",
+      "action": "approach",
       "foot": [
         39,
         27

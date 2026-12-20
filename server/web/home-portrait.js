@@ -2,7 +2,7 @@
 
 // A staged photograph uses only the bundled room art and the two saved outfits.
 // The preview, upload and retries all refer to the same still, even as the home polls.
-window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtures,looks,upload,hang,canEditFrame,framePhoto}) => {
+window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtures,stairType,looks,upload,hang,canEditFrame,framePhoto}) => {
   const poses={idle:'并肩',wave:'挥手',walk:'散步'};
   let pose='idle',swapped=false,serial=0,ready=false,pending=false,closed=false,failed=false;
   let saved=null,payload=null,uploadTask=null;
@@ -86,7 +86,7 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtu
         c.drawImage(background,0,0,scene.width,scene.height);
         scene.architecture(c,background);
         scene.sunlight(c,light);
-        if(leaves)scene.fixtures(c,{fixtures},[],background,{garden,living,portals},light,leaves);
+        if(leaves)scene.fixtures(c,{fixtures,stairType},[],background,{garden,living,portals},light,leaves);
         scene.light(c,light,0);
         c.restore();
         const shade=c.createLinearGradient(0,24,0,788);

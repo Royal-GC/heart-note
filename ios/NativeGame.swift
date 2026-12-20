@@ -192,8 +192,8 @@ struct NativeGame: UIViewRepresentable {
             let audio = parts.query == nil && path.range(
                 of: "^/home/records/((0|[1-9][0-9]?)|[a-f0-9]{24}/(0|[1-9][0-9]?)/(0|[1-9][0-9]{0,2}))$",
                 options: .regularExpression) != nil
-            let read = method == "GET" && (["/home", "/home/notes", "/vault"].contains(parts.path) || photo || audio || path == "/home/records/playback")
-            let homeWriteQueries: Set<String> = ["scene=2", "scene=3", "scene=3&wardrobe=separates"]
+            let read = method == "GET" && (["/home", "/vault"].contains(parts.path) || photo || audio || path == "/home/records/playback")
+            let homeWriteQueries: Set<String> = ["scene=2", "scene=3", "scene=3&wardrobe=separates", "scene=4&wardrobe=separates"]
             let write = method == "POST" && parts.path == "/home"
                 && (parts.query.map(homeWriteQueries.contains) ?? true) && !body.isEmpty
             guard read || write || upload, let url = URL(string: NativeAPI.base + path) else { replyHandler(nil, "Unknown operation"); return }
