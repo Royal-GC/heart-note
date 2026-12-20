@@ -62,13 +62,31 @@ function reachFor(bones,side,sign,strength,x,y,z,scale){
   blendJoint(b,elbowTurn,strength);
 }
 
+// Lift the elbow just above the shoulder and forward of the hair. Swing
+// from the elbow with a delayed wrist, instead of rotating the whole sleeve.
+function greeting(bones,phase,amount){
+  const a=bones.L_Upperarm,b=bones.L_Forearm,w=bones.L_Hand;
+  const arc=Math.sin(phase),lead=Math.sin(phase-.55);
+  arm.subVectors(b.origin,a.origin).normalize();
+  forearm.subVectors(w.origin,b.origin).normalize();
+  upper.set(.918,.115+.046*lead,.39+.06*arc).normalize();
+  shoulderTurn.setFromUnitVectors(arm,upper);
+  v.set(.32+.34*arc,.98-.045*arc,.31+.065*lead).normalize();
+  v.applyQuaternion(from.copy(shoulderTurn).invert());
+  elbowTurn.setFromUnitVectors(forearm,v);
+  blendJoint(a,shoulderTurn,amount);
+  blendJoint(b,elbowTurn,amount);
+  swing(w,Z,(.08-.32*lead)*amount);
+  swing(w,X,.10*amount);
+}
+
 export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
   const {root,head,bones,face,headY,motionScale:size}=person;
   const stair=pose==='up'||pose==='down',walking=pose==='walk'||stair;
   const sit=opts.sit??Number(pose==='sit'),lie=opts.lie??Number(pose==='sleep');
   const {heart=0,reply=0,gaze=0,fold=0,reach=0,hand=1}=opts;
   const rock=(opts.swing||0)*sit, typing=opts.typing?sit:0;
-  const wave=pose==='wave'&&opts.heart===undefined;
+  const wave=opts.wave??Number(pose==='wave'&&opts.heart===undefined);
   const pace=walking?opts.pace??1:0;
   const breath=now?Math.sin(now/(person.id==='chao'?773:699)):0;
   const cycle=(phase/Math.PI%2+2)%2;
@@ -86,14 +104,14 @@ export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
     pivot.position.set(x,y+.016*raised,z+.019*raised).multiplyScalar(ratio);
     pivot.rotation.set(pitch-.79*raised,.415,.073+.042*beat,'YXZ');
   }
-  const eye=lie>.58||wave||heart>.55||reply>.56||(now>0&&now%4700<124)?'joy':person.features.eyes;
+  const eye=lie>.58||wave>.32||heart>.55||reply>.56||(now>0&&now%4700<124)?'joy':person.features.eyes;
   if(face.selected.eyes!==eye)face.set('eyes',eye);
-  const mouth=wave||action>.38?'joy':person.features.mouth;
+  const mouth=wave>.25||action>.38?'joy':person.features.mouth;
   if(face.selected.mouth!==mouth)face.set('mouth',mouth);
   const nod=.09*reply+.11*fold+.08*reach;
   head.rotation.set(-.039+.1*lie-.024*pace+nod+.009*breath-.14*rock,
     -.06*beat+gaze+.095*reach*hand,
-    .026+(wave?-.095:0)+.033*beat+.013*breath-.083*action*(gaze<0?-1:1));
+    .026+(-.073+.021*Math.sin(phase-.8))*wave+.033*beat+.013*breath-.083*action*(gaze<0?-1:1));
   head.position.y=headY-.012*lie+.0027*breath-.004*action;
   if(person.tail){
     const sway=(.046*Math.sin(phase-.65)*pace+.017*breath)*(1-lie);
@@ -121,20 +139,22 @@ export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
     swing(bones[side+'_Calf'],X,knee);
     swing(bones[side+'_Foot'],X,-(thigh+knee)-.08*sit+.18*lift-.045*contact);
     const upperArm=bones[side+'_Upperarm'],lowerArm=bones[side+'_Forearm'];
-    if(wave&&left){
-      swing(upperArm,Z,1.16);
-      swing(lowerArm,Z,.92+.32*Math.cos(phase));
-      swing(lowerArm,X,-.35);
-    }else{
-      swing(upperArm,X,-.60*sit-.32*rock-.16*lie+.39*beat*sign-.16*fold+.023*breath);
-      swing(upperArm,Z,sign*(-.126-.06*sit-.12*lie+.025*pace+.08*fold));
-      swing(lowerArm,X,-.078-.36*sit-.09*pace-.064*Math.abs(beat)-.03*breath);
-      if(heart>0)reachFor(bones,side,sign,heart,.031,.412+.005*breath,.131,size);
-      else if(typing>0){
-        const tap=opts.quiet?0:.009*Math.sin(opts.now*.016+sign*1.7);
-        reachFor(bones,side,sign,typing,left?.095:.13,.421+tap,.225,size);
-      }else if(reach>0&&hand===sign)reachFor(bones,side,sign,reach,.107,.394,.148,size);
+    swing(upperArm,X,-.16*lie+.39*beat*sign-.16*fold+.023*breath);
+    swing(upperArm,Z,sign*(-.126-.12*lie+.025*pace+.08*fold));
+    swing(lowerArm,X,-.078-.09*pace-.064*Math.abs(beat)-.03*breath);
+    if(sit>0){
+      // A soft bend places the palms on the near side of the knees. Move
+      // with the seat as the torso rocks. Typing has its own two endpoints.
+      const y=.315+.002*sign+.002*breath+.014*rock;
+      reachFor(bones,side,sign,sit,.066+.004*sign,y,.101+.021*rock,size);
+      swing(bones[side+'_Hand'],X,-.24*sit);
     }
+    if(heart>0)reachFor(bones,side,sign,heart,.031,.412+.005*breath,.131,size);
+    else if(typing>0){
+      const tap=opts.quiet?0:.009*Math.sin(now*.016+sign*1.7);
+      reachFor(bones,side,sign,typing,left?.095:.13,.421+tap,.225,size);
+    }else if(reach>0&&hand===sign)reachFor(bones,side,sign,reach,.107,.394,.148,size);
+    if(wave>0&&left)greeting(bones,phase,wave);
   }
   root.updateMatrixWorld(true);
   inverse.copy(root.matrixWorld).invert();
@@ -158,12 +178,20 @@ export function attachGarment(person, slot) {
   }
   const declarations=Object.keys(uniforms).map(key=>'uniform mat4 '+key+';').join('\n');
   const common=(studio?'attribute vec2 fabricWeight;\n':'')+declarations+'\nuniform mat4 garmentWorld, garmentLocal; uniform float ratio;\n';
+  // Pull the inside seam toward the armpit when a sleeve lifts. A linear
+  // blend alone stretches the knit into a sheet between waist and elbow.
+  const underarm=`
+    float liftSeam=smoothstep(.024,.093,(sleeve.y-rest.y)/ratio);
+    float seam=4.*arm*(1.-arm)*liftSeam*(1.-smoothstep(.363,.425,at.y));
+    moved.xy+=vec2(-sign(at.x)*.015,.034)*seam*ratio;`;
   const motion=studio ? `
     float axle=dot(vec2(abs(at.x)-.128,.379-at.y),vec2(.53,.848));
     mat4 shoulder=at.x>0.?L_Upperarm:R_Upperarm;
     mat4 elbow=at.x>0.?L_Forearm:R_Forearm;
     vec4 sleeve=mix(shoulder*rest,elbow*rest,smoothstep(-.033,.036,axle));
-    moved=mix(rest,sleeve,fabricWeight.x);
+    float arm=fabricWeight.x;
+    moved=mix(rest,sleeve,arm);
+    ${underarm}
     vec3 armN=mix(mat3(shoulder)*normal,mat3(elbow)*normal,smoothstep(-.033,.036,axle));
     vec3 suitN=mix(normal,armN,fabricWeight.x);
     ${studio.skirt?`
@@ -197,10 +225,12 @@ export function attachGarment(person, slot) {
     // and torso are separate, and only the former should move with the arm.
     float ax=abs(at.x);
     float shoulder=smoothstep(.071,.12,ax+.21*clamp(at.y-.418,-.047,.082));
-    float sleeve=ax-.32*max(0.,.352-at.y);
-    float arm=mix(smoothstep(.087,.100,sleeve),shoulder,smoothstep(.348,.414,at.y));
+    float cuff=ax-.32*max(0.,.352-at.y);
+    float arm=mix(smoothstep(.087,.100,cuff),shoulder,smoothstep(.348,.414,at.y));
     float elbow=smoothstep(-.031,.034,dot(vec2(ax-.125,.379-at.y),vec2(.512,.859)));
-    moved=mix(rest,mix(upper*rest,lower*rest,elbow),arm);`;
+    vec4 sleeve=mix(upper*rest,lower*rest,elbow);
+    moved=mix(rest,sleeve,arm);
+    ${underarm}`;
   person.root.updateMatrixWorld(true);
   const worldToRoot=person.root.matrixWorld.clone().invert();
   layer.traverse(mesh=>{

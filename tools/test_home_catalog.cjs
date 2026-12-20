@@ -18,7 +18,7 @@ async function check(){
       await p.waitForFunction(()=>HomeResidents.stats().some(s=>s.slot==='closet'&&s.ready&&s.triangles>0));
     };
     const tap=async selector=>{await p.locator(selector).tap();await ready();};
-    const tab=async name=>{await p.locator('[aria-label="全部分类"]').selectOption(name);await ready();};
+    const tab=async name=>tap('[data-wardrobe-tab="'+name+'"]');
     const seen=new Set(),styles=new Set();
     for(const [side,user] of [room,peer].entries()){
       await p.goto(url+'home.html');
@@ -34,11 +34,11 @@ async function check(){
           if(image.naturalWidth!==grid.columns*grid.cell || image.naturalHeight!==grid.rows*grid.cell)
             throw Error(file+' does not match its tile grid');
         }
-        const baseTiles=tiles.filter(id=>/^(base|hair|face)-/.test(id));
+        const baseTiles=tiles.filter(id=>/^(hair|face)-/.test(id));
         return {tiles:[...baseTiles,...Object.values(catalog).flat().map(([id])=>id)],
           tabs:Array.from(document.querySelector('[aria-label="全部分类"]').options,o=>o.value)};
       });
-      assert.deepEqual(tabs,['top','bottom','hat','shoes','accessory','base','hair','face']);
+      assert.deepEqual(tabs,['top','bottom','hat','shoes','accessory','hair','face']);
       assert.equal(new Set(tiles).size,tiles.length);
       for(const name of tabs){
         await tab(name);
@@ -48,8 +48,7 @@ async function check(){
           return icons.map(icon=>{
             const button=icon.closest('button'),d=button.dataset,style=getComputedStyle(icon);
             const group=HomeWardrobe.groups[side][name]?.find(g=>g.id===d.wardrobeGroup);
-            const tile=data=>name==='base'?'base-'+data.wardrobeBase:
-              name==='face'||name==='hair'?name+'-'+data.wardrobeFeature:data.wardrobeItem;
+            const tile=data=>name==='face'||name==='hair'?name+'-'+data.wardrobeFeature:data.wardrobeItem;
             const key=group?(button.getAttribute('aria-pressed')==='true'?
               tile(document.querySelector('.wardrobe-variants [aria-pressed="true"]').dataset):group.id):tile(d);
             const {width,height}=icon.getBoundingClientRect();
@@ -139,7 +138,6 @@ async function check(){
       assert.equal(await p.locator('[data-wardrobe-item="'+top+'"]').getAttribute('aria-pressed'),'true');
       await tap('[data-command=wardrobe-duo]');
       await tab('hat');
-      await tap('[data-command=wardrobe-detail]');
       const camera=()=>p.locator('.wardrobe-preview canvas').evaluate(c=>[c.dataset.scale,c.dataset.focus]);
       // The native tab strip and the status area leave less room than a
       // full-screen browser. Check the painted silhouettes against both bars.
@@ -176,8 +174,7 @@ async function check(){
         assert.deepEqual(await camera(),hatView,'paired outfits moved when switching from hats to shoes');
         await tab('hat');
       }
-      await tab('base');
-      assert.equal(await p.locator('.wardrobe-preview.is-detail').count(),0);
+      assert.equal(await p.locator('[data-command=wardrobe-detail],[data-command=wardrobe-turn],[data-wardrobe-tab=base]').count(),0);
       await p.setViewportSize({width:360,height:640});
       await tab('top');
       const grid=p.locator('.wardrobe-choices');

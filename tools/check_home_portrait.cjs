@@ -11,7 +11,7 @@ const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 
 const root = path.resolve(__dirname, '..');
-const out = path.join(root, 'output/playwright/portrait');
+const out = process.argv[2]||path.join(root, 'output/playwright/portrait');
 const errors = [], uploads = [];
 const panel = '.house-drawer[data-panel="portrait"]';
 const photo = panel+' canvas';

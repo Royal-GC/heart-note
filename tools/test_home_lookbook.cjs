@@ -74,8 +74,15 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     await active('[data-wardrobe-group="pine-varsity"]');
     assert.equal(await p.locator('.wardrobe-variants [data-wardrobe-item]').count(),2);
     assert.ok(await frame()===latest&&latest!==priorFrame,'a late response must not replace the last tapped look');
-    await p.locator('[aria-label="全部分类"]').selectOption('top');await wait();
-    await item('honey-hoodie');await cmd('wardrobe-detail');await snap('01-honey-detail');
+    await tab('top');
+    await item('honey-hoodie');
+    const area=await canvas.boundingBox();
+    const px=area.x+area.width*.50,py=area.y+area.height*.52;
+    const double=async zoom=>{
+      await p.mouse.dblclick(px,py,{delay:50});
+      await p.waitForFunction(zoom=>Math.abs(Number(document.querySelector('.wardrobe-preview canvas').dataset.zoom)-zoom)<.015,zoom);
+    };
+    await double(2.18);await snap('01-honey-detail');
     const zoomed=await frame(),rect=await canvas.boundingBox();
     await p.mouse.move(rect.x+rect.width*.49,rect.y+rect.height*.68);
     await p.mouse.down();await p.mouse.move(rect.x+rect.width*.49,rect.y+rect.height*.38,{steps:4});await p.mouse.up();
@@ -89,22 +96,19 @@ const dir=process.argv[3] || 'output/playwright/lookbook';
     await p.locator('.wardrobe-actions [data-command="wardrobe-draft"]').tap();await wait();
     assert.equal(await canvas.getAttribute('data-view'),'draft');
     assert.ok(await frame()===fitting,'compare should preserve the draft, camera and focus');
-    await cmd('wardrobe-detail');
-    const area=await canvas.boundingBox();
-    const px=area.x+area.width*.50,py=area.y+area.height*.52;
-    await p.mouse.dblclick(px,py,{delay:60});
-    await p.locator('.wardrobe-preview.is-detail').waitFor();await wait();
-    await cmd('wardrobe-detail');
+    await double(1);
     const device=await context.newCDPSession(p);
     const gesture=async(type,radius=0)=>device.send('Input.dispatchTouchEvent',{
       type,touchPoints:radius?[{x:px-radius,y:py,id:1},{x:px+radius,y:py,id:2}]:[]
     });
-    for(const [start,end] of [[24,66],[66,24]]){
-      await gesture('touchStart',start);
-      await gesture('touchMove',end);
-      await gesture('touchEnd');
-      await p.locator('.wardrobe-preview.is-detail').waitFor({state:start<end?'visible':'hidden'});
-      await wait();
+    for(const radii of [[24,32,47,66],[66,48,35,24]]){
+      await gesture('touchStart',radii[0]);
+      for(const r of radii.slice(1)){
+        await gesture('touchMove',r);
+        await p.waitForFunction(want=>Math.abs(Number(document.querySelector('.wardrobe-preview canvas').dataset.zoom)-want)<.04,r/24);
+      }
+      if(radii[0]===24)await snap('01-pinch');
+      await gesture('touchEnd');await wait();
     }
     await device.detach();
     assert.equal(await p.locator('[data-wardrobe-tab=wearing],[data-wardrobe-jump]').count(),0);

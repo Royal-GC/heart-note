@@ -373,8 +373,9 @@ function paint(ctx,slot,x,y,height,opts={}){
   // Leave enough warm fill on faces and cloth when the garden is fully in moonlight.
   const moon=.72*Math.round((opts.moon||0)*24)/24,warmth=Math.round((opts.warmth||0)*24)/24;
   const sit=opts.sit??Number(pose==='sit'),lie=opts.lie??Number(pose==='sleep');
-  const moving=[sit,lie,opts.fold,opts.heart,opts.reply,opts.pace,opts.gaze,opts.reach,opts.swing].map(v=>Math.round((v||0)*100));
-  const key=[pose,Math.round(yaw/step),Math.round(phase*18),Math.round(lean*100),Math.round(now/296),
+  const moving=[sit,lie,opts.fold,opts.heart,opts.reply,opts.wave,opts.pace,opts.gaze,opts.reach,opts.swing].map(v=>Math.round((v||0)*100));
+  const elevation=opts.elevation||0;
+  const key=[pose,Math.round(elevation*200),Math.round(yaw/step),Math.round(phase*18),Math.round(lean*100),Math.round(now/296),
       now>0&&now%4700<124,bucket,moon,warmth,opts.hand,opts.typing?Math.floor(now/84):0,...moving].join('/');
   const output=record.canvas;
   const nominal=role.id==='chao'?.834:.786;
@@ -384,7 +385,9 @@ function paint(ctx,slot,x,y,height,opts={}){
   if(record.frame!==key){
     if(surface.width!==bucket)engine.setSize(bucket,bucket,false);
     move(role,pose,phase,yaw,lean,now,opts);
-    camera.position.set(0,center+.62+.76*sit+1.8*lie,5);
+    const rise=.62+.76*sit+1.8*lie;
+    const angle=Math.atan2(rise,5)+elevation,radius=Math.hypot(rise,5);
+    camera.position.set(0,center+Math.sin(angle)*radius,Math.cos(angle)*radius);
     camera.lookAt(0,center,0);
     sun.color.setHex(0xfff4e4).lerp(moonlight[0],moon).lerp(lamplight[0],warmth);
     rim.color.setHex(0xf0f3ff).lerp(moonlight[1],moon).lerp(lamplight[1],warmth);

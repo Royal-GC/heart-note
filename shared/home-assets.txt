@@ -23,13 +23,13 @@ home-manor-night.webp
 home-garden-view.webp
 home-living-view.webp
 home-leaves.webp
-home-portals.webp
-home-meadow.webp
-home-meadow-sunset.webp
-home-meadow-night.webp
+home-sky-thumbs.webp
 home-sky-moon.webp
 home-sky-jupiter.webp
 home-sky-saturn.webp
+home-sky-cliffs.webp
+home-sky-pillars.webp
+home-sky-ring.webp
 home-sky-orion.webp
 home-sky-whirlpool.webp
 home-dressing-room.webp

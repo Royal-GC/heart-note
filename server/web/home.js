@@ -53,8 +53,7 @@
     const img=new Image();img.src='home-'+key+'.webp';return img;
   }
   const houseArt=Object.fromEntries(Object.entries(scenes.artNames).map(([key,name])=>[key,painting(name)]));
-  const meadowArt=Object.fromEntries(Object.keys(houseArt).map(k=>[k,painting('meadow'+(k==='day'?'':'-'+k))]));
-  const doorViews={garden:painting('garden-view'),living:painting('living-view'),portals:painting('portals')};
+  const doorViews={garden:painting('garden-view'),living:painting('living-view')};
   const doorLeaves=painting('leaves');
   const frameSpots={
     living:{wood:'#753e21',gold:'#d5aa60',point:[2.3,.68]},
@@ -129,7 +128,7 @@
   const stopButton=prop('stop');
   let active=false, credential='', nativePlatform='', generation=0, model=null;
   let currentRoom='living', overview=true, panel='', slot='seat', notice='';
-  let camera=null, transition=null, frame=0, hits=[], trails={}, drag=null;
+  let camera=null, tracking=null, transition=null, frame=0, hits=[], trails={}, drag=null;
   let selected='seat', ambientTimer=0;
   const systemMotion=matchMedia('(prefers-reduced-motion: reduce)');
   let quietMotion=false;
@@ -373,15 +372,11 @@
     // a rotation or a transition between floors. Keep the sampled edges outside
     // the clip even with fractional CSS pixels and a rounded backing store.
     const bleed=2;
-    scale=Math.max(scale,(w+bleed*2)/scenes.width,(h+bleed*2)/(scenes.height+skyArt+gardenArt));
+    scale=Math.max(scale,(w+bleed*2)/scenes.width,(h+bleed*2)/(scenes.bottom-scenes.top));
     const x0=w/2-cx*scale,y0=h/2-cy*scale;
     const confine=(len,other,v)=>clamp(v,other-len+bleed,-bleed);
     const x=confine(scenes.width*scale,w,x0+dx);
-    // Lock the vertical framing when a tall phone needs bleed to fit both
-    // doors. The extra sky and lawn are never available as empty pan space.
-    const span=(h+bleed*2)/scale-scenes.height;
-    const y=span>=upperSky+lowerGarden?span*scale*upperSky/(upperSky+lowerGarden)-bleed:
-      clamp(y0+dy,h+bleed-(scenes.height+lowerGarden)*scale,upperSky*scale-bleed);
+    const y=clamp(y0+dy,h+bleed-scenes.bottom*scale,-scenes.top*scale-bleed);
     return {...scene,w,h,x,y,scale,panX:x-x0,panY:y-y0};
   }
   // Reserve the visible area above a game or activity sheet for the actual
@@ -412,27 +407,27 @@
   }
   function cameraTarget(w,h,scene=desiredScene()){
     const [mx,my]=rooms[scene.place].focus,whole=scene.mode==='overview';
-    const {width,height}=scenes;
-    const cover=Math.max((w+4)/width,(h+4)/(height+skyArt+gardenArt));
-    const snug=Math.max(cover,(h+4)/(height+upperSky+lowerGarden));
+    const {width,height,top,bottom}=scenes;
+    const cover=Math.max((w+4)/width,(h+4)/(bottom-top));
     const edit=panel==='decorate';
     const compact=h<565;
     const pair=focusSpan>0 && (focusSpan+146)*cover<=w;
     const viewWidth=Math.max(rooms[scene.place].view,pair?focusSpan+142:0);
     const detailScale=Math.max(cover,Math.min(h/490,w/viewWidth));
-    // A wide overview shows both storeys. The walk camera can pull back
-    // far enough to see the two returns enclosing the kitchen.
-    let base=whole?(overviewWide?Math.max(cover,w/1090):Math.max(cover,Math.min(snug,w/590),Math.min(h/960,w/700))):detailScale;
+    // Fill the phone with one painting. Distant doors come into view as
+    // we follow the resident, without fitting the whole kitchen on screen.
+    let base=whole?(overviewWide?cover:Math.max(cover,Math.min(h/1060,w/510))):detailScale;
     let cx=pair||!focusSpan?(roomFocusX??mx):(viewerX??mx);
     let cy=whole?height/2:my;
     if(!whole&&!edit&&scene.place==='kitchen'&&!standingFor(model.role)){
       base=Math.max(cover,Math.min(h/820,w/788));
-      cx=mx;cy=422;
+      cx=clamp(mx,(viewerX??mx)-w*.31/base,(viewerX??mx)+w*.31/base);cy=422;
     }
     if(!whole&&!edit&&scene.place==='living'&&!standingFor(model.role)&&!swingFocus){
       const center=scenes.project('living',2,2)[0];
-      base=Math.max(cover,Math.min(h/770,w/625),Math.min(snug,w/570));
-      cx=center+clamp(cx-center,-33,33);cy=496;
+      base=Math.max(cover,Math.min(h/770,w/625));
+      const preferred=center+clamp(cx-center,-33,33);
+      cx=clamp(preferred,(viewerX??mx)-w*.30/base,(viewerX??mx)+w*.30/base);cy=496;
     }
     if(!whole&&!edit&&scene.place==='terrace'&&!standingFor(model.role)&&!swingFocus){
       base=Math.max(cover,Math.min(h/820,w/793));
@@ -472,10 +467,43 @@
     panX=result.panX;panY=result.panY;
     return result;
   }
-  function cameraBetween(from,to,t,w,h){
-    const p=ease(clamp(t,0,1)),scale=from.scale*Math.pow(to.scale/from.scale,p);
+  function cameraBetween(from,to,p,w,h){
+    const scale=from.scale*Math.pow(to.scale/from.scale,p);
     const center=(length,axis)=>(.5*length-from[axis])/from.scale*(1-p)+(.5*length-to[axis])/to.scale*p;
     return frameScene(to,w,h,scale,center(w,'x'),center(h,'y'));
+  }
+  // One lens follows the rendered feet, even while the server has already
+  // saved a different room. A turn on a tread or in a doorway never restarts
+  // the filter. Use elapsed time so repeated draws after a POST do not move it.
+  function followResident(w,h,now,crossing){
+    const place=travel?.walking||currentRoom;
+    const [x,y]=crossing?[crossing.x,crossing.y]:scenes.project(place,...sample(model.role,now).point);
+    // Preserve the current room's framing. Pull back only from a manual
+    // close-up, far enough to see the next doorway and the stairs.
+    if(!tracking)tracking={time:now,started:now,scale:Math.min(camera?.scale||w/464,w/352,h/500)};
+    const dt=clamp(now-tracking.time,0,64);
+    tracking.time=Math.max(now,tracking.time);
+    // Let an opening leaf share the frame with the resident. Gradually lift
+    // this constraint as it closes, including on a mid-hinge reversal.
+    const swing=crossing&&scenes.links[crossing.gate].swing;
+    let cx=x;
+    if(swing&&!crossing.still){
+      const half=(w/2-28)/Math.max(tracking.scale,(h+4)/(scenes.bottom-scenes.top));
+      const t=crossing.clock;
+      const weight=ease(clamp(Math.min(t,1-t)/.125,0,1));
+      cx+=(clamp(x,swing[1]-half,swing[0]+half)-x)*weight;
+    }
+    const target=frameScene({place:currentRoom,mode:'interior'},w,h,tracking.scale,cx,y-68);
+    if(!camera||transition?.returning)return target;
+    const dx=(w/2-camera.x)/camera.scale-(w/2-target.x)/target.scale;
+    const dy=(h/2-camera.y)/camera.scale-(h/2-target.y)/target.scale;
+    const distance=Math.hypot(dx,dy)*camera.scale;
+    // Limit catch-up after a long frame or a sudden change of direction.
+    // From a stationary view, let the first stride establish direction.
+    // Otherwise an off-centre walker briefly pulls the camera backwards.
+    const onset=ease(clamp((tracking.time-tracking.started)/320,0,1));
+    const weight=Math.min(1-Math.exp(-dt*onset/105),dt*.94/Math.max(1,distance));
+    return cameraBetween(camera,target,weight,w,h);
   }
   function animateCamera(){
     transition=camera && !reduced.matches ? {from:camera,start:performance.now(),duration:530}:null;
@@ -590,7 +618,9 @@
       ctx.strokeStyle='#fff3cf';ctx.stroke();
       ctx.beginPath();ctx.arc(0,-20,2.35,0,2*Math.PI);ctx.fillStyle='#fff2d4';ctx.fill();ctx.restore();return;
     }
-    const cx=clamp(px,44,w-44),cy=clamp(py,px<115?151:97,h-139),angle=Math.atan2(py-cy,px-cx);
+    // Keep the shortcut off the walkable strip at the edge of a doorway.
+    const markerY=px<13||px>w-13?py-130*scale-39:py;
+    const cx=clamp(px,44,w-44),cy=clamp(markerY,px<115?151:97,h-139),angle=Math.atan2(py-cy,px-cx);
     edgeTarget={cx,cy,trip:travel};
     ctx.save();ctx.translate((cx-x)/scale,(cy-y)/scale);ctx.scale(1/scale,1/scale);
     const left=Math.cos(angle)<0;
@@ -604,8 +634,8 @@
   }
   function peekDestination(){
     if(!travel||!floorMark||travel.destination!==floorMark.room)return;
-    travel.peek=!travel.peek;render();
-    transition=camera&&!reduced.matches?{from:camera,start:performance.now(),duration:260}:null;
+    travel.peek=!travel.peek;travel.previewPan=0;render();
+    transition=camera&&!reduced.matches?{from:camera,start:performance.now(),duration:320,returning:!travel.peek}:null;
     draw();
   }
   function previewRoom(w,h){
@@ -613,7 +643,10 @@
     const corners=[[0,0],[4,0],[0,4],[4,4]].map(p=>scenes.project(place,...p)[0]);
     const left=Math.min(...corners),right=Math.max(...corners);
     const scale=Math.min((w-34)/(right-left),h/416);
-    return frameScene({place,mode:'interior'},w,h,scale,(left+right)*.5,scenes.project(place,2,2)[1]-46);
+    const base=Math.max(scale,(h+4)/(scenes.bottom-scenes.top));
+    const reach=Math.max(0,(right-left)*base*.5-w*.5+28);
+    travel.previewPan=clamp(travel.previewPan||0,-reach,reach);
+    return frameScene({place,mode:'interior'},w,h,base,(left+right)*.5,scenes.project(place,2,2)[1]-46,travel.previewPan);
   }
   function drawActionEffect(place,now) {
     if(actionEffect?.place!==place || drawingCamera.mode==='overview')return false;
@@ -872,83 +905,6 @@
     const hour=new Date().getHours();
     return hour<6||hour>=19?'night':hour<12?'morning':hour<17?'afternoon':'sunset';
   }
-  // The house owns all room coordinates. Extend only the visible sky and
-  // garden around it, so saved layouts still sit on exactly the same floor.
-  const upperSky=259,lowerGarden=255;
-  // A non-interactive bleed fills the screen only when the compact world is
-  // shorter than the viewport at the chosen horizontal framing.
-  const skyArt=upperSky*2,gardenArt=lowerGarden*2;
-  const rims=new WeakMap();
-  function edgeLayers(image,meadow){
-    let pair=rims.get(image);
-    if(pair)return pair;
-    const band=(h,draw)=>{
-      const canvas=document.createElement('canvas');
-      canvas.width=scenes.width;canvas.height=h;
-      const c=canvas.getContext('2d');
-      c.imageSmoothingQuality='high';draw(c,canvas.width,h);
-      return canvas;
-    };
-    const upper=band(skyArt+88,(c,w,h)=>{
-      c.drawImage(meadow,0,0,meadow.width,meadow.height*.481,0,0,w,h);
-      // Feather open sky in front of the cloud layer. Preserve the existing
-      // roof ridge and the chimney caps in front of it with a short overlap.
-      const lip=band(128,(g,w)=>{
-        g.drawImage(image,0,0,w,88,0,40,w,88);
-        // Crown the two overhanging branches with short, broken contours.
-        // Leave open air over the ridge, the moon and the chimney.
-        for(const [a,b] of [[0,711],[1720,w]]){
-          g.save();g.translate(0,40);g.scale(1,-.67);
-          g.drawImage(image,a+2,0,b-a-2,49,a,0,b-a,49);g.restore();
-        }
-        g.globalCompositeOperation='destination-in';
-        g.beginPath();g.moveTo(0,128);g.lineTo(0,18);
-        const leaves=(left,right)=>{
-          for(let x=left;x<right;x+=11){
-            const t=Math.min(1,Math.max(0,(x<1000?x-630:1813-x)/77));
-            const y=22+6*Math.cos(.09*x)+4*Math.sin(.019*x)+22*t;
-            g.quadraticCurveTo(x+4,y-6,x+10,y+8*Math.sin(.247*x));
-          }
-        };
-        leaves(0,705);g.lineTo(714,85);g.lineTo(1711,85);g.lineTo(1720,42);
-        leaves(1720,w);g.lineTo(w,128);g.closePath();g.fillStyle='#000';g.fill();
-        g.globalCompositeOperation='source-over';
-        const atmosphere=band(88,(b,w)=>{
-          b.drawImage(image,0,0,w,88,0,0,w,88);
-          const fade=b.createLinearGradient(0,0,0,37);
-          fade.addColorStop(0,'#0000');fade.addColorStop(.9,'#000');fade.addColorStop(1,'#000');
-          b.globalCompositeOperation='destination-in';b.fillStyle=fade;b.fillRect(0,0,w,88);
-        });
-        g.drawImage(atmosphere,0,40);
-        g.globalCompositeOperation='source-over';
-        g.save();
-        g.beginPath();g.moveTo(1350,89);g.lineTo(1497,40);g.lineTo(1648,89);g.closePath();g.clip();
-        g.drawImage(image,0,0,w,88,0,40,w,88);g.restore();
-      });
-      c.drawImage(lip,0,skyArt-40);
-    });
-    const lower=band(66,(c,w,h)=>{
-      c.drawImage(meadow,0,meadow.height*.51,meadow.width,meadow.height*.49*h/(gardenArt+51),0,0,w,h);
-      const fade=c.createLinearGradient(0,0,0,h);
-      fade.addColorStop(0,'#0000');fade.addColorStop(.41,'#000b');fade.addColorStop(.72,'#000');
-      c.globalCompositeOperation='destination-in';c.fillStyle=fade;c.fillRect(0,0,w,h);
-    });
-    pair={upper,lower};rims.set(image,pair);
-    return pair;
-  }
-  function surroundings(image,meadow){
-    const w=scenes.width;
-    if(!image.naturalWidth||!meadow.naturalWidth)return;
-    const {upper,lower}=edgeLayers(image,meadow);
-    ctx.drawImage(image,0,0,w,scenes.height);
-    if(camera.y+88*camera.scale>=-3)ctx.drawImage(upper,0,-skyArt);
-    if(camera.y+729*camera.scale<=camera.h+3){
-      const split=.51+.49*47/(gardenArt+51);
-      ctx.drawImage(meadow,0,meadow.height*split,meadow.width,meadow.height*(1-split),
-        0,776,w,gardenArt+4);
-      ctx.drawImage(lower,0,729);
-    }
-  }
   function drawSky(mode,now){
     if(lastLight!==mode){
       lightFade=lastLight&&!reduced.matches?{from:{...sky},at:now}:null;
@@ -963,7 +919,7 @@
     for(const [key,weight] of Object.entries({day:sky.morning+sky.afternoon,sunset:sky.sunset,night:sky.night})){
       if(!weight)continue;
       total+=weight;ctx.globalAlpha=weight/total;
-      surroundings(houseArt[key],meadowArt[key]);
+      scenes.backdrop(ctx,houseArt[key]);
     }
     ctx.globalAlpha=1;
     if(t===1)lightFade=null;
@@ -995,7 +951,7 @@
       if(pose.climbing)pose.pose=pose.pose==='up'?'down':'up';
     }
     const progress=1-(1-t)*trip.course.remaining;
-    return {...pose,role,progress,elapsed,from:trip.from,to:trip.to};
+    return {...pose,role,progress,elapsed,clock:t,from:trip.from,to:trip.to};
   }
   function paintResident(obj,now,crossing=null){
     const {seat,role,contact=0}=obj, spec=seat&&catalog[seat.id];
@@ -1039,6 +995,7 @@
     const toward=obj.sharing?(role==='1'?1:-1)*side:Math.sign(peerX-px);
     const {ramp}=actions;
     const heart=!step&&!crossing&&!lie&&waving?(animated?ramp(0,.48,age)*(1-ramp(1.28,1.98,age)):1):0;
+    const wave=!step&&!crossing&&!lie&&waving&&animated?ramp(1.72,2.14,age)*(1-ramp(2.84,3.19,age)):0;
     const reply=together&&!step&&!crossing&&!lie&&animated?
       ramp(.48,1.01,received)*(1-ramp(1.63,2.27,received)):0;
     const effect=still&&role===model.role&&actionEffect?.place===room?actionEffect:null;
@@ -1056,7 +1013,7 @@
     const turning=facing.turn(role,room,yaw,now,!animated||!!crossing||!!lie);
     yaw=turning.yaw;
     const time=animated?now+Number(role)*2100:0;
-    const phase=animated?(crossing?.phase??obj.phase??0):0;
+    const phase=wave?(age-2.14)*10:animated?(crossing?.phase??obj.phase??0):0;
     let slope=lie?spec.rest.slope*side*lie:0;
     if(lie&&seat.angle){
       const az=(spec.view[0]-90)*Math.PI/180,el=spec.view[1]*Math.PI/180;
@@ -1076,7 +1033,7 @@
     const typing=seat?.id==='workstation'&&model.devices?.[room]?.[seat.key]?.on;
     const shown=window.HomeResidents?.paint(ctx,role,0,0,height,{pose,yaw,phase,lean:.059*pace,now:time,
       typing,quiet:!animated,
-      sit,lie,fold,pace,heart,reply,swing:(seat?.rock||0)*shift,gaze:toward*glance,reach,hand:Math.sign(targetX)||1,
+      sit,lie,fold,pace,heart,reply,wave,swing:(seat?.rock||0)*shift,gaze:toward*glance,reach,hand:Math.sign(targetX)||1,
       moon:outside*sky.night,warmth:sky.afternoon*.29+sky.sunset*.91+sky.night*(1-outside)*.58});
     ctx.restore();
     if(!shown)return false;
@@ -1166,12 +1123,11 @@
     }
     const mode=houseLight(),image=houseArt[scenes.baseLight(mode)];
     if(!image.naturalWidth || !doorViews.garden.naturalWidth || !doorViews.living.naturalWidth ||
-       !doorViews.portals.naturalWidth||!doorLeaves.naturalWidth || !model)return;
+       !doorLeaves.naturalWidth || !model)return;
     if(camera && Math.abs(camera.w-w)>1 && !pointers.size){
       panX=panY=0;
       if(!travel)focusResidents(currentRoom);
     }
-    let end=travel?.peek?previewRoom(w,h):cameraTarget(w,h);
     const crosses=[];
     for(const role of Object.keys(model.positions)){
       const p=entryFor(role,now);if(p)crosses.push(p);
@@ -1179,38 +1135,44 @@
     const pet=kitten.advance();
     if(pet&&!draft)crosses.push(pet);
     const crossing=crosses.find(x=>x.role===model.role);
-    // On leaving a landing preview, blend straight into the moving door or
-    // stair camera. A detour via the original room would snap on the last frame.
-    const followCrossing=crossing&&!crossing.still&&!reduced.matches&&!travel?.peek;
-    if(followCrossing){
-      // Keep both the hinge and the outer swing in the viewport on narrow phones.
-      const door=travel.crossing.course.hinged;
-      const [cx,cy]=scenes.links[crossing.gate].focus||[crossing.x,crossing.y-55];
-      const dest=door?frameScene(end,w,h,Math.min(end.scale,w/336,h/379),cx,cy):
-        frameScene(end,w,h,end.scale,crossing.x,crossing.y-55);
-      const panTime=door?.158:Math.min(.26,450/travel.crossing.duration);
-      end=cameraBetween(travel.origin||end,dest,crossing.elapsed/panTime,w,h);
-    }
-    if(transition){
-      const t=(now-transition.start)/transition.duration;
-      camera=cameraBetween(transition.from,end,t,w,h);
-      if(t>=1)transition=null;
+    const walking=motion&&!motion.stopping;
+    const follow=!overview&&!panel&&!reduced.matches&&!travel?.peek&&(travel||tracking&&walking);
+    if(follow){
+      const next=followResident(w,h,now,crossing);
+      if(transition?.returning){
+        const t=clamp((now-transition.start)/transition.duration,0,1);
+        camera=cameraBetween(transition.from,next,ease(t),w,h);
+        if(t>=1)transition=null;
+      }else{transition=null;camera=next;}
     }else{
-      camera=end;
-      if(!followCrossing && !travel?.peek && !overview && !pointers.size && (motion&&!motion.stopping||travel?.walking)){
-        const [x]=scenes.project(currentRoom,...sample(model.role,now).point);
-        const screenX=camera.x+x*end.scale,edge=w*.26;
-        const adjustment=clamp(screenX,edge,w-edge)-screenX;
-        if(Math.abs(adjustment)>1){panX+=adjustment*.34;camera=cameraTarget(w,h);}
+      if(tracking){
+        tracking=null;
+        if(!travel?.peek&&!overview&&!panel&&!transition){
+          focusResidents(currentRoom);panX=panY=0;
+          if(!reduced.matches)transition={from:camera,start:now,duration:490};
+        }
+      }
+      const end=travel?.peek?previewRoom(w,h):cameraTarget(w,h);
+      if(transition){
+        const t=clamp((now-transition.start)/transition.duration,0,1);
+        camera=cameraBetween(transition.from,end,ease(t),w,h);
+        if(t>=1)transition=null;
+      }else{
+        camera=end;
+        if(!travel && !overview && !pointers.size && walking){
+          const [x]=scenes.project(currentRoom,...sample(model.role,now).point);
+          const screenX=camera.x+x*end.scale,edge=w*.26;
+          const adjustment=clamp(screenX,edge,w-edge)-screenX;
+          if(Math.abs(adjustment)>1){panX+=adjustment*.34;camera=cameraTarget(w,h);}
+        }
       }
     }
     drawingCamera=camera;hits=[];occupants.clear();
     ctx.setTransform(ratio,0,0,ratio,0,0);
     ctx.clearRect(0,0,w,h);
     ctx.save();ctx.translate(camera.x,camera.y);ctx.scale(camera.scale,camera.scale);
-    ctx.beginPath();ctx.rect(0,-skyArt,scenes.width,scenes.height+skyArt+gardenArt);ctx.clip();
+    ctx.beginPath();ctx.rect(0,scenes.top,scenes.width,scenes.bottom-scenes.top);ctx.clip();
     ctx.imageSmoothingQuality='high';drawSky(mode,now);
-    scenes.architecture(ctx,image);
     scenes.sunlight(ctx,mode,sky.morning,sky.afternoon);
     scenes.fixtures(ctx,model,crosses,image,doorViews,mode,doorLeaves,sky);
     let moving=false;
@@ -1225,7 +1187,7 @@
       moving=(cr.pet?kitten.passage(ctx,cr):paintResident({role:cr.role},now,cr))||moving;
       ctx.restore();
     }
-    scenes.foreground(ctx,image,crosses,model,doorViews.portals,sky);
+    scenes.foreground(ctx,image,crosses,model);
     const time=reduced.matches?0:now;
     scenes.light(ctx,mode,time,model.lights,sky.sunset,sky.night,sky.morning,sky.afternoon);
     scenes.motes(ctx,time,mode);
@@ -1233,7 +1195,7 @@
     if(panel==='kitten')kitten.drawPreview();
     ctx.restore();
     if(active && !document.hidden){
-      if(moving || lightFade || transition || travel?.walking || crosses.some(p=>!p.still&&p.progress<1))frame=requestAnimationFrame(draw);
+      if(moving || lightFade || transition || tracking || travel?.walking || crosses.some(p=>!p.still&&p.progress<1))frame=requestAnimationFrame(draw);
       else if(!reduced.matches)ambientTimer=setTimeout(draw,210);
       else if(floorMark||actionEffect||Object.values(model.waves||{}).some(v=>Date.now()-Date.parse(v.at)<3200))
         ambientTimer=setTimeout(()=>{if(!travel)floorMark=null;actionEffect=null;draw();},950);
@@ -1393,7 +1355,7 @@
     if(switched){
       // The first native login can resolve an unknown role during a web fitting.
       wardrobeBase=savedOutfit();wardrobeDraft=savedOutfit();wardrobeTab='top';
-      comparing=false;duo=false;focusY=null;closeUp=false;
+      comparing=false;duo=false;fitView=initialFit();
       fittingHistory=[];fittingMessage='已切换到'+memberName(model.role)+'的衣橱';
     }
     if(arriving){overview=true;overviewWide=false;focusResidents(currentRoom);camera=null;transition=null;}
@@ -1576,7 +1538,9 @@
     focusResidents(place);
     swingFocus=null;zoom=1;panX=panY=0;render();
     const seat=pieces(place).find(p=>p.key===model.actors?.[model.role]?.seat&&p.id==='swing');
-    if(seat&&!panel)revealOccupiedSeat(place,seat);else animateCamera();
+    if(travel)draw();
+    else if(seat&&!panel)revealOccupiedSeat(place,seat);
+    else animateCamera();
   }
   // Keep a single write in flight. A superseded leg may finish its own POST
   // but cannot start a new one, move the camera or trigger an interaction.
@@ -1624,8 +1588,8 @@
     const reverse=to===previous.from;
     const landing=reverse?previous.stand:previous.landing;
     const cr={...previous,offset,reverse,start:performance.now()};
-    trip.origin=camera;trip.crossing=cr;
-    transition=null;draw();
+    trip.crossing=cr;
+    draw();
     // Retrace the exact same hinge or tread when turning around, even
     // between two saved markers. Keep both approaches part of that path.
     const remaining=cr.duration*(reverse?offset:1-offset);
@@ -1641,9 +1605,7 @@
     const approach=nav.route(landing,roomLanding,pieces(to));
     floorMark.point=[nav.center(approach.x),nav.center(approach.y)];
     if(approach.x===nav.grid(landing[0])&&approach.y===nav.grid(landing[1])){draw();return true;}
-    const reached=await travelWalk(trip,to,approach,landing[0]<2?1:-1);
-    if(reached){focusResidents(to);panX=panY=0;animateCamera();}
-    return reached;
+    return travelWalk(trip,to,approach,landing[0]<2?1:-1);
   }
 
   function setTripAim(trip,aim){
@@ -1654,7 +1616,7 @@
     floorMark={room,point:nav.landing(goal,items),hit,at:performance.now(),end:Infinity};
     if(trip.peek){
       trip.peek=false;
-      transition=camera&&!reduced.matches?{from:camera,start:performance.now(),duration:260}:null;
+      transition=camera&&!reduced.matches?{from:camera,start:performance.now(),duration:320,returning:true}:null;
     }
   }
   async function visit(place,landOnly=false,aim=null) {
@@ -2105,7 +2067,7 @@
       if(kept){notice='已恢复上次的布置草稿。';mergeLayout();}
     }
     if(kind==='wardrobe'){
-      previewYaw=.16;previewPose='idle';previewError=false;closeUp=false;focusY=null;
+      previewYaw=.16;previewPose='idle';previewError=false;fitView=initialFit();
       const cached=readDraft(kind);
       const kept=cached?.closet===undefined||cached.closet===wardrobe.sideFor(model)?cached:null;
       fittingHistory=[];duo=false;comparing=false;fittingMessage='';
@@ -2392,7 +2354,8 @@
     return wardrobe.resolve(model,model.role);
   }
   let previewPose='idle',previewYaw=.24,previewTick=0,previewTicket=0,previewReady=false,previewError=false;
-  let closeUp=false,focusY=null,comparing=false,previewFrame=0;
+  const initialFit=()=>({zoom:1,x:0,y:0,pitch:0});
+  let fitView=initialFit(),comparing=false,previewFrame=0;
   function queuePreview(){
     if(previewFrame)return;
     previewFrame=requestAnimationFrame(()=>{previewFrame=0;drawWardrobePreview();});
@@ -2400,23 +2363,18 @@
   // Safe-area and text-size changes can resize the fitting canvas without
   // resizing the WebView. Observe just the canvas that survives tab changes.
   const previewObserver=window.ResizeObserver?new ResizeObserver(queuePreview):null;
-  function focusLine(){
-    if(focusY!==null)return focusY;
-    if(previewPose==='sleep')return .07;
-    const {accessory,hat}=wardrobe.wornPieces(wardrobeDraft);
-    const flower=!hat&&['wheat-scarf','cherry-pin','lavender'].includes(accessory);
-    const line=({hat:.88,hair:.81,face:.74,top:.472,bottom:.254,shoes:.118,
-      accessory:['plush-bag','mocha-bag'].includes(accessory)?.345:flower?.85:.51})[wardrobeTab]??.482;
-    return previewPose==='sit'?line-.275:line;
-  }
-  function detailWidth(){
-    if(previewPose!=='idle')return 1.49/(duo?2:1);
-    // Reserve the same room for both looks when comparing. A bucket hat
-    // projects further out than a beret, especially on a three-quarter turn.
-    const looks=[wardrobeDraft,savedOutfit()];
-    if(duo)looks.push(pairPreview());
-    const brim=looks.some(look=>wardrobe.wornPieces(look).hat==='straw');
-    return (brim?1.49:1.70)/(duo?2:1);
+  // Pan offsets are in model-height units. An outfit change or a resize
+  // can reuse them without depending on pixel density or the size of a hat.
+  function fitGeometry(canvas,view=fitView){
+    const lying=previewPose==='sleep',seated=previewPose==='sit';
+    const w=canvas.clientWidth,h=canvas.clientHeight;
+    const full=Math.min(h*(lying?.94:.87),w/(duo?lying?2.29:1.37:lying?1.19:.81));
+    const size=Math.max(1,full*view.zoom),base=lying?.13:seated?.23:.5;
+    const room=1-1/view.zoom;
+    const limitX=room*(duo?.73:lying?.59:.36);
+    const limitY=room*(lying?.42:seated?.52:.6);
+    const dx=clamp(view.x,-limitX,limitX),dy=clamp(view.y,-limitY,limitY);
+    return {w,h,size,base,cx:w/2+size*dx,cy:h/2+size*(base+dy),dx,dy};
   }
   function drawWardrobePreview(){
     clearTimeout(previewTick);
@@ -2432,45 +2390,26 @@
       preview.width=Math.round(width*ratio);preview.height=Math.round(height*ratio);
     }
     const w=preview.width,h=preview.height;
-    const full=Math.min(h*(lying?.94:.87),w/(duo?lying?2.29:1.37:lying?1.19:.81));
-    const detail=closeUp&&!lying;
-    const seated=previewPose==='sit';
-    let size=full,y=h/2+size*(lying?.13:seated?.23:.5);
-    if(detail){
-      const heading=drawer.querySelector('.wardrobe-preview .house-panel-head');
-      const playback=drawer.querySelector('.wardrobe-playback');
-      const top=(heading.offsetTop+heading.offsetHeight-preview.offsetTop)*ratio;
-      const bottom=(playback.offsetTop-preview.offsetTop)*ratio;
-      const above=seated?.72:1.035,below=seated?.27:.035;
-      size=Math.max(full,Math.min(h*2.08,w*detailWidth()));
-      // Keep both people between the actual controls, even on a phone where
-      // the status area and native tabs take up much of the preview.
-      if(duo)size=Math.min(size,Math.max(1,bottom-top)/(above+below));
-      y=h/2+size*focusLine();
-      if(focusY===null && duo){
-        // Keep the pair on the same floor when switching hats and shoes.
-        y=(top+bottom+size*(above-below))/2;
-      }else if(focusY===null){
-        const head=top+6*ratio+size*above,feet=bottom-6*ratio-size*below;
-        y=clamp(y,Math.min(head,feet),Math.max(head,feet));
-      }
-    }
-    preview.dataset.focus=String((y-h/2)/size);
-    preview.dataset.scale=String(size/ratio);
+    const lens=fitGeometry(preview),size=lens.size*ratio,x=lens.cx*ratio,y=lens.cy*ratio;
+    preview.dataset.focus=String(lens.base+lens.dy);
+    preview.dataset.scale=String(lens.size);
+    preview.dataset.zoom=String(fitView.zoom);
+    preview.dataset.yaw=String(previewYaw);
+    preview.dataset.pitch=String(fitView.pitch);
     c.clearRect(0,0,w,h);
-    const separation=lying?size*.56:Math.min(w*.25,size*.328);
+    const separation=lying?size*.56:Math.min(w*fitView.zoom*.25,size*.328);
     function show(key,x,yaw,phase){
       const shade=c.createRadialGradient(0,0,.02,0,0,1);
       shade.addColorStop(0,'#4a231e5e');shade.addColorStop(.55,'#613c3033');shade.addColorStop(1,'#613c3000');
       c.save();c.translate(x,y+1);c.scale(size*(lying?.54:.251),size*.049);
       c.fillStyle=shade;c.fillRect(-1,-1,2,2);c.restore();
-      window.HomeResidents.paint(c,key,x,y,size,{pose:previewPose,yaw,
+      window.HomeResidents.paint(c,key,x,y,size,{pose:previewPose,yaw,elevation:fitView.pitch,
         phase:animated?t/136+phase:1.1,detail:true,now:animated?t:0});
     }
     // The two room actors are already the saved looks. Reuse their real
     // meshes, camera and pose, keeping the fitting-room draft untouched.
-    show(comparing?model.role:'closet',w/2-(duo?separation:0),previewYaw,0);
-    if(duo)show(comparing?peer():'together',w/2+separation,-previewYaw,Math.PI);
+    show(comparing?model.role:'closet',x-(duo?separation:0),previewYaw,0);
+    if(duo)show(comparing?peer():'together',x+separation,-previewYaw,Math.PI);
     preview.dataset.view=comparing?'original':'draft';
     if(animated)previewTick=setTimeout(drawWardrobePreview,52);
   }
@@ -2503,62 +2442,95 @@
     }
   }
   function spinPreview(canvas){
-    let touch=null,tap=null,pinch=null;
+    // One finger orbits the actual model. A pinch follows the two fingers'
+    // midpoint, so zooming into a shoe or a sleeve keeps that detail in place.
     const points=new Map();
-    const limitFocus=line=>previewPose==='sit'?clamp(line,-.2,.64):clamp(line,.08,.932);
-    function distance(){
-      const [a,b]=points.values();
-      return Math.hypot(a.x-b.x,a.y-b.y);
+    let drag=null,tap=null,pinch=null;
+    function local(e){
+      const r=canvas.getBoundingClientRect();
+      return {x:e.clientX-r.left,y:e.clientY-r.top};
     }
-    function zoomPreview(detail,y){
-      if(previewPose==='sleep'||detail===closeUp)return;
-      const rect=canvas.getBoundingClientRect();
-      const size=Number(canvas.dataset.scale)||380;
-      const line=Number(canvas.dataset.focus)+(rect.top+rect.height/2-y)/size;
-      focusY=detail?limitFocus(line):null;
-      closeUp=detail;
-      renderWardrobe();
+    function touchPair(){
+      const [a,b]=points.values();
+      return {x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y))};
+    }
+    function anchorAt({x,y}){
+      const a=fitGeometry(canvas);
+      return {zoom:fitView.zoom,x:(x-a.cx)/a.size,y:(y-a.cy)/a.size};
+    }
+    function adjust(zoom,at,anchor=anchorAt(at)){
+      fitView.zoom=clamp(zoom,1,3.8);
+      const {w,h,size,base}=fitGeometry(canvas);
+      fitView.x=(at.x-w/2)/size-anchor.x;
+      fitView.y=(at.y-h/2)/size-base-anchor.y;
+      const {dx,dy}=fitGeometry(canvas);
+      fitView.x=dx;fitView.y=dy;
+      queuePreview();
+    }
+    function start(id,moved=false){
+      const {dx,dy,size}=fitGeometry(canvas);
+      drag={id,...points.get(id),moved,yaw:previewYaw,pitch:fitView.pitch,dx,dy,size};
     }
     canvas.addEventListener('pointerdown',e=>{
-      if(e.button!==0||!previewReady)return;
-      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      if(e.button!==0||!previewReady||points.size>=2)return;
+      canvas.setPointerCapture(e.pointerId);points.set(e.pointerId,local(e));
       if(points.size===2){
-        pinch={start:distance(),y:[...points.values()].reduce((v,p)=>v+p.y/2,0)};
-        tap=touch=null;canvas.setPointerCapture(e.pointerId);return;
-      }
-      if(points.size>2)return;
-      canvas.setPointerCapture(e.pointerId);
-      touch={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:previewYaw,focus:Number(canvas.dataset.focus)};
+        const center=touchPair();
+        pinch={...anchorAt(center),d:center.d};tap=drag=null;
+      }else start(e.pointerId);
     });
     canvas.addEventListener('pointermove',e=>{
       if(!points.has(e.pointerId))return;
-      points.set(e.pointerId,{x:e.clientX,y:e.clientY});
+      const pos=local(e);points.set(e.pointerId,pos);
       if(pinch&&points.size===2){
-        const delta=distance()-pinch.start;
-        if(Math.abs(delta)>30){const y=pinch.y;pinch=null;zoomPreview(delta>0,y);}
-        return;
+        const center=touchPair();
+        adjust(pinch.zoom*center.d/pinch.d,center,pinch);return;
       }
-      if(e.pointerId!==touch?.id)return;
-      const dx=e.clientX-touch.x,dy=e.clientY-touch.y;
-      if(!touch.axis&&Math.max(Math.abs(dx),Math.abs(dy))>4)touch.axis=closeUp&&Math.abs(dy)>Math.abs(dx)?'pan':'spin';
-      if(touch.axis==='pan')focusY=limitFocus(touch.focus+dy/(Number(canvas.dataset.scale)||380));
-      if(touch.axis==='spin')previewYaw=touch.yaw+dx*Math.PI*2/Math.min(440,canvas.clientWidth);
-      if(touch.axis)queuePreview();
+      if(drag?.id!==e.pointerId)return;
+      const dx=pos.x-drag.x,dy=pos.y-drag.y;
+      if(!drag.moved&&Math.hypot(dx,dy)<4)return;
+      drag.moved=true;tap=null;
+      previewYaw=drag.yaw+dx*Math.PI*2/Math.min(440,canvas.clientWidth);
+      if(fitView.zoom>1.04){
+        fitView.y=drag.dy+dy/drag.size;
+        fitView.y=fitGeometry(canvas).dy;
+      }else fitView.pitch=clamp(drag.pitch+dy/canvas.clientHeight*1.25,-.31,.48);
+      queuePreview();
     });
     function finish(e){
-      points.delete(e.pointerId);
-      if(points.size<2)pinch=null;
-      if(e.pointerId!==touch?.id)return;
-      const moved=touch.axis;
-      touch=null;
-      if(moved){tap=null;drawWardrobePreview();return;}
-      if(e.type!=='pointerup')return;
-      const time=performance.now();
-      if(tap&&time-tap.time<360&&Math.hypot(tap.x-e.clientX,tap.y-e.clientY)<28){
-        tap=null;zoomPreview(!closeUp,e.clientY);
-      }else tap={x:e.clientX,y:e.clientY,time};
+      if(!points.delete(e.pointerId))return;
+      pinch=null;
+      if(points.size){start(points.keys().next().value,true);return;}
+      const click=drag&&!drag.moved&&e.type==='pointerup';
+      drag=null;
+      if(!click){tap=null;return;}
+      const t=performance.now(),pos=local(e);
+      if(tap&&t-tap.at<360&&Math.hypot(tap.x-pos.x,tap.y-pos.y)<30){
+        if(fitView.zoom>1.02){fitView=initialFit();queuePreview();}
+        else adjust(2.18,pos);
+        tap=null;
+      }else tap={...pos,at:t};
     }
-    for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,finish);
+    for(const ev of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(ev,finish);
+    canvas.addEventListener('wheel',e=>{
+      if(!previewReady||!e.deltaY)return;
+      e.preventDefault();
+      adjust(fitView.zoom*Math.exp(-e.deltaY*(e.deltaMode===1?.04:.0018)),local(e));
+    },{passive:false});
+    canvas.tabIndex=0;
+    canvas.addEventListener('keydown',e=>{
+      if(!previewReady)return;
+      const k=e.key;
+      if(k==='ArrowRight'||k==='ArrowLeft')previewYaw+=(k==='ArrowRight'?1:-1)*Math.PI/9;
+      else if(k==='ArrowUp'||k==='ArrowDown'){
+        const direction=k==='ArrowUp'?1:-1;
+        if(fitView.zoom>1.04){fitView.y+=direction*.09;fitView.y=fitGeometry(canvas).dy;}
+        else fitView.pitch=clamp(fitView.pitch+direction*.09,-.31,.48);
+      }else if(['+','=','-'].includes(k))adjust(fitView.zoom*(k==='-'?.8:1.25),{x:canvas.clientWidth/2,y:canvas.clientHeight/2});
+      else if(k==='0'){fitView=initialFit();previewYaw=.16;}
+      else return;
+      e.preventDefault();queuePreview();
+    });
   }
   function iconTile(button,key){
     const split=wardrobe.splitTiles.indexOf(key);
@@ -2570,7 +2542,7 @@
     button.prepend(frame);
   }
   const wardrobeTabs={top:'上装',bottom:'下装',hat:'帽饰',
-    shoes:'鞋子',accessory:'配饰',base:'造型',hair:'发型',face:'面部'};
+    shoes:'鞋子',accessory:'配饰',hair:'发型',face:'面部'};
   const tailored=new Set(wardrobe.splitTiles);
   const featuredPieces=new Set(['honey-hoodie','peach-hoodie','pine-varsity','night-varsity','sage-varsity','berry-varsity','check-skirt','plush-bag','mocha-bag']);
   // Resolve inherited colors for display without rewriting legacy saves.
@@ -2584,8 +2556,8 @@
     const side=wardrobe.sideFor(model);
     const changed=!wardrobe.equal(savedOutfit(),wardrobeDraft);
     if(!changed)comparing=false;
-    const key=JSON.stringify([wardrobeTab,wardrobeDraft,changed,previewPose,previewYaw,model.boyRole,model.role,
-      previewError,closeUp,duo,comparing,comparing&&savedOutfit(),duo&&pairPreview(),fittingMessage,fittingHistory.length]);
+    const key=JSON.stringify([wardrobeTab,wardrobeDraft,changed,previewPose,model.boyRole,model.role,
+      previewError,duo,comparing,comparing&&savedOutfit(),duo&&pairPreview(),fittingMessage,fittingHistory.length]);
     if(drawer.dataset.wardrobe===key)return;
     const focused=drawer.contains(document.activeElement) && document.activeElement.matches(':focus-visible')?
       {...document.activeElement.dataset}:null;
@@ -2598,7 +2570,6 @@
     drawer.dataset.wardrobe=key;
     drawer.replaceChildren();
     const preview=el('div',undefined,'wardrobe-preview');
-    preview.classList.toggle('is-detail',closeUp);
     const heading=panelHeading(memberName(model.role)+'的衣橱');
     drawer.dataset.owner=side?'xuan':'chao';
     if(changed){
@@ -2608,13 +2579,13 @@
       command(controls,'试穿','wardrobe-draft',!comparing);
       heading.lastElementChild.before(controls);
     }else{
-      const guide=el('span',closeUp?'左右转身 · 上下移动':duo?'左边是我 · 右边是对方':'拖动转身 · 双击细看','wardrobe-studio');
+      const guide=el('span',duo?'左边是我 · 右边是对方':'拖动旋转 · 双指缩放','wardrobe-studio');
       heading.lastElementChild.before(guide);
     }
     preview.append(heading);
     const portrait=prior||el('canvas');
     portrait.setAttribute('role','img');
-    portrait.setAttribute('aria-label',(comparing?'原搭':duo?'双人试穿':'当前搭配')+' · '+wardrobe.poses[previewPose]);
+    portrait.setAttribute('aria-label',(comparing?'原搭':duo?'双人试穿':'当前搭配')+' · '+wardrobe.poses[previewPose]+'，拖动旋转，双指缩放和平移，双击放大或回到全身');
     if(!prior){
       spinPreview(portrait);
       previewObserver?.observe(portrait);
@@ -2627,11 +2598,8 @@
     for(const [id,label] of Object.entries(wardrobe.poses)){
       const option=el('option',label);option.value=id;option.selected=previewPose===id;poseSelect.append(option);
     }
-    poseSelect.addEventListener('change',()=>{previewPose=poseSelect.value;focusY=null;if(previewPose==='sleep')closeUp=false;renderWardrobe();});
+    poseSelect.addEventListener('change',()=>{previewPose=poseSelect.value;fitView=initialFit();renderWardrobe();});
     playback.append(poseSelect);
-    command(playback,'转身','wardrobe-turn').removeAttribute('aria-pressed');
-    const enlarge=command(playback,closeUp?'全身':'细看','wardrobe-detail',closeUp);
-    enlarge.disabled=previewPose==='sleep';
     if(model.paired)command(playback,duo?'单人试穿':'双人试穿','wardrobe-duo',duo);
     if(previewError)command(playback,'重试素材','wardrobe-retry');
     preview.append(playback);drawer.append(preview);
@@ -2655,12 +2623,7 @@
     const choices=el('div',undefined,'wardrobe-choices');
     choices.dataset.tab=wardrobeTab;
     let colors=null;
-    if(wardrobeTab==='base'){
-      styles.forEach((label,avatar)=>{
-        if(avatar%2!==side)return;
-        iconTile(addButton(choices,label,wardrobeDraft.avatar===avatar,{wardrobeBase:String(avatar)}),'base-'+avatar);
-      });
-    }else if(wardrobeTab==='face'){
+    if(wardrobeTab==='face'){
       const selected=wardrobeDraft.features.face??wardrobeDraft.avatar;
       ['清朗','温柔','圆眼清朗','圆眼温柔','笑眼清朗','笑眼温柔'].forEach((name,i)=>{
         if(i%2===side)iconTile(addButton(choices,name,selected===i,{wardrobeFeature:i}),'face-'+i);
@@ -2753,11 +2716,7 @@
       renderWardrobe();return;
     }
     if(data.wardrobeTab && Object.hasOwn(wardrobeTabs,data.wardrobeTab)){
-      if(wardrobeTab!==data.wardrobeTab && data.wardrobeTab==='base')closeUp=false;
-      wardrobeTab=data.wardrobeTab;focusY=null;
-    }else if(data.wardrobeBase!==undefined){
-      if(!styles[Number(data.wardrobeBase)]||Number(data.wardrobeBase)%2!==side)return;
-      draft.avatar=Number(data.wardrobeBase);
+      wardrobeTab=data.wardrobeTab;
     }else if(data.wardrobeFeature!==undefined && ['hair','face'].includes(wardrobeTab)){
       const choices=wardrobeTab==='hair'?wardrobe.hairNames:styles;
       const id=Number(data.wardrobeFeature);
@@ -2776,11 +2735,7 @@
     }else if(data.command==='wardrobe-remove' && Object.hasOwn(wardrobe.catalog,wardrobeTab)){
       draft.garments[wardrobeTab]=null;
     }else if(data.command==='wardrobe-duo'){
-      duo=!duo;
-    }else if(data.command==='wardrobe-detail'){
-      closeUp=!closeUp;focusY=null;
-    }else if(data.command==='wardrobe-turn'){
-      previewYaw=(Math.round(previewYaw/(Math.PI/2))+1)*Math.PI/2;drawWardrobePreview();return;
+      duo=!duo;fitView=initialFit();
     }else if(data.command==='wardrobe-retry'){
       previewError=false;void updateFitting();return;
     }else if(data.command==='wardrobe-undo'){
@@ -3564,7 +3519,12 @@
     drag=null;
   }
   function zoomAt(next,x,y){
+    if(travel?.peek)return;
     const rect=canvas.getBoundingClientRect(),world=worldPoint({clientX:x,clientY:y});
+    if(tracking){
+      tracking.scale=clamp(next,(rect.height+4)/(scenes.bottom-scenes.top),rect.width/262);
+      draw();return;
+    }
     swingFocus=null;zoom=clamp(next,.58,3.1);
     const nextCamera=cameraTarget(rect.width,rect.height);
     panX+=x-rect.left-nextCamera.x-world.sx*nextCamera.scale;
@@ -3576,7 +3536,7 @@
     if(busyWithAction() || (transition&&!!panel))return;
     canvas.setPointerCapture(e.pointerId);pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
     if(pointers.size===2){
-      cancelDrag();gesture={pinch:Math.max(1,pinchDistance()),zoom,moved:true};return;
+      cancelDrag();gesture={pinch:Math.max(1,pinchDistance()),zoom:tracking?camera.scale:zoom,moved:true};return;
     }
     if(pointers.size!==1)return;
     if(edgeTarget&&edgeTarget.trip===travel){
@@ -3586,7 +3546,7 @@
       }
     }
     const p=worldPoint(e),tap=tapTarget(p,e.pointerType==='touch'),hit=tap.hit;
-    gesture={x:e.clientX,y:e.clientY,panX,panY,moved:false,...tap};
+    gesture={x:e.clientX,y:e.clientY,panX,panY,previewPan:travel?.previewPan||0,moved:false,...tap};
     if(hit?.slot && panel==='decorate' && draft.items[hit.slot] && !Object.keys(draft.conflicts).length){
       const previous=selected;selectPiece(hit.slot);
       drag={previous,key:hit.slot,original:[...draft.items[hit.slot]],x:p.x,y:p.y};
@@ -3605,7 +3565,9 @@
     const dx=e.clientX-gesture.x,dy=e.clientY-gesture.y;
     if(!gesture.moved && Math.hypot(dx,dy)<6)return;
     gesture.moved=true;
-    if(travel?.crossing||travel?.peek||gesture.edge)return;
+    if(gesture.edge)return;
+    if(travel?.peek){travel.previewPan=gesture.previewPan+dx;transition=null;draw();return;}
+    if(travel?.crossing||tracking)return;
     if(drag && draft){
       const p=worldPoint(e),item=draft.items[drag.key];
       item[1]=clamp(Math.round(drag.original[1]+(p.x-drag.x)*100),22,378);
@@ -3672,13 +3634,13 @@
     active=!!next;credential=next;nativePlatform=platform;controls.disabled=false;
     seatOffer=null;flowerRequest=null;model=null;framePhotos.clear();trails={};notice='';
     kitchenDraft=null;kitchenPointer=null;kitchenServeTap=null;kitchenDraggedAt=-Infinity;
-    camera=null;overviewWide=false;roomFocusX=viewerX=feetY=null;focusSpan=0;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
+    camera=tracking=null;overviewWide=false;roomFocusX=viewerX=feetY=null;focusSpan=0;overview=true;currentRoom='living';transition=null;zoom=1;panX=panY=0;pointers.clear();gesture=null;closePanel();tools.replaceChildren();render();draw();
     if(active)void read();
   }
   if(standalone)window.heartHomeNative=(token,platform)=>switchActivity(token,['ios','android'].includes(platform)?platform:'');
   else window.addEventListener('heart-home-visibility',e=>{let token='';try{if(e.detail?.visible)token=localStorage.getItem('heart-note-session');}catch{}switchActivity(token);});
   document.addEventListener('visibilitychange',()=>{clearTimeout(timer);if(document.hidden){stereo.stop();if(poll)poll.abort();}else if(active){render();draw();drawWardrobePreview();void read();}});
-  const assets=[furniture,...Object.values(houseArt),...Object.values(meadowArt),...Object.values(doorViews),doorLeaves], opening=house.querySelector('.house-opening');
+  const assets=[furniture,...Object.values(houseArt),...Object.values(doorViews),doorLeaves], opening=house.querySelector('.house-opening');
   const ready=new Set(),failed=new Set();
   function openingState(){
     const sceneReady=readyModels;

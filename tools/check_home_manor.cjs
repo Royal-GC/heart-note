@@ -10,7 +10,7 @@ const {once} = require('node:events');
 const {createInterface} = require('node:readline');
 
 const root = path.resolve(__dirname, '..');
-const out = path.join(root, 'output/playwright/manor');
+const out = process.argv[2]||path.join(root, 'output/playwright/manor');
 const errors = [];
 const csp = require('node:fs').readFileSync(path.join(root,'ops/nginx-heart-note.conf'),'utf8')
     .match(/Content-Security-Policy "([^"]+)"/)[1];
@@ -72,18 +72,15 @@ async function watch(page) {
     window.checks={frames:0,gaps:[],poses:[],last:{},matrix:[],waypoints:[]};
     CanvasRenderingContext2D.prototype.drawImage=function(im,...args){
       if(im.src?.endsWith('home-manor.webp') && this.canvas.matches('.house-stage canvas') &&
-         args.length===4 && args[0]===0 && args[1]===0 && args[2]===HeartScenes.width) {
+         args.length===4 && args[0]===0 && args[1]===HeartScenes.top && args[2]===HeartScenes.width) {
         const m=this.getTransform(),c=this.canvas,r=c.getBoundingClientRect();
         checks.matrix=[m.a*r.width/c.width,m.e*r.width/c.width,m.f*r.height/c.height];
         checks.frames++;
-        // The artwork has extra bleed on tall phones. It should never
-        // become extra pan space, even halfway through a door transition.
-        const above=m.f/m.d,below=(c.height-m.f)/m.d-HeartScenes.height;
-        const span=above+below;
-        if(span<=514?(above>259.5||below>255.5):Math.abs(above-span*259/514)>.5){
-          checks.gaps.push(['vertical framing',above,below,span]);
-        }
-        if(m.e>0||m.f-518*m.d>0||m.e+m.a*HeartScenes.width<c.width||m.f+m.d*(HeartScenes.height+510)<c.height){
+        // A single, proportionally drawn painting must cover every pixel
+        // of the viewport, even between a doorway and the next room.
+        const {top,bottom,width}=HeartScenes;
+        if(args[3]!==bottom-top||top!==-186||bottom!==1024||width!==2017||
+           m.e>0||m.f+top*m.d>0||m.e+m.a*width<c.width||m.f+bottom*m.d<c.height){
           checks.gaps.push([m.e,m.f,m.a,m.d,c.width,c.height]);
         }
       }
@@ -200,7 +197,7 @@ async function run(a,b) {
     }
     await a.mouse.move(mx,my);await a.mouse.wheel(0,2300);
     await checkEdges(a,'restored-'+tag);
-    console.log('PASS',tag,'zoom + half sky/lawn limits + extreme drags + corners');
+    console.log('PASS',tag,'zoom + full-bleed painting + extreme drags + corners');
   }
   assert.deepEqual((await home(a)).positions,start.positions);
   await tap(a,'self');await sleep(a);

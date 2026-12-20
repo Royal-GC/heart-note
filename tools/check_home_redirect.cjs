@@ -24,6 +24,14 @@ async function run(browser){
   await page.route('**/home.js',async route=>{
     const response=await route.fetch();
     const body=(await response.text()).replace(/\}\)\(\);\s*$/,`
+      // Measure the actual canvas at touch-down, not at the preceding
+      // automation round trip. The camera keeps following between the two.
+      canvas.addEventListener('pointerdown',e=>{
+        const box=canvas.getBoundingClientRect();
+        const sx=(e.clientX-box.left-camera.x)/camera.scale,sy=(e.clientY-box.top-camera.y)/camera.scale;
+        const room=roomAt({sx,sy});
+        window.pressCell=room&&[room,...scenes.unproject(room,sx,sy).map(x=>Math.max(0,Math.min(15,Math.floor(x*4))))];
+      },{capture:true,passive:true});
       window.walkInfo=()=>{
         const now=performance.now(),cr=travel?.crossing,s=sample(model.role,now);
         return {panel,notice,currentRoom,active:!!(travel||motion||writing||motionFlight||transition),
@@ -69,6 +77,15 @@ async function run(browser){
     assert.equal(target.place,p,JSON.stringify(target));
     assert.equal(target.hit,id||undefined,JSON.stringify(target));
     await page.touchscreen.tap(target.px,target.py);
+  };
+  const movingFloor=async(x,y,place)=>{
+    await choose(null,x,y,place);
+    const [pressed,col,row]=await page.evaluate(()=>window.pressCell);
+    assert.equal(pressed,place);
+    const center=[(col+.5)/4,(row+.5)/4];
+    assert.ok(Math.hypot(center[0]-x,center[1]-y)<=.5,'unexpected displacement before touch-down');
+    assert.deepEqual((await info()).mark,[place,...center],'landing must match the floor under the finger');
+    return [col,row];
   };
   const floor=(x,y,p)=>choose(null,x,y,p);
   const settled=async(place,x,y)=>{
@@ -118,8 +135,8 @@ async function run(browser){
     console.log('PASS floor to interactive desk, seated before opening');
     const sent=delayNext(d=>d.place==='living'&&d.pose==='idle');
     await room('balcony');await sent;
-    await floor(2.125,3.625);
-    await settled('living',8,14);
+    const directed=await movingFloor(2.125,3.625,'living');
+    await settled('living',...directed);
     console.log('PASS redirect before door during delayed walk write');
     const up=delayNext(d=>d.place==='bedroom');
     await room('terrace');await up;await room('living');
@@ -151,12 +168,11 @@ async function run(browser){
     assert.deepEqual((await info()).mark,['living',2.125,3.625]);
     await page.waitForFunction(()=>walkInfo().clock>.25&&walkInfo().clock<.71&&!walkInfo().transition);
     const crossing=await info();
-    await floor(.875,3.125,'living');
+    const through=await movingFloor(.875,3.125,'living');
     const retarget=await info();
     assert.equal(retarget.started,crossing.started,'a landing edit must not restart the hinge');
-    assert.deepEqual(retarget.mark,['living',.875,3.125]);
     await shot('hinge');
-    await settled('living',3,12);
+    await settled('living',...through);
     console.log('PASS edge peek, new landing and a second tap mid-door, no hinge restart');
     await room('bedroom');
     await page.waitForFunction(()=>walkInfo().gate==='stairs'&&walkInfo().clock>.18);
@@ -167,10 +183,10 @@ async function run(browser){
     await floor(2.375,3.125,'bedroom');
     assert.deepEqual((await info()).mark,['bedroom',2.375,3.125]);
     await page.waitForFunction(()=>!walkInfo().transition&&walkInfo().clock>.57);
-    await floor(3.375,3.375,'bedroom');
+    const chosen=await movingFloor(3.375,3.375,'bedroom');
     assert.equal((await info()).started,upstairs.started);
     await shot('stairs');
-    await settled('bedroom',13,13);
+    await settled('bedroom',...chosen);
     console.log('PASS two upstairs landing edits while climbing with the same steps');
     // A floor tap from rest in a different visible room should use its
     // actual grid cell rather than replacing it with the default center.

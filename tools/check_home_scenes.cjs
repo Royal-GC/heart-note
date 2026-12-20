@@ -29,7 +29,7 @@ async function check(browser){
   await page.addInitScript(()=>{
     const draw=CanvasRenderingContext2D.prototype.drawImage;
     CanvasRenderingContext2D.prototype.drawImage=function(img,...args){
-      if(img.src?.includes('/home-manor.webp')&&this.canvas.matches('.house-stage canvas')&&args.length===4&&args[0]===0&&args[1]===0){
+      if(img.src?.includes('/home-manor.webp')&&this.canvas.matches('.house-stage canvas')&&args.length===4&&args[0]===0&&args[1]===HeartScenes.top){
         const m=this.getTransform(),r=this.canvas.getBoundingClientRect();
         window.houseFrame=[m.a*r.width/this.canvas.width,m.e*r.width/this.canvas.width+r.x,m.f*r.height/this.canvas.height+r.y];
       }
@@ -79,10 +79,10 @@ async function check(browser){
   assert.equal(state.stairType,'open');
   assert.equal(state.fixtures['bedroom-living'],'sage');
   await command(page,'close');
-  await enter('kitchen',[981,546]);await enter('balcony',[582,554]);
-  await enter('kitchen',[582,554]);await enter('living',[981,546]);
-  await enter('bedroom',[1561,530]);await enter('terrace',[846,292]);
-  await enter('bedroom',[846,292]);await enter('living',[1561,530]);
+  await enter('kitchen',[1134,544]);await enter('balcony',[503,547]);
+  await enter('kitchen',[503,547]);await enter('living',[1134,544]);
+  await enter('bedroom',[1929,530]);await enter('terrace',[984,280]);
+  await enter('bedroom',[984,280]);await enter('living',[1929,530]);
   assert.deepEqual(errors,[]);
   await ctx.close();
 }

@@ -78,7 +78,7 @@ async function check(browser){
         const peak=fin.findIndex(f=>f.open>.95);
         assert(peak>0&&fin.slice(peak).some(f=>f.open<.45),'missing opening or closing '+gate);
         if(p===a){
-          const [x0,x1]=to==='kitchen'?[1016,1156]:[475,604];
+          const [x0,x1]=to==='kitchen'?[1035,1170]:[468,603];
           for(const frame of fin.filter(f=>f.open>.38)){
             assert(frame.left+x0*frame.scale>=0&&frame.left+x1*frame.scale<=1,'offscreen gate '+gate);
           }

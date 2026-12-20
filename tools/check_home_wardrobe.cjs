@@ -51,7 +51,10 @@ async function run() {
       if(group)assert.equal(await page.locator('[data-wardrobe-group="'+group+'"]').getAttribute('aria-pressed'),'true');
     };
     const state=async(page)=>page.evaluate(async()=> (await fetch('/heart-note/api/home?scene=4&wardrobe=separates',{headers:{Authorization:'Bearer '+localStorage.getItem('heart-note-session')}})).json());
+    const avatars=(await state(p)).bodyAvatars;
+    const retired='[data-wardrobe-tab=base],[data-wardrobe-base],[data-command=wardrobe-turn],[data-command=wardrobe-detail]';
     await command('wardrobe');
+    assert.equal(await p.locator(retired).count(),0);
     assert.equal(await p.locator('#house-sheet-title').innerText(),'超超的衣橱');
     await tab('top');
     assert.equal(await p.locator('[data-wardrobe-tab=dress],[data-wardrobe-tab=sets],[data-wardrobe-tab=saved],[data-command=wardrobe-favorite]').count(),0);
@@ -70,7 +73,6 @@ async function run() {
     await tab('bottom');
     await active(p,'cocoa-cords');
     await p.screenshot({path:path.join(out,'wardrobe-fitting.png')});
-    await tab('base');await p.locator('[data-wardrobe-base="4"]').tap();
     await tab('hair');await p.locator('[data-wardrobe-feature="2"]').tap();
     await p.locator('.wardrobe-progress').waitFor({state:'hidden'});
     await p.screenshot({path:path.join(out,'hair-chao.png')});
@@ -80,7 +82,7 @@ async function run() {
     await command('wardrobe-save');
     await p.locator('.wardrobe-closet').waitFor({state:'hidden'});
     const view=await state(q), look=view.garments['1'];
-    assert.equal(view.bodyAvatars['1'],4);
+    assert.deepEqual(view.bodyAvatars,avatars);
     assert.deepEqual(view.features['1'],{face:0,hair:2});
     assert.deepEqual([look.top,look.bottom,look.shoes,look.accessory],['apricot-knit','denim-shorts','sage-wellies','acorn-bag']);
     await p.reload();await p.locator('[data-tab=home]').tap();
@@ -88,13 +90,8 @@ async function run() {
     await command('wardrobe');await tab('top');
     await active(p,'apricot-knit');
     await q.locator('[data-command=wardrobe]').tap();
-    await q.locator('[data-wardrobe-tab=base]').tap();
     assert.equal(await q.locator('#house-sheet-title').innerText(),'萱萱的衣橱');
-    assert.equal(await q.locator('[data-wardrobe-base="0"]').count(),0);
-    for(const i of [3,5,1]){
-      await q.locator('[data-wardrobe-base="'+i+'"]').tap();
-      await q.locator('.wardrobe-progress').waitFor({state:'hidden'});
-    }
+    assert.equal(await q.locator(retired).count(),0);
     await q.locator('[data-wardrobe-tab=top]').tap();
     await absent(q,'honey-hoodie');await absent(q,'cable-cardigan');
     await choose(q,'peach-hoodie');
@@ -128,7 +125,16 @@ async function run() {
     const pixels=()=>p.locator('.wardrobe-preview canvas').evaluate(c=>c.toDataURL());
     await waitForFitting();
     const first=await pixels();
-    await command('wardrobe-turn');
+    const cv=p.locator('.wardrobe-preview canvas'),box=await cv.boundingBox();
+    const yaw=Number(await cv.getAttribute('data-yaw'));
+    await p.mouse.move(box.x+box.width*.29,box.y+box.height*.54);
+    await p.mouse.down();
+    await p.mouse.move(box.x+box.width*.64,box.y+box.height*.62,{steps:8});
+    await p.mouse.up();
+    await p.waitForFunction(yaw=>{
+      const {yaw:y,pitch}=document.querySelector('.wardrobe-preview canvas').dataset;
+      return Math.abs(Number(y)-yaw)>1.95 && Number(pitch)>.05;
+    },yaw);
     assert.ok((await pixels())!==first,'turning must change the 3D render');
     for(const pose of ['walk','sit','sleep','wave','up','down','idle']){
       await select.selectOption(pose);
@@ -140,15 +146,10 @@ async function run() {
       await item(id);await waitForFitting();
       await p.screenshot({path:path.join(out,id+'.png')});
     }
-    await tab('base');
-    for(let i=0;i<6;i+=2){
-      await p.locator('[data-wardrobe-base="'+i+'"]').tap();
-      await waitForFitting();
-      await p.screenshot({path:path.join(out,'preset-'+i+'.png')});
-    }
+    assert.deepEqual((await state(p)).bodyAvatars,avatars);
     assert.deepEqual(errors,[]);
     assert.deepEqual((await state(p)).garments['1'],look);
-    console.log('PASS seven live poses, rotation, four hats, six body presets and no accidental writes');
+    console.log('PASS seven live poses, rotation, four hats, preserved avatars and no accidental writes');
   } finally { await browser.close(); }
 }
 run().catch(error=>{console.error(error);process.exitCode=1;});
