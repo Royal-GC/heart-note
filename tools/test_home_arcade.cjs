@@ -38,3 +38,35 @@ const blooms=()=>HeartArcade.blooms(()=>.01);
   assert.ok(!b.state.won&&b.state.over);assert.equal(b.state.lives,0);
   console.log('PASS complete five-stage bounce, brick hits, paddle tracking and misses');
 }
+
+{
+  const a=blooms(),s=a.state;
+  const first=s.tile.shape;a.input('hold');assert.equal(s.held.shape,first);
+  const next=s.tile;a.input('hold');assert.equal(s.tile,next);
+  a.input('drop');assert.equal(s.swapped,false);a.input('hold');assert.equal(s.tile.shape,first);
+  const b=HeartArcade.bounce(),v=b.state;
+  b.input('launch');v.drops.push({x:160,y:257,kind:'wide'},{x:160,y:257,kind:'shield'});
+  b.tick(.03);assert.equal(v.width,104);assert.ok(v.shield);
+  v.y=284;v.vy=160;b.tick(.02);
+  assert.ok(v.vy<0&&!v.shield);assert.equal(v.lives,3);
+  v.wide=.01;b.tick(.03);assert.equal(v.width,71);
+  console.log('PASS once-per-tile reserve, wide paddle expiry and one-use shield');
+}
+{
+  const a=HeartArcade.lake(()=>.31),s=a.state;
+  for(let n=1;n<=3;n++){
+    assert.equal(s.level,n);assert.equal(s.cards.length,4*n+4);
+    a.input(0);assert.equal(s.flips.length,0);a.tick(2);
+    a.input(0);a.input(0);assert.equal(s.flips.length,1);
+    a.input(s.cards.findIndex(c=>c.id!==s.cards[0].id));a.input(2);
+    assert.equal(s.flips.length,2);a.tick(.8);assert.equal(s.flips.length,0);
+    for(let i=0;i<s.cards.length;i++){
+      if(s.cards[i].found)continue;
+      a.input(i);a.input(s.cards.findIndex((c,j)=>i!==j&&c.id===s.cards[i].id));
+      assert.ok(s.cards[i].found);
+    }
+    a.tick(1);
+  }
+  assert.ok(s.over&&s.won);assert.equal(s.moves,21);assert.ok(s.score>1500);
+  console.log('PASS three memory stages, mismatch delay, duplicate taps and victory');
+}

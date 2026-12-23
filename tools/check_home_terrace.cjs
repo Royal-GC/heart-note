@@ -16,14 +16,13 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
     page.on('pageerror', e => errors.push(e.message));
     await page.goto(base + 'home.html');
     const result = await page.evaluate(async () => {
-      const s = HeartScenes, files = [...Object.values(s.artNames), 'garden-view', 'living-view', 'leaves'];
+      const s = HeartScenes, files = Object.values(s.artNames);
       const art = Object.fromEntries(await Promise.all(files.map(async name => {
         const image = new Image();
         image.src = 'home-' + name + '.webp';
         await image.decode();
         return [name, image];
       })));
-      const views = { garden: art['garden-view'], living: art['living-view'] };
       const make = (width, height) => Object.assign(document.createElement('canvas'), {width, height});
       const frame = make(478, 500), c = frame.getContext('2d', { willReadFrequently: true });
       const modes = ['morning', 'afternoon', 'sunset', 'night'], gate = 'bedroom-terrace';
@@ -35,7 +34,7 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
       ['关门', '半开', '全开'].forEach((label, col) => g.fillText(label, 215 + col * 486, 45));
       const stats = [];
       for (let offset = 0; offset <= 1000; offset++) {
-        for(const [name,lo,hi] of [[gate,821,987],['balcony-kitchen',397,492],['kitchen-living',1140,1241]]){
+        for(const [name,lo,hi] of Object.entries(s.links).filter(([,v])=>v.hidden).map(([k,v])=>[k,...v.hidden])){
           const p=s.standing({gate:name,offset});
           if(p.x>lo&&p.x<hi)throw Error('hidden saved stop '+name+' '+offset);
           const reload=s.standing(p.stop);
@@ -48,8 +47,7 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
         ctx.imageSmoothingQuality = 'high';
         s.backdrop(ctx,house);
         s.sunlight(ctx, mode);
-        s.fixtures(ctx, model, crossing, house, views, mode, art.leaves);
-        s.foreground(ctx,house,crossing,model);
+        s.fixtures(ctx, model, crossing, house);
         s.light(ctx, mode, 0);
       }
       for (const [row, mode] of modes.entries()) {
@@ -57,11 +55,11 @@ const out = path.resolve(process.argv[3] || 'output/playwright/terrace');
         g.fillText(['上午    06:00 – 12:00','午后    12:00 – 17:00','晚霞    17:00 – 19:00','星夜    19:00 – 06:00'][row], 14, top-12);
         const wide = make(808, 1020);
         const w = wide.getContext('2d');
-        w.setTransform(1.5, 0, 0, 1.5, -1090, 81);
+        w.setTransform(1.5, 0, 0, 1.5, -142, -476);
         render(w, mode, 'oak', [{gate, open: 1}]);
         q.drawImage(wide, row % 2 * 404, Math.floor(row / 2) * 510, 404, 510);
         for (const finish of ['oak', 'cream', 'sage']) {
-          c.setTransform(2, 0, 0, 2, -1704, -240);
+          c.setTransform(2, 0, 0, 2, -474, -1052);
           const sample = crossings => {
             render(c, mode, finish, crossings);
             frames++;

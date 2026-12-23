@@ -70,8 +70,7 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtu
       const engine=await window.HomeWardrobe.load();
       if(closed||ticket!==serial)return;
       const scene=window.HeartScenes;
-      const [background,garden,living,leaves]=await Promise.all([sheet(scene.artNames[scene.baseLight(light)]),
-        ...['garden-view','living-view','leaves'].map(sheet),
+      const [background]=await Promise.all([sheet(scene.artNames[scene.baseLight(light)]),
         ...looks.map((look,i)=>engine.ensure('photo'+i,look))]);
       if(closed||ticket!==serial)return;
       const c=photo.getContext('2d');
@@ -85,7 +84,7 @@ window.HomePortrait = ({drawer,el,addButton,command,places,place,day,light,fixtu
         c.translate(600,406);c.scale(scale,scale);c.translate(-cx,-cy);
         scene.backdrop(c,background);
         scene.sunlight(c,light);
-        if(leaves)scene.fixtures(c,{fixtures,stairType},[],background,{garden,living},light,leaves);
+        scene.fixtures(c,{fixtures,stairType},[],background);
         scene.light(c,light,0);
         c.restore();
         const shade=c.createLinearGradient(0,24,0,788);

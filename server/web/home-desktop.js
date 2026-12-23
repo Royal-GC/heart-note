@@ -1,8 +1,8 @@
 // The close-up and the actual monitor share artwork, wallpaper and the active app.
 window.HeartDesktop=(()=>{
-  const games={stack:'花砖叠叠',bounce:'星光弹球'};
+  const games={stack:'花砖叠叠',bounce:'星光弹球',lake:'湖畔翻牌'};
   function gameId(app){
-    return app==='stack'||app==='pairs'?'stack':app==='bounce'||app==='stars'?'bounce':'desktop';
+    return app==='stack'||app==='pairs'?'stack':app==='bounce'||app==='stars'?'bounce':app==='lake'?'lake':'desktop';
   }
   const inks=['#ed7971','#e5a336','#599f95','#8973b7','#34657c','#f0ae77'];
   function wallpaper(c,theme){
@@ -63,10 +63,39 @@ window.HeartDesktop=(()=>{
     path('M390 327 Q473 254 640 252 V388 H0 V351 Q188 361 390 327Z',night?'#172340':pink?'#405649':'#1a535a');
     for(let i=0;i<47;i++)dot(441+i*49%211,337+i*19%51-i%5*9,1+i%3,night?'#ffe790':pink?'#ffbbad':'#fae4ae');
   }
+  // Simple silhouettes keep the deck readable without platform emoji fonts.
+  function emblem(c,id,x,y,r){
+    c.save();c.translate(x,y);c.scale(r/20,r/20);
+    const path=(d,color)=>{c.fillStyle=color;c.fill(new Path2D(d));};
+    const dot=(x,y,r,color)=>{c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=color;c.fill();};
+    if(id===0)path('M0 17C-39 -8 -9 -27 0 -10C10 -27 38 -8 0 17','#db5b64');
+    if(id===1){
+      path('M-3 -18V6H-18Z','#4284aa');path('M0 -12V6H15Z','#ee9462');
+      path('M-19 8H19L12 15H-11Z','#365879');
+    }
+    if(id===2){
+      for(let j=0;j<5;j++){c.rotate(2*Math.PI/5);dot(0,-10,8,'#e28aac');}
+      dot(0,0,6,'#f9c955');
+    }
+    if(id===3)path('M4 -18A18 18 0 1 0 17 7A16 16 0 0 1 4 -18','#8563af');
+    if(id===4){
+      path('M-16 1L-14 -18L-3 -10H3L14 -18L16 1Q18 16 0 16Q-18 16 -16 1','#e6a244');
+      for(const x of [-7,7])dot(x,2,2,'#633c38');dot(0,6,2,'#b55a58');
+    }
+    if(id===5){
+      path('M-14 -14Q1 -20 12 -9L19 -15V7L12 2Q-4 18 -19 -2Z','#318f91');dot(-9,-5,2,'white');
+      path('M-6 7L4 14V5Z','#246d80');
+    }
+    if(id===6){
+      path('M-2 17V-7H2V17Z','#947044');path('M0 -19L14 0H9L18 11H-18L-9 0H-14Z','#428457');
+    }
+    if(id===7)path('M0 -19L6 -6L19 -5L9 5L12 18L0 11L-12 18L-9 5L-19 -5L-6 -6Z','#e7a127');
+    c.restore();
+  }
   function gameArt(c,game){
     const stack=game==='stack',gradient=c.createLinearGradient(0,0,0,118);
-    gradient.addColorStop(0,stack?'#154d50':'#262867');
-    gradient.addColorStop(1,stack?'#398781':'#555196');
+    gradient.addColorStop(0,stack?'#154d50':game==='lake'?'#215272':'#262867');
+    gradient.addColorStop(1,stack?'#398781':game==='lake'?'#58b1aa':'#555196');
     const box=(x,y,w,h,r,fill)=>{c.fillStyle=fill;c.beginPath();c.roundRect(x,y,w,h,r);c.fill();};
     const star=(x,y,r,color)=>{
       c.fillStyle=color;c.beginPath();
@@ -83,7 +112,13 @@ window.HeartDesktop=(()=>{
     box(0,0,172,118,12,gradient);
     const palette=['#ff927a','#efbd52','#90dab5','#d99ad7','#90bfff'];
     for(let i=0;i<18;i++)star(9+i*41%151,7+i*i*53%101,i%4===1?2.9:1.4,'#fffada87');
-    if(stack){
+    if(game==='lake'){
+      for(const [x,y,a,id] of [[37,62,-.19,1],[133,62,.19,1],[85,54,0,0]]){
+        c.save();c.translate(x,y);c.rotate(a);
+        box(-27,-36,54,78,7,'#103a5b88');box(-27,-39,54,78,7,'#fff4d8');
+        emblem(c,id,0,0,22);c.restore();
+      }
+    }else if(stack){
       for(const [x,y,k] of [[1,0,0],[2,0,0],[3,0,2],[4,0,2],[5,0,3],[6,0,3],
         [1,1,0],[2,1,0],[3,1,3],[5,1,2],[6,1,2],[6,2,2],[1,2,3],[2,2,2],
         [3,4,1],[4,4,1],[4,3,1],[5,4,1]]){
@@ -113,10 +148,16 @@ window.HeartDesktop=(()=>{
       box(46,18,548,353,22,'#171e44cf');
       for(let i=0;i<7;i++)for(let j=0;j<4;j++)if(i+j!==3)box(65+i*74,42+j*34,67,28,8,inks[j]);
       box(178,319,154,19,9,'#ffe298');box(343,224,22,22,11,'#fff4c2');
+    }else if(app==='lake'){
+      for(let j=0;j<3;j++)for(let i=0;i<4;i++){
+        const x=89+i*120,y=20+j*119;
+        box(x,y,103,109,13,i===j?'#fff5da':'#396b91');
+        if(i===j)emblem(c,i===2?2:0,x+51,y+54,37);
+      }
     }else{
-      box(62,87,516,204,27,'#fff7eceb');
+      box(28,111,584,162,20,'#fff7eceb');
       for(const [i,game] of Object.keys(games).entries()){
-        c.save();c.translate(82+i*248,111);c.scale(1.32,1.32);gameArt(c,game);c.restore();
+        c.save();c.translate(44+i*190,133);c.scale(1,1);gameArt(c,game);c.restore();
       }
     }
     c.restore();
@@ -153,7 +194,7 @@ window.HeartDesktop=(()=>{
           button.prepend(canvas);
           let best=0;
           try{best=Math.max(0,Number(localStorage.getItem('heart-arcade-'+name))||0);}catch{}
-          button.append(el('small',best?'最高 '+best+' 分':name==='stack'?'拼色消除':'接球闯关'));
+          button.append(el('small',best?'最高 '+best+' 分':name==='stack'?'拼色消除':name==='lake'?'记忆配对':'接球闯关'));
         }
       }else{
         addButton(bar,'选游戏',false,{desktop:'desktop'});
@@ -164,5 +205,5 @@ window.HeartDesktop=(()=>{
     }
     return {render,close};
   }
-  return {monitor,create};
+  return {monitor,create,emblem};
 })();

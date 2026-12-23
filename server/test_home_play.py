@@ -161,12 +161,12 @@ class PlayTests(unittest.TestCase):
             with self.assertRaises(HomeError):
                 self.act(self.b, 'device', **{**desk_cmd, **bad})
         self.act(self.b, 'device', **desk_cmd)
-        for serial, app in enumerate(["stack", "bounce"], start=1):
+        for serial, app in enumerate(["stack", "bounce", "lake"], start=1):
             desk_cmd.update(app=app, serial=serial)
             self.act(self.b, 'device', **desk_cmd)
             visible = self.home.get(self.a, expanded=3)["devices"]["living"]["table"]
             self.assertEqual(visible["app"], app)
-        desk_cmd.update(on=False, serial=3)
+        desk_cmd.update(on=False, serial=4)
         del desk_cmd['theme']
         view = self.act(self.b, 'device', **desk_cmd)
         self.assertEqual(view['devices']['living']['table']['app'], 'desktop')

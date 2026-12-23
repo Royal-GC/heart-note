@@ -28,7 +28,7 @@ const out=process.argv[3];
           const {x,y,scale:s}=camera;
           window.frameLog.push({now,room:currentRoom,dest:travel?.destination,gate:crossing?.gate,
             phase:crossing?.elapsed,open:crossing?.open,follow:!!tracking,transition:!!transition,s,
-            ax:x+wx*s,ay:y+wy*s,cx:(w/2-x)/s,cy:(h/2-y)/s,
+            roof:y+scenes.roof*s,foot:y+scenes.foundation*s,ax:x+wx*s,ay:y+wy*s,cx:(w/2-x)/s,cy:(h/2-y)/s,
             edge:Math.max(x,y+scenes.top*s,w-x-scenes.width*s,h-y-scenes.bottom*s)});
         }
       `;
@@ -53,7 +53,8 @@ const out=process.argv[3];
       assert.equal(gates.length,through,JSON.stringify(gates));
       assert.ok(walk.every(f=>f.follow&&!f.transition),'tracking interrupted by room change');
       assert.ok(frames.every(f=>f.edge<=0&&f.ax>10&&f.ax<380&&f.ay>105&&f.ay<753),'resident or background out of view');
-      const spans={'balcony-kitchen':[468,603],'kitchen-living':[1035,1170],'bedroom-terrace':[946,1115]};
+      assert.ok(frames.every(f=>f.roof>0&&f.foot<viewport.height),'roof or ground lost during walk');
+      const spans={'balcony-kitchen':[177,260],'kitchen-living':[438,525],'bedroom-terrace':[302,407]};
       for(const f of walk.filter(f=>spans[f.gate]&&f.open>.38)){
         const [lo,hi]=spans[f.gate],reach=viewport.width*.5/f.s;
         assert.ok(lo>=f.cx-reach&&hi<=f.cx+reach,'gate cropped '+JSON.stringify(f));

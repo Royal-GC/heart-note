@@ -99,7 +99,7 @@ window.HeartKitten=(()=>{
     function passage(ctx,cr){
       const gait=cr.pose==='idle'?0:1;
       return paint(ctx,{px:cr.x,py:cr.y,above:0,yaw:cr.yaw+.39,t:-1,active:true,
-        params:{time:clock()/1000,walk:gait,stride:cr.phase/Math.PI*.96}},1.79,null);
+        params:{time:clock()/1000,walk:gait,stride:cr.phase/Math.PI*.96}},1.24,null);
     }
     function paint(ctx,obj,scale,hits){
       const side=scale*(29.5+obj.above*1.9),{px,py,yaw}=obj;

@@ -130,7 +130,7 @@ async function run(browser){
     await page.waitForSelector('.pc-sleep');
     assert.equal((await home()).actors['1'].seat,'table');
     await tap('power');await page.waitForSelector('.pc-dock');await shot('desktop');
-    assert.deepEqual(await page.locator('.pc-dock button').evaluateAll(list=>list.map(b=>b.dataset.desktop)),['stack','bounce']);
+    assert.deepEqual(await page.locator('.pc-dock button').evaluateAll(list=>list.map(b=>b.dataset.desktop)),['stack','bounce','lake']);
     assert.equal(await page.locator('.house-device [data-theme],.house-device .pc-hint,.house-device .pc-time').count(),0);
     assert.equal(await page.locator('[data-command=notes],.house-drawer textarea,[data-unread]').count(),0);
     assert.ok(!('notes' in (await home())));
@@ -138,6 +138,8 @@ async function run(browser){
     const action=name=>tap('[data-arcade='+name+']');
     await tap('[data-desktop=stack]');await game.waitFor();
     assert.equal((await home()).devices.living.table.app,'stack');
+    await action('hold');
+    assert.ok(await page.locator('[data-arcade=hold]').isDisabled());
     await action('turn');await action('left');await action('drop');
     await page.keyboard.press('ArrowRight');await action('drop');
     assert.ok(+await game.getAttribute('data-score')>0);
@@ -154,8 +156,19 @@ async function run(browser){
     assert.ok(await page.locator('.pc-display').evaluate(d=>d.clientWidth>=230&&d.scrollWidth<=d.clientWidth+1));
     await page.setViewportSize({width:390,height:844});await action('again');
     assert.equal(await game.getAttribute('data-state'),'ready');
+    await tap('[data-desktop=desktop]');await tap('[data-desktop=lake]');
+    await page.waitForSelector('.pc-game[data-game=lake]');
+    assert.equal((await home()).devices.living.table.app,'lake');
+    await shot('lake-preview');
+    await wait(1800);
+    const box=await game.boundingBox();
+    const card=async index=>page.touchscreen.tap(box.x+(53+71*(index%4))*box.width/320,
+      box.y+(95+112*Math.floor(index/4))*box.height/300);
+    await card(0);await card(1);await shot('lake-pair');
+    await action('pause');assert.equal(await game.getAttribute('data-state'),'paused');
+    await action('pause');await action('again');assert.equal(+await game.getAttribute('data-score'),0);
     await tap('power');await page.waitForSelector('.pc-sleep');await tap('close');
-    console.log('PASS desk seat, games-only launcher, flower tiles, bounce, pause, restart and power off');
+    console.log('PASS desk seat, games-only launcher, flower tiles, bounce, lake, pause, restart and power off');
     await stage('terrace');await tap('rest');
     await page.waitForFunction(()=>new Set(rockFrames.map(a=>a[0])).size>=4);
     const run=await page.evaluate(()=>rockFrames.slice(-26));

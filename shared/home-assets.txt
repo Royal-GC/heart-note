@@ -20,9 +20,6 @@ home-residents.js
 home-manor.webp
 home-manor-sunset.webp
 home-manor-night.webp
-home-garden-view.webp
-home-living-view.webp
-home-leaves.webp
 home-sky-thumbs.webp
 home-sky-moon.webp
 home-sky-jupiter.webp

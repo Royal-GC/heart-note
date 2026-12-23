@@ -52,7 +52,7 @@ async function phone(browser, base, width, height) {
       const response=await route.fetch();
       return route.fulfill({response,headers:{...response.headers(),'content-security-policy':csp}});
     }
-    if(/home-(people|head-layers|figures|tailoring|wearables|seated|plate-)/.test(url.pathname))
+    if(/home-(leaves|garden-view|living-view|people|head-layers|figures|tailoring|wearables|seated|plate-)/.test(url.pathname))
       errors.push('Legacy asset '+url.pathname);
     return route.continue();
   });
@@ -79,7 +79,7 @@ async function watch(page) {
         // A single, proportionally drawn painting must cover every pixel
         // of the viewport, even between a doorway and the next room.
         const {top,bottom,width}=HeartScenes;
-        if(args[3]!==bottom-top||top!==-186||bottom!==1024||width!==2017||
+        if(args[3]!==bottom-top||top!==0||bottom!==1619||width!==971||
            m.e>0||m.f+top*m.d>0||m.e+m.a*width<c.width||m.f+bottom*m.d<c.height){
           checks.gaps.push([m.e,m.f,m.a,m.d,c.width,c.height]);
         }
@@ -101,13 +101,20 @@ async function checkEdges(p,tag,save=false){
     };
     const drawer=document.querySelector('.house-drawer');
     const dock=c.closest('.is-decorating')&&drawer.getBoundingClientRect();
-    const covered=dock?dock.left<.1&&dock.right>=innerWidth-.1&&dock.top+17<b.bottom&&dock.bottom>=view.bottom-.2:b.bottom>=view.bottom-.2;
+    const wide=!!c.closest('.is-wide');
+    const covered=wide?b.top>0&&b.bottom<innerHeight:dock?dock.left<.1&&dock.right>=innerWidth-.1&&dock.top+17<b.bottom&&dock.bottom>=view.bottom-.2:b.bottom>=view.bottom-.2;
     return {edges:[reader(0,0,w,1),reader(0,h-1,w,1),reader(0,0,1,h),reader(w-1,0,1,h)],covered,
-      width:b.width,viewport:innerWidth,top:b.top,gaps:checks.gaps.slice(-5),frames:checks.frames,scale:checks.matrix[0]};
+      width:b.width,viewport:innerWidth,top:wide?0:b.top,gaps:checks.gaps.slice(-5),frames:checks.frames,scale:checks.matrix[0]};
   });
   assert.ok(info.frames>0 && info.edges.every(Boolean)&&info.top<=.25 && info.width>=info.viewport-.3 && info.covered,
             tag+': '+JSON.stringify(info));
   assert.deepEqual(info.gaps,[],tag);
+  if(tag.startsWith('01-')||tag==='16-return'||tag.startsWith('03-')||tag==='02-wide'){
+    const [s,x,y]=await p.evaluate(()=>checks.matrix);
+    const [h,w]=await p.locator('.house-stage canvas').evaluate(c=>[c.clientHeight,c.clientWidth]);
+    assert.ok(y+360*s>=0&&y+1160*s<=h,tag+' roof or floor cropped');
+    if(tag==='02-wide'||tag.startsWith('03-'))assert.ok(x>=-3&&x+971*s<=w+3,tag+' sides cropped');
+  }
   if(save)await shot(p,tag);
   return info;
 }
@@ -139,6 +146,10 @@ async function run(a,b) {
   console.log('Initial models',JSON.stringify(stats));
   assert.ok(stats.filter(p=>p.ready&&p.rig&&p.meshes>2).length===2);
   await checkEdges(a,'01-entry',true);
+  for(const [width,height] of [[320,568],[375,812],[430,932],[390,844]]){
+    await a.setViewportSize({width,height});await sleep(a,280);
+    await checkEdges(a,'01-'+width+'x'+height,true);
+  }
   const start=await home(a);
   const touch=await a.context().newCDPSession(a);
   async function pinch(start,end){

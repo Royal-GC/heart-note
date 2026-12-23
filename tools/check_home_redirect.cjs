@@ -190,8 +190,7 @@ async function run(browser){
     console.log('PASS two upstairs landing edits while climbing with the same steps');
     // A floor tap from rest in a different visible room should use its
     // actual grid cell rather than replacing it with the default center.
-    // Bring the ground floor clear of the bottom navigation before tapping.
-    await page.mouse.move(179,640);await page.mouse.down();await page.mouse.move(179,476,{steps:10});await page.mouse.up();
+    // At default zoom both storeys fit above the bottom navigation.
     await floor(3.375,3.375,'living');
     assert.deepEqual((await info()).mark,['living',3.375,3.375]);
     await settled('living',13,13);

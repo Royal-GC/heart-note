@@ -864,7 +864,7 @@ class LittleHomes:
                         raise HomeError("house_device_changed")
                     theme = body.get("theme", current.get("theme", "lake"))
                     app = body.get("app", "desktop")
-                    if theme not in ("lake", "night", "orchard") or app not in ("desktop", "pairs", "stars", "stack", "bounce"):
+                    if theme not in ("lake", "night", "orchard") or app not in ("desktop", "pairs", "stars", "stack", "bounce", "lake"):
                         raise HomeError()
                     state.update(theme=theme, app=app if state["on"] else "desktop")
                 elif item == "gramophone":
