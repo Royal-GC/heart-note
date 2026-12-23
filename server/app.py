@@ -43,6 +43,10 @@ SHANGHAI_TIME = timezone(timedelta(hours=8))
 INVITE_LIFETIME = 48 * 60 * 60
 INVITE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 INVITE_PATTERN = re.compile(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}")
+# Recovery grants are issued locally by the operator. They never share
+# the ten-character invitation namespace, even for an expired/full room.
+RECOVERY_PATTERN = re.compile(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{26}")
+RECOVERY_LIFETIME = 60 * 60
 WIDGET_BEARER = re.compile(r"hw1_[a-f0-9]{64}")
 WIDGET_ID = re.compile(r"[a-f0-9]{64}")
 WIDGET_IDLE = 90 * 86400
@@ -65,6 +69,18 @@ CREATE TABLE IF NOT EXISTS members (
     role INTEGER NOT NULL CHECK(role IN (1, 2)),
     token_hash TEXT NOT NULL UNIQUE,
     UNIQUE(room_id, role)
+);
+CREATE TABLE IF NOT EXISTS recovery_grants (
+    member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    owner_hash TEXT NOT NULL,
+    code_hash TEXT NOT NULL UNIQUE,
+    expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recovered_sessions (
+    member_id INTEGER PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    owner_hash TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    created INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS widget_devices (
     device TEXT PRIMARY KEY,
@@ -186,6 +202,25 @@ class Attachment(NamedTuple):
 
 def token_hash(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def issue_recovery(db, room_id, member_id, role):
+    """Operator only. Caller verifies ownership and holds an immediate transaction."""
+    if not db.in_transaction:
+        raise ValueError("Recovery requires a transaction")
+    row = db.execute(
+        """SELECT token_hash FROM members WHERE id=? AND room_id=? AND role=?
+           AND (SELECT COUNT(*) FROM members WHERE room_id=?)=2""",
+        (member_id, room_id, role, room_id),
+    ).fetchone()
+    if row is None:
+        raise ValueError("Expected an existing member of a paired mailbox")
+    now = int(time.time())
+    code = "".join(secrets.choice(INVITE_ALPHABET) for _ in range(26))
+    db.execute("DELETE FROM recovery_grants WHERE expires_at<=? OR member_id=?", (now, member_id))
+    db.execute("INSERT INTO recovery_grants(member_id,owner_hash,code_hash,expires_at) VALUES (?,?,?,?)",
+               (member_id, row[0], token_hash(code), now + RECOVERY_LIFETIME))
+    return code, now + RECOVERY_LIFETIME
 
 
 def encode_json(data):
@@ -577,6 +612,8 @@ class Store:
         if not isinstance(code, str) or len(code) > 32 or not code.isascii():
             raise ApiError(400, "invalid_invite")
         invite = re.sub(r"[\s-]", "", code).upper()
+        if RECOVERY_PATTERN.fullmatch(invite):
+            return self._redeem_recovery(invite)
         if not INVITE_PATTERN.fullmatch(invite):
             raise ApiError(400, "invalid_invite")
         with closing(self.connect()) as db, db:
@@ -593,12 +630,42 @@ class Store:
             token = self.add_member(db, room["id"], 2)
         return {"token": token}
 
+    def _redeem_recovery(self, code):
+        # Keep the canonical member hash intact. Widgets, drafts and private
+        # records use it as an identity anchor. Never allocate a third member.
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            now = int(time.time())
+            grant = db.execute(
+                """SELECT g.member_id, g.owner_hash FROM recovery_grants g
+                   JOIN members m ON m.id=g.member_id AND m.token_hash=g.owner_hash
+                   WHERE g.code_hash=? AND g.expires_at>?
+                   AND EXISTS (SELECT 1 FROM members p WHERE p.room_id=m.room_id AND p.id<>m.id)""",
+                (token_hash(code), now),
+            ).fetchone()
+            if grant is None:
+                raise ApiError(404, "invalid_invite")
+            token = secrets.token_urlsafe(32)
+            db.execute("DELETE FROM recovery_grants WHERE member_id=?", (grant["member_id"],))
+            db.execute(
+                """INSERT INTO recovered_sessions(member_id,owner_hash,token_hash,created) VALUES (?,?,?,?)
+                   ON CONFLICT(member_id) DO UPDATE SET owner_hash=excluded.owner_hash,
+                   token_hash=excluded.token_hash, created=excluded.created""",
+                (grant["member_id"], grant["owner_hash"], token_hash(token), now),
+            )
+        return {"token": token}
+
     def authenticate(self, token):
         if not TOKEN_PATTERN.fullmatch(token):
             raise ApiError(401, "unauthorized")
         with closing(self.connect()) as db:
+            digest = token_hash(token)
             member = db.execute(
-                "SELECT id, room_id, role FROM members WHERE token_hash = ?", (token_hash(token),)
+                """SELECT id, room_id, role FROM members WHERE token_hash=?
+                   UNION ALL
+                   SELECT m.id, m.room_id, m.role FROM recovered_sessions s
+                   JOIN members m ON m.id=s.member_id AND m.token_hash=s.owner_hash
+                   WHERE s.token_hash=? LIMIT 1""", (digest, digest)
             ).fetchone()
         if member is None:
             raise ApiError(401, "unauthorized")

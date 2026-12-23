@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
-from app import API_ROOT, MESSAGE_LIMIT, MESSAGE_PAGE_MAX_BYTES, SCHEMA, Server, Store, encode_json, token_hash
+from app import API_ROOT, MESSAGE_LIMIT, MESSAGE_PAGE_MAX_BYTES, SCHEMA, Server, Store, encode_json, issue_recovery, token_hash
 
 
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p1sAAAAASUVORK5CYII=")
@@ -523,6 +523,62 @@ class ApiTests(unittest.TestCase):
             stored = [row[0] for row in db.execute("SELECT token_hash FROM members")]
         self.assertTrue(all(len(value) == 64 for value in stored))
         self.assertFalse({first, second, outsider}.intersection(stored))
+
+    def recovery_for(self, token):
+        member = self.store.authenticate(token)
+        with closing(self.store.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return issue_recovery(db, member["room_id"], member["id"], member["role"])[0]
+
+    def test_recover_original_member_with_existing_join_screen(self):
+        first, second, invite = self.create_pair()
+        body = {"id": str(uuid.uuid4()), "kind": "note", "text": "test"}
+        self.assertEqual(self.request("POST", "/messages", body=body, token=second)[0], 200)
+        saved = self.request("GET", "/home?scene=4&wardrobe=separates", token=second)[1]
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE rooms SET expires_at=0")
+            before = [tuple(r) for r in db.execute("SELECT id,room_id,role,token_hash FROM members ORDER BY id")]
+        grant = self.recovery_for(second)
+        self.assertEqual(self.request("POST", "/join", body={"invite": invite})[0], 410)
+        typed = "-".join(grant[i:i+5] for i in range(0, len(grant), 5)).lower()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            tries = [pool.submit(self.request, "POST", "/join", body={"invite": typed}) for _ in range(2)]
+            results = sorted(f.result() for f in tries)
+        self.assertEqual([r[0] for r in results], [200, 404])
+        recovered = results[0][1]["token"]
+        for token, role in [(first, 1), (second, 2), (recovered, 2)]:
+            self.assertEqual(self.request("GET", "/room", token=token),
+                             (200, {"invite": None, "paired": True, "role": role}))
+        self.assertTrue(self.request("GET", "/messages", token=recovered)[1]["messages"][0]["mine"])
+        current = self.request("GET", "/home?scene=4&wardrobe=separates", token=recovered)[1]
+        for field in ("role", "revision", "draftScope", "positions", "garments"):
+            self.assertEqual(saved[field], current[field])
+        with closing(self.store.connect()) as db:
+            self.assertEqual(before, [tuple(r) for r in db.execute("SELECT id,room_id,role,token_hash FROM members ORDER BY id")])
+            self.assertEqual(db.execute("SELECT count(*) FROM recovery_grants").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT token_hash FROM recovered_sessions").fetchone()[0], token_hash(recovered))
+        newer = self.recovery_for(second)
+        self.assertEqual(self.request("GET", "/room", token=recovered)[0], 200)
+        self.assertEqual(self.request("POST", "/join", body={"invite": newer})[0], 200)
+        self.assertEqual(self.request("GET", "/room", token=recovered)[0], 401)
+        self.assertEqual(self.request("GET", "/room", token=first)[0], 200)
+
+    def test_no_recovery_from_invalid_stale_or_reissued_code(self):
+        first, second, _ = self.create_pair()
+        solo = self.store.create_room()["token"]
+        with self.assertRaises(ValueError):
+            self.recovery_for(solo)
+        stale = self.recovery_for(second)
+        expired = self.recovery_for(second)
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE recovery_grants SET expires_at=0")
+        for code in (stale, expired, "B" * 26):
+            self.assertEqual(self.request("POST", "/join", body={"invite": code, "member_id": 1})[0], 404)
+        orphan = self.recovery_for(second)
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE members SET token_hash=? WHERE token_hash=?", (token_hash("new"), token_hash(second)))
+        self.assertEqual(self.request("POST", "/join", body={"invite": orphan})[0], 404)
+        self.assertEqual(self.request("GET", "/room", token=first)[0], 200)
 
     def test_expired_pending_invite_rotates(self):
         _, created = self.request("POST", "/rooms", body={})
