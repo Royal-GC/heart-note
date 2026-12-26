@@ -50,7 +50,7 @@ async function check(browser){
         return fx(c,model,items,...rest);
       };
     });
-    await tap('self');await wait(750);
+    await a.locator('.little-house.is-room').waitFor();await wait(750);
   }
   async function still(name){
     await stop.waitFor({state:'hidden'});await wait(120);

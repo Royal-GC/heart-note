@@ -105,8 +105,8 @@ async function run(browser){
     await page.evaluate(token=>heartHomeNative(token,'ios'),owner.token);
     await page.locator('.house-opening').waitFor({state:'hidden',timeout:40000});
     assert.equal(await page.locator('[data-command=journal]').count(),0);
-    assert.match(await page.locator('[data-command=find-partner]').first().innerText(),/卧室/);
-    await command('self');await wait(900);
+    assert.match(await page.locator('[data-command=find]').first().innerText(),/卧室/);
+    await page.locator('.little-house.is-room').waitFor();await wait(900);
     // Path replanning preserves position, speed and cadence on the exact frame.
     const error=await page.evaluate(()=>{
       const a=HeartActions,p={points:[[.3,2.2],[3.7,3]]};
@@ -190,7 +190,9 @@ async function run(browser){
     console.log('PASS two upstairs landing edits while climbing with the same steps');
     // A floor tap from rest in a different visible room should use its
     // actual grid cell rather than replacing it with the default center.
-    // At default zoom both storeys fit above the bottom navigation.
+    // The full house is one tap away from the single-room view.
+    await command('overview');
+    await page.waitForFunction(()=>!walkInfo().transition);
     await floor(3.375,3.375,'living');
     assert.deepEqual((await info()).mark,['living',3.375,3.375]);
     await settled('living',13,13);

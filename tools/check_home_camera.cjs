@@ -37,7 +37,7 @@ const out=process.argv[3];
     });
     await p.goto(base+'home.html');await p.evaluate(t=>heartHomeNative(t,'ios'),owner.token);
     await p.locator('.house-opening').waitFor({state:'hidden'});
-    await p.locator('[data-command=self]:visible').first().tap();await p.waitForTimeout(800);
+    await p.locator('.little-house.is-room').waitFor();await p.waitForTimeout(800);
     const video=p.video();
     for(const [place,through] of [['balcony',2],['terrace',4]]){
       await p.evaluate(()=>{window.frameLog=[];});
@@ -53,7 +53,7 @@ const out=process.argv[3];
       assert.equal(gates.length,through,JSON.stringify(gates));
       assert.ok(walk.every(f=>f.follow&&!f.transition),'tracking interrupted by room change');
       assert.ok(frames.every(f=>f.edge<=0&&f.ax>10&&f.ax<380&&f.ay>105&&f.ay<753),'resident or background out of view');
-      assert.ok(frames.every(f=>f.roof>0&&f.foot<viewport.height),'roof or ground lost during walk');
+      assert.ok(walk.every(f=>f.s>1.45),'lost the close-up on a room change');
       const spans={'balcony-kitchen':[177,260],'kitchen-living':[438,525],'bedroom-terrace':[302,407]};
       for(const f of walk.filter(f=>spans[f.gate]&&f.open>.38)){
         const [lo,hi]=spans[f.gate],reach=viewport.width*.5/f.s;

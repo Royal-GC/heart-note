@@ -346,7 +346,7 @@
   function desiredScene(){
     return {place:currentRoom,mode:overview?'overview':'interior'};
   }
-  function focusResidents(place){
+  function focusResidents(place,focusRole=model.role){
     const people=Object.keys(model.positions).filter(role=>
       (overview||model.positions[role]===place)&&(model.paired||role===model.role));
     const pts=people.map(role=>{
@@ -357,9 +357,9 @@
       return scenes.project(room,...(seat?[seat.x,seat.y]:anchor(role)));
     });
     const [mx,my]=rooms[place].focus;
-    const own=pts[people.indexOf(model.role)];
-    viewerX=own?.[0]??mx;
-    feetY=own?.[1]??my;
+    const subject=pts[people.indexOf(focusRole)];
+    viewerX=subject?.[0]??mx;
+    feetY=subject?.[1]??my;
     focusSpan=pts.length>1?Math.abs(pts[0][0]-pts[1][0]):0;
     roomFocusX=focusSpan ? (pts[0][0]+pts[1][0])*.5 :
         viewerX+clamp(mx-viewerX,-32,32);
@@ -409,6 +409,19 @@
     return {scale:(h-above-below)/(scenes.foundation-scenes.roof),mid:(scenes.roof+scenes.foundation)/2,
       shift:(below-above)/2};
   }
+  // One floor occupies the space between the title and the action bar.
+  // Use the measured height of the bar (it can wrap) and ignore the empty
+  // part of the full-height fieldset on short phones.
+  function roomLens(place,w,h){
+    const origin=canvas.getBoundingClientRect().top;
+    const top=clamp(heading.getBoundingClientRect().bottom-origin+14,58,h*.20);
+    const toolsTop=tools.getBoundingClientRect().top-origin;
+    const tabsTop=roomBar.getBoundingClientRect().top-origin;
+    const bottom=clamp((toolsTop>h*.55?toolsTop:tabsTop)-12,h*.58,h-18);
+    const edge=rooms[place].bounds[3];
+    const scale=Math.min(w/238,Math.max(h/434,(bottom-top)/336));
+    return {scale,top,bottom,edge};
+  }
   function cameraTarget(w,h,scene=desiredScene()){
     const [mx,my]=rooms[scene.place].focus,whole=scene.mode==='overview';
     const {width,top,bottom}=scenes;
@@ -418,11 +431,11 @@
     const pair=focusSpan>0 && (focusSpan+146)*cover<=w;
     const viewWidth=Math.max(rooms[scene.place].view,pair?focusSpan+142:0);
     const detailScale=Math.max(cover,Math.min(h/490,w/viewWidth));
-    // Frame the actual roof and both floors between the controls. The art
-    // above/below this band is overscan for pans, never the sizing reference.
-    const band=houseBand(h),wide=whole&&overviewWide;
+    // Both overview lenses preserve the roof and the foundation. The
+    // interactive room uses its own floor, even when both residents are home.
+    const band=whole?houseBand(h):null,wide=whole&&overviewWide;
     const standard=!panel&&!swingFocus;
-    let base=wide?(w+4)/width:standard?Math.max(cover,band.scale):detailScale;
+    let base=wide?(w+4)/width:whole&&standard?Math.max(cover,band.scale):detailScale;
     let cx=pair||!focusSpan?(roomFocusX??mx):(viewerX??mx);
     let cy=my;
     if(whole){
@@ -434,17 +447,37 @@
       cy=band.mid+(wide?0:band.shift/base);
       if(zoom<=1&&wide)panX=0;
     }
-    if(standard&&zoom<=1)panY=0;
+    if(whole&&standard&&zoom<=1)panY=0;
     if(!whole&&standard){
-      cy=band.mid+band.shift/base;
-      const reach=(w/2-48)/base;
-      cx=clamp(mx,(viewerX??mx)-reach,(viewerX??mx)+reach);
+      const {scale,edge,bottom,top}=roomLens(scene.place,w,h);
+      base=Math.max(cover,scale);
+      // Use the very same padding for lens selection and framing. Otherwise
+      // even a two-pixel mismatch pushes a barely fitting partner off screen.
+      const padding=46;
+      // When the pair is farther apart, keep full room size and let Find
+      // move to the other resident instead of shrinking an empty margin.
+      if(focusSpan>0){
+        const together=(w-2*padding)/focusSpan;
+        if(together>=base*.83)base=Math.max(cover,Math.min(base,together));
+      }
+      const lens=base*zoom;
+      const reach=Math.max(0,(w/2-padding)/lens);
+      const subject=viewerX??mx;
+      const middle=roomFocusX??mx;
+      cx=focusSpan>0&&focusSpan*lens<=w-2*padding+.01?middle:clamp(mx,subject-reach*.73,subject+reach*.73);
+      // Keep the walkable strip out from under the bottom buttons. A saved
+      // stop can be halfway up a staircase, outside either room's bounds.
+      cy=edge+(h*.5-bottom)/lens;
+      if(feetY!=null){
+        const head=feetY-rooms[scene.place].size*1.14;
+        cy=clamp(cy,feetY+(h*.5-bottom+9)/lens,head+(h*.5-top-18)/lens);
+      }
     }
-    if(standard&&!wide&&zoom===1&&focusSpan>0){
+    if(whole&&standard&&!wide&&zoom===1&&focusSpan>0){
       const margin=(w/2-37)/base-focusSpan/2;
       if(margin>=0)cx=clamp(cx,roomFocusX-margin,roomFocusX+margin);
     }
-    if(!edit && feetY!=null && !whole && (panel||swingFocus||zoom>1)){
+    if(!edit && feetY!=null && !whole && (panel||swingFocus)){
       const top=compact?64:88,bottom=compact?82:145;
       const minY=feetY-(h*.5-bottom)/base;
       const maxY=feetY-rooms[scene.place].size*1.15+(h*.5-top)/base;
@@ -484,7 +517,11 @@
     const [x,y]=crossing?[crossing.x,crossing.y]:scenes.project(place,...sample(model.role,now).point);
     // Preserve the current room's framing. Pull back only from a manual
     // close-up, far enough to see the next doorway and the stairs.
-    if(!tracking)tracking={time:now,started:now,scale:Math.min(camera?.scale||w/464,w/352,h/500)};
+    if(!tracking){
+      const regular=roomLens(place,w,h).scale;
+      const start=camera?.scale||regular;
+      tracking={time:now,started:now,scale:clamp(start,regular*.82,regular)};
+    }
     const dt=clamp(now-tracking.time,0,64);
     tracking.time=Math.max(now,tracking.time);
     // Let an opening leaf share the frame with the resident. Gradually lift
@@ -497,9 +534,9 @@
       const weight=ease(clamp(Math.min(t,1-t)/.125,0,1));
       cx+=(clamp(x,swing[1]-half,swing[0]+half)-x)*weight;
     }
-    const band=houseBand(h);
-    const cy=zoom<=1&&!swingFocus?band.mid+band.shift/tracking.scale:y-68;
-    const target=frameScene({place:currentRoom,mode:'interior'},w,h,tracking.scale,cx,cy);
+    const lens=tracking.scale;
+    const cy=y-Math.min(104,h*.195/lens);
+    const target=frameScene({place:currentRoom,mode:'interior'},w,h,lens,cx,cy);
     if(!camera||transition?.returning)return target;
     const dx=(w/2-camera.x)/camera.scale-(w/2-target.x)/target.scale;
     const dy=(h/2-camera.y)/camera.scale-(h/2-target.y)/target.scale;
@@ -508,7 +545,7 @@
     // From a stationary view, let the first stride establish direction.
     // Otherwise an off-centre walker briefly pulls the camera backwards.
     const onset=ease(clamp((tracking.time-tracking.started)/320,0,1));
-    const weight=Math.min(1-Math.exp(-dt*onset/105),dt*.94/Math.max(1,distance));
+    const weight=Math.min(1-Math.exp(-dt*onset/102),dt*.97/Math.max(1,distance));
     return cameraBetween(camera,target,weight,w,h);
   }
   function animateCamera(){
@@ -1367,7 +1404,7 @@
       comparing=false;duo=false;fitView=initialFit();
       fittingHistory=[];fittingMessage='已切换到'+memberName(model.role)+'的衣橱';
     }
-    if(arriving){overview=true;overviewWide=false;focusResidents(currentRoom);camera=null;transition=null;}
+    if(arriving){overview=false;overviewWide=false;focusResidents(currentRoom);camera=null;transition=null;}
     if(visitor){focusResidents(currentRoom);panX=panY=0;animateCamera();}
     prepareResidents();
     syncFramePhotos();
@@ -3152,7 +3189,7 @@
       const room=model.positions[peer()];
       if(!await visit(room))return;
       if(model && !overview && currentRoom===room && model.positions[peer()]===room){
-        roomFocusX=standingFor(peer())?.x??scenes.project(room,...anchor(peer()))[0];panX=0;draw();
+        focusResidents(room,peer());panX=panY=0;animateCamera();
       }
       return;
     }
@@ -3532,10 +3569,10 @@
     if(travel?.peek)return;
     const rect=canvas.getBoundingClientRect(),world=worldPoint({clientX:x,clientY:y});
     if(tracking){
-      tracking.scale=clamp(next,(rect.height+4)/(scenes.bottom-scenes.top),rect.width/262);
+      tracking.scale=clamp(next,(rect.height+4)/(scenes.bottom-scenes.top),rect.width/188);
       draw();return;
     }
-    swingFocus=null;zoom=clamp(next,1,3.1);
+    swingFocus=null;zoom=clamp(next,overview||panel?1:.56,overview||panel?3.1:2.15);
     const nextCamera=cameraTarget(rect.width,rect.height);
     panX+=x-rect.left-nextCamera.x-world.sx*nextCamera.scale;
     panY+=y-rect.top-nextCamera.y-world.sy*nextCamera.scale;

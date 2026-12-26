@@ -76,8 +76,6 @@ async function phone(browser, base, width, height) {
 async function enter(p) {
   await p.locator('[data-tab=home]').tap();
   await p.locator('.house-opening').waitFor({state:'hidden'});
-  await p.locator('.little-house.is-overview').waitFor();
-  await tap(p,'self');
   await p.locator('.little-house.is-room').waitFor();
   await p.locator('[data-command="portrait"]:visible').first().waitFor();
 }

@@ -70,7 +70,7 @@ async function check(browser){
     console.log('PASS tap at',point.join(','),'→',place);
     await page.screenshot({path:path.join(dest,'after-'+place+'.png')});
   }
-  await command(page,'self');await arrived('living');
+  await arrived('living');
   await command(page,'more');await command(page,'fixtures');
   for(const sel of ['[data-stair-type="open"]','[data-fixture="bedroom-living"][data-fixture-style="sage"]']){
     await page.locator(sel).tap();await page.locator(sel+'[aria-pressed="true"]').waitFor();

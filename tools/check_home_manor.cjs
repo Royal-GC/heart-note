@@ -125,7 +125,7 @@ async function run(a,b) {
   await b.locator('#join').tap();
   await a.locator('[data-tab=home]').tap();
   await a.locator('.house-opening').waitFor({state:'hidden'});
-  await a.locator('.little-house.is-overview').waitFor();
+  await a.locator('.little-house.is-room [data-room=living][aria-pressed=true]').waitFor();
   await sleep(a);
   const stats=await a.evaluate(()=>{
     const paint=HomeResidents.paint;
@@ -145,7 +145,10 @@ async function run(a,b) {
   });
   console.log('Initial models',JSON.stringify(stats));
   assert.ok(stats.filter(p=>p.ready&&p.rig&&p.meshes>2).length===2);
-  await checkEdges(a,'01-entry',true);
+  const roomScale=await checkEdges(a,'00-room',true);
+  await tap(a,'overview');await sleep(a);
+  const bothFloors=await checkEdges(a,'01-entry',true);
+  assert.ok(roomScale.scale>bothFloors.scale*1.85,JSON.stringify({roomScale,bothFloors}));
   for(const [width,height] of [[320,568],[375,812],[430,932],[390,844]]){
     await a.setViewportSize({width,height});await sleep(a,280);
     await checkEdges(a,'01-'+width+'x'+height,true);
@@ -227,6 +230,7 @@ async function run(a,b) {
     console.log('PASS',pre,'→',name,JSON.stringify(point));
     await checkEdges(a,tag+'-'+name,true);
     assert.ok(point.x>16&&point.x<375&&point.top>22&&point.y<733,JSON.stringify(point));
+    assert.ok(point.y-point.top>=95,'room too small '+JSON.stringify(point));
   };
   for(const [room,tag] of [['kitchen','05'],['balcony','06'],['kitchen','07'],['living','08']])await visit(room,tag);
   await visit('bedroom','09','up');

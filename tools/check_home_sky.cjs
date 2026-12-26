@@ -32,7 +32,7 @@ const out=process.argv[3];
     const command=name=>p.locator('[data-command="'+name+'"]:visible').first().tap();
     await p.goto(base+'home.html');await p.evaluate(t=>heartHomeNative(t,'ios'),owner.token);
     await p.locator('.house-opening').waitFor({state:'hidden',timeout:40000});
-    await command('self');
+    await p.locator('.little-house.is-room').waitFor();
     await p.locator('[data-room=terrace]:visible').first().tap();
     await p.locator('.is-room:not(.is-travelling) [data-room=terrace][aria-pressed=true]').waitFor();
     await command('more');await p.locator('[data-place-prop=scope]').tap();

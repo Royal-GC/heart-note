@@ -50,7 +50,7 @@ async function check(browser){
   const a=await start(browser,self.token,'ios',{width:375,height:800});
   const b=await start(browser,other.token,'android',{width:393,height:852});
   try{
-    await tap(b,'scale-house');await tap(a,'self');await arrived(a,'living');
+    await tap(b,'overview');await tap(b,'scale-house');await arrived(a,'living');
     const instant=async (at,mode)=>{
       await a.clock.setFixedTime(new Date('2026-12-15T'+at+'+08:00'));
       await a.waitForFunction(key=>window.mode===key&&mix[key]===1,mode);

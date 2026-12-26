@@ -10,7 +10,7 @@ window.HeartScenes=(()=>{
   const rooms={
     balcony:{floor:[33,1027,28,0,-1,28],focus:[98,1020],bounds:[0,815,174,1160],size:64,mark:[87,925],view:260,photo:[145,970,4]},
     kitchen:{floor:[248,1032,52,0,-11,28],spread:5.5,focus:[350,1000],bounds:[174,815,515,1160],size:71,mark:[347,883],view:357,photo:[351,967,3.8]},
-    living:{floor:[550,1032,61,0,0,28],focus:[691,1006],bounds:[515,815,971,1160],size:74,mark:[672,869],view:429,photo:[678,963,3.6]},
+    living:{floor:[550,1032,61,0,0,28],focus:[665,1006],bounds:[515,815,971,1160],size:74,mark:[672,869],view:429,photo:[678,963,3.6]},
     bedroom:{floor:[416,711,119,0,-9,20],spread:4,focus:[640,670],bounds:[359,478,971,815],size:79,mark:[646,552],view:453,photo:[643,650,3.48]},
     terrace:{floor:[38,698,55,0,-1,23],focus:[154,667],bounds:[0,456,359,815],size:71,mark:[146,577],view:319,photo:[165,620,3.64]},
   };

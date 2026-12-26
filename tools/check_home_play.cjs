@@ -97,8 +97,8 @@ async function run(browser){
     await page.goto(root+'home.html');
     await page.evaluate(token=>heartHomeNative(token,'ios'),a.token);
     await page.locator('.house-opening').waitFor({state:'hidden',timeout:40000});
-    await shot('overview');
-    await tap('self');await wait(810);
+    await page.locator('.little-house.is-room').waitFor();
+    await shot('entry');await wait(810);
     if(process.argv.includes('--layout')){
       await checkLayout({page,tap,stage,home,b,shot,wait});assert.deepEqual(errors,[]);return;
     }

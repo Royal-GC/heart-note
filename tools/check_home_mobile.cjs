@@ -1,5 +1,5 @@
 /* Start tools/play_home.py, then pass its loopback port and an optional evidence directory. */
-const {chromium}=require('playwright');
+const {chromium}=require('playwright-core');
 const {mkdir}=require('node:fs/promises');
 const path=require('node:path');
 const assert=require('node:assert/strict');
@@ -38,7 +38,8 @@ const assert=require('node:assert/strict');
       });
       assert.deepEqual(result,{bad:[],overflow:false},label);
     };
-    await checkTargets('large-type overview');
+    await page.locator('.little-house.is-room').waitFor();
+    await checkTargets('large-type initial living room');
     await page.locator('[data-command=wardrobe]').tap();
     await checkTargets('large-type wardrobe');
     await page.locator('[data-command=close]:visible').tap();
