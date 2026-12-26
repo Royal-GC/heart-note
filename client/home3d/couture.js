@@ -23,6 +23,56 @@ const profiles={
 const clamp=t=>Math.max(0,Math.min(t,1));
 const smooth=t=>(t=clamp(t),t*t*(3-2*t));
 const mix=(a,b,t)=>a+(b-a)*t;
+// These shirts have a continuous torso and sleeve head. Match the rest
+// shoulder slope independently from the cuff and keep trim on the torso.
+function raglan(x,y,z,level) {
+  const ax=Math.abs(x);
+  const seam=.285-.072*smooth((level-.46)/.34);
+  const arm=smooth((level-.383)/.093)*smooth((ax-seam+.046)/.115);
+  const dx=.266+.026*smooth((level-.17)/.54)+.031*arm;
+  const dy=.292;
+  const dz=.288+.063*smooth((level-.14)/.55);
+  const X=x*dx,Y=.25+y*dy-.014*arm+.004*smooth((level-.71)/.29);
+  const Z=z*dz+mix(.020,.009,smooth((level-.14)/.68))+.008*arm;
+  return [X,Y,Z,arm,dx,dy,dz];
+}
+function vest(x,y,z,level,arm){
+  const cap=smooth((level-.40)/.38);
+  const dx=mix(.352+.065*cap,.413-.023*smooth((level-.08)/.31),arm);
+  const dy=.36,dz=mix(.356+.029*cap,.416,arm);
+  const X=x*dx,Y=.268+y*dy+.020*arm*(1-cap);
+  const Z=mix(z*dz+.014,(z+.036)*dz+.024*(1-cap),arm);
+  return [X,Y,Z,arm,dx,dy,dz];
+}
+function bunny(x,y,z,level,weight,skirt){
+  const ax=Math.abs(x);
+  const seam=.288-.086*smooth((level-.53)/.29);
+  const arm=smooth((level-.463)/.103)*smooth((ax-seam+.024)/.121);
+  const upper=smooth((level-.17)/.54);
+  const cap=smooth((level-.62)/.18);
+  const dx=.229+.018*upper+(.054-.049*cap)*arm;
+  const dy=.316,dz=.24+.038*upper;
+  const X=x*dx,Y=.255+y*dy-.021*arm;
+  const Z=z*dz+mix(.015,.006,upper);
+  // Lift the pocket with the hem when worn with a high-waisted skirt.
+  const tuck=skirt?(1-arm)*(1-smooth((Y-.285)/.162)):0;
+  return [X*(1-.216*tuck),Y+.061*tuck,Z*(1-.183*tuck),arm,dx,dy,dz];
+}
+function cardigan(x,y,z,level,arm){
+  const cap=smooth((level-.36)/.47);
+  const dx=mix(.399+.026*cap,.377-.024*smooth((level-.09)/.23),arm);
+  const dy=.378,dz=mix(.38,.41,arm);
+  const collar=smooth((level-.78)/.18)*(1-smooth((Math.abs(x)-.096)/.091));
+  const X=x*dx*(1-.165*collar),Y=.259+y*dy+.032*arm*(1-cap);
+  const Z=mix(z*dz+.016,z*dz+.020*(1-cap)+.003*cap,arm);
+  return [X,Y,Z,arm,dx,dy,dz];
+}
+const newTops={
+  c13:{draft:raglan,cuff:.392},
+  c14:{draft:vest,cuff:.296},
+  x13:{draft:bunny,cuff:.394},
+  x14:{draft:cardigan,cuff:.299},
+};
 // Individual Tripo exports fill their own bounding box. Align each waist
 // with the same rig line, independently of sleeve, trouser or skirt length.
 // Top: hem, collar, hem width, depth, cuff Z,
@@ -63,6 +113,10 @@ function armScale(row,height){
 // Waistband width and depth, fitted hem height, hip and hem widths
 // relative to the draft, and whether the fabric drapes as one skirt.
 const bottoms={
+  ck13:[.647,.529,.16,.89,.97],
+  ck14:[.642,.492,.155,.86,.90],
+  xk13:[.61,.495,.16,.805,.837],
+  xk14:[.514,.387,.154,.99,1.02,true],
   ck02:[.705,.437,.168,.92,.95], ck03:[.501,.371,.084,.81,.90],
   ck05:[.552,.465,.112,.82,.84], ck08:[.633,.489,.156,.84,.90],
   ck09:[.597,.392,.167,.83,.85],
@@ -73,10 +127,12 @@ const bottoms={
   xk10:[.515,.432,.158,.96,.98,true],
 };
 export function patternFor(id,slot){
+  if(slot==='studioTop'&&Object.hasOwn(newTops,id))return newTops[id];
   if(slot==='studioTop'&&Object.hasOwn(tops,id))return {top:tops[id],cuff:outlines[id][1]};
   if(slot==='studioBottom'&&Object.hasOwn(bottoms,id)){
     const bottom=bottoms[id],skirt=!!bottom[5];
-    return {bottom,skirt,leg:bottom[2]+(skirt?.009:.015)};
+    const shorts=['ck13','ck14','xk13'].includes(id);
+    return {bottom,skirt,shorts,leg:bottom[2]+(shorts?.03:skirt?.009:.015)};
   }
   // These are the approved independent pieces. The unused half of a
   // source model must never be made into an equipable or renderable option.
@@ -107,6 +163,7 @@ export function tailor(role,source,fit,slot){
   const {rows,sleeve}=fit;
   const [cuff,cx,sx,sz,sz0]=sleeve||[];
   const height=bounds.max.y-bounds.min.y;
+  const skirt=role.tailored.studioBottom?.skirt||role.worn.has('pinafore');
   frame.traverse(part=>{
     if(!part.isMesh)return;
     // GLB positions may be quantized. Read the decoded values into floats
@@ -120,9 +177,11 @@ export function tailor(role,source,fit,slot){
     for(let i=0;i<position.count;i++){
       v.fromBufferAttribute(position,i).applyMatrix4(part.matrixWorld);
       const x=v.x-mid.x,ax=Math.abs(x),y=v.y-bounds.min.y,z=v.z-mid.z;
-      if(fit.top||fit.bottom){
+      if(fit.draft||fit.top||fit.bottom){
         let X,Y,Z,arm=0,leg=0,dx,dy,dz;
-        if(fit.top){
+        if(fit.draft){
+          [X,Y,Z,arm,dx,dy,dz]=fit.draft(x,y,z,y/height,geo.getAttribute('_sleeve')?.getX(i),skirt);
+        }else if(fit.top){
           const [hem,collar,width,depth,cuffZ,outer,middle,inner]=fit.top;
           // Blend to the sleeve frame only outside the torso. The same
           // continuous weight drives the shoulder and elbow while moving.
@@ -180,6 +239,14 @@ export function tailor(role,source,fit,slot){
           dx*=(1-.08*tuck)*mix(taper,1,tuck);
           dz*=(1-.29*underHem)*mix(.65+.35*taper,1,tuck);
           X=x*dx;Z=z*dz+.011;
+          // The original shirt has a much flatter, lower tail at the back.
+          // Tuck just the rear rise inside it without changing either leg.
+          if(fit.shorts&&!role.tailored.studioTop){
+            const tail=smooth((Y-.195)/.048)*(1-smooth((Y-.284)/.043));
+            const back=tail*smooth((.04-Z)/.071);
+            X*=1-.08*back;
+            Z+=(.036-Z)*.31*back;
+          }
           leg=1-smooth((Y-(fit.skirt?.176:.196))/(fit.skirt?.126:.079));
         }
         adjusted.set([X,Y,Z],i*3);

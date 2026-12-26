@@ -12,11 +12,29 @@
 
 打卡、聊天和私密相册的单张照片上限仍为 3 MiB。Nginx 与服务端单独限制 JSON 请求体，允许 Base64 中的斜杠转义。JPEG 带动态片段时只保留静态照片。打卡与聊天遇到回执丢失时沿用同一编号和请求内容重试。安卓从相册或相机读取打卡照片后限长边 2000 像素，iPhone 从相册按用途读取缩略图，打卡长边最多 2300 像素。服务端修复对已安装的旧客户端有效。小家取景和原生选图改动随手机安装包更新。
 
+## 双人衣橱
+
+两人各增加两件上装、两件下装，已逐件试穿确认。沿用原身体骨架，衣物只在自身网格上做贴合与动作调整。新款排在对应分类前面。原存档不自动换衣。
+
+| 成员 | 搭配 | 上装 | 下装 |
+| --- | --- | --- | --- |
+| 超超 | 泡泡晚安 | 泡泡小鸭 `c13-top` | 泡泡蓝短裤 `ck13-bottom` |
+| 萱萱 | 泡泡晚安 | 口袋奶兔 `x13-top` | 桃粉波点裤 `xk13-bottom` |
+| 超超 | 书店日常 | 橡果菱格 `c14-top` | 灯芯短裤 `ck14-bottom` |
+| 萱萱 | 书店日常 | 莓红开衫 `x14-top` | 枫糖格裙 `xk14-bottom` |
+
+服装源文件在本机 `D:/RoyalGC-Services/heart-note-36/output/衣橱选款-20261226/`。查看 `Tripo分件资产.json` 核对单件任务、四视图、原件与手机模型的 SHA-256。Tripo HD 3.5 的 4K 原件在 `Tripo/编号/`。实际打包的是 `server/web/home-look-编号.glb`，贴图长边 1024 像素。两个长袖模型含随袖口到肩部变化的 `_SLEEVE` 权重。制作与试穿脚本在本机 `output/checks/`。
+
+`client/home3d/couture.js` 对齐衣领、袖口、裤腰和裙摆，`knit-fit.js` 处理袖口与短裤遮挡，`movement.js` 让袖子和裤腿跟随原关节。修改后在 `client/home3d` 中运行 `npm run build`。图集通过 `tools/render_home_closet.cjs` 的 `--mode=split --publish` 参数更新。双端共享 `shared/home-assets.txt` 中的 125 份资源。iPhone 还需同步 `ios/NativeGame.swift` 中的模型清单。
+
+存档仍按成员区分。新版发送 `collection:3`，旧版换帽子或发型时，即使把识别不了的新衣报成默认值，也会保留该槽的新衣。新版可主动换回默认。旧版设备显示不了新衣，需安装新版。
+
 ## 复测
 
 使用本机临时配对。先在仓库根目录运行 `python tools/play_home.py --local-album --port 8318`。另开终端，按改动选取以下检查。界面只跑竖屏。
 
 - `node tools/check_home_room_lens.cjs 8318` 检查近景、双人边距、捏合、回中和找人。
+- `node tools/check_home_collection.cjs 8318` 用两个临时账号检查新款顺序、归属、缩略图、七种动作、试穿不写存档、保存与重开。
 - `node tools/check_home_camera.cjs 8318` 检查连续走动和镜头变化。`node tools/check_home_manor.cjs` 自带临时服务，检查五处房间、楼梯和画面边界。
 - `node tools/test_photo_flows.cjs 8318` 检查大图、丢失回执、重复提交、同伴预览与下载、替换与删除、聊天、合影和本机壁纸。`node tools/test_vault_batch.cjs 8318` 检查私密相册批量选图与失败重试。
 - 在 `server` 目录运行 `python -B -m unittest discover`，含打卡空间将满、磁盘不足回滚和图片格式检查。用 `python tools/check_home_native_assets.py` 检查双端内置文件清单，生成安装包后在命令末尾追加包路径核对包内内容。

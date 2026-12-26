@@ -38,6 +38,8 @@ struct NativeGame: UIViewRepresentable {
         "look-x04", "look-x05", "look-x06", "look-xk01", "look-xk02",
         "look-xk04", "look-xk05", "look-xk06", "look-xk07", "look-xk08",
         "look-xk09", "look-xk10",
+        "look-c13", "look-c14", "look-ck13", "look-ck14",
+        "look-x13", "look-x14", "look-xk13", "look-xk14",
         "mary-jane", "pants",
         "pinafore", "plaid", "prop-bakery", "prop-bed", "prop-boat",
         "rug-lily", "rug-moon", "rug-toast",

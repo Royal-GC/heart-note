@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 
 from app import Store
-from heart_home import (CHAO_ITEMS, LEGACY_WARDROBE, HomeError, RETIRED_DRESSES, RETIRED_PIECES,
+from heart_home import (CHAO_ITEMS, COLLECTION_3, LEGACY_WARDROBE, HomeError, RETIRED_DRESSES, RETIRED_PIECES,
                         SEPARATE_WARDROBE, WARDROBE, project_garments)
 
 
@@ -157,7 +157,7 @@ class WardrobeTests(unittest.TestCase):
             fallback = dict(style, top="default", bottom="default")
             view = self.write_closet(side, fallback, separates=True, collection=None)
             self.assertEqual(view["garments"][role], style)
-            view = self.write_closet(side, fallback, separates=True)
+            view = self.write_closet(side, fallback, separates=True, collection=2)
             self.assertEqual(view["garments"][role], fallback)
 
     def test_mixed_pieces_survive_legacy_writes_and_stay_in_their_closet(self):
@@ -198,7 +198,7 @@ class WardrobeTests(unittest.TestCase):
     def test_retired_ids_reject_new_writes_and_preserve_retained_slots(self):
         home = self.store.home
         revision = self.save(self.style)["revision"]
-        self.assertEqual(sum(map(len, SEPARATE_WARDROBE.values())), 80)
+        self.assertEqual(sum(map(len, SEPARATE_WARDROBE.values())), 88)
         for piece in RETIRED_PIECES:
             slot = "bottom" if piece.endswith("-bottom") else "top"
             side = int(piece not in CHAO_ITEMS)
@@ -246,7 +246,7 @@ class WardrobeTests(unittest.TestCase):
                          dict(hat="berry-bonnet", top="default", bottom="academyf-bottom",
                               shoes="caramel-boots", accessory="default"))
 
-    def write_closet(self, side, style, member=None, expanded=3, separates=False, collection=2):
+    def write_closet(self, side, style, member=None, expanded=3, separates=False, collection=3):
         return self.store.home.change(member or (self.a if side == 0 else self.b), {
             "action": "outfit", "avatar": side, "bodyAvatar": side, "closet": side, "collection": collection,
             "garments": style, "features": {"hair": None, "face": None}, "outfit": project_garments(style)
@@ -269,6 +269,28 @@ class WardrobeTests(unittest.TestCase):
             home.change(self.b, dict(payload, garments=old["garments"]["2"], features=old["features"]["2"]),
                         expanded=True)
         self.assertEqual(home.get(self.a, expanded=3, separates=True)["garments"]["2"], style)
+
+    def test_collection_3_survives_old_hat_save_and_can_be_taken_off(self):
+        for slot, pieces in COLLECTION_3.items():
+            for piece in pieces:
+                side = int(piece not in CHAO_ITEMS)
+                role, other = ("2", "1") if side else ("1", "2")
+                style = dict.fromkeys(SEPARATE_WARDROBE, "default")
+                style[slot] = piece
+                before = self.write_closet(side, style, separates=True, collection=3)
+                with self.assertRaises(HomeError):
+                    self.write_closet(1-side, style, separates=True, collection=3)
+                legacy = self.store.home.get(self.a, expanded=3)["garments"][role]
+                self.assertEqual(legacy[slot], "default")
+                self.write_closet(side, legacy)
+                fallback = dict(style, hat="berry-bonnet" if side else "straw")
+                fallback[slot] = "default"
+                for version in (None, 2):
+                    view = self.write_closet(side, fallback, separates=True, collection=version)
+                    self.assertEqual(view["garments"][role], dict(style, hat=fallback["hat"]))
+                    self.assertEqual(view["garments"][other], before["garments"][other])
+                current = self.write_closet(side, fallback, separates=True, collection=3)
+                self.assertEqual(current["garments"][role], fallback)
 
     def test_every_new_slot_round_trips_after_a_legacy_write(self):
         self.save(self.style)

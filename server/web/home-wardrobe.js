@@ -11,6 +11,16 @@ window.HomeWardrobe=(()=>{
   ];
   const formerDresses=new Set([...designs.map(([id])=>id),'academym','weekendm','weekendf','motom','motof','harborm','coffeem']);
   // Standalone pieces have their own tiles, never a legacy whole-dress ID.
+  const latest=[
+    ['c13','泡泡小鸭',null,0],
+    ['ck13',null,'泡泡蓝短裤',0],
+    ['c14','橡果菱格',null,0],
+    ['ck14',null,'灯芯短裤',0],
+    ['x13','口袋奶兔',null,1],
+    ['xk13',null,'桃粉波点裤',1],
+    ['x14','莓红开衫',null,1],
+    ['xk14',null,'枫糖格裙',1],
+  ];
   const separates=[
     ['c05','竹影盘扣',null,0],
     ['c08','栗子学院',null,0],
@@ -34,6 +44,7 @@ window.HomeWardrobe=(()=>{
     ['xk08',null,'海盐裙裤',1],
     ['xk09',null,'鸢尾流苏',1],
     ['xk10',null,'黑茶褶边',1],
+    ...latest,
   ];
   const pieces=[...designs,...separates];
   const splitOwners=new Map(pieces.flatMap(([id,top,bottom,side])=>[
@@ -190,6 +201,8 @@ window.HomeWardrobe=(()=>{
   // last partial row. The order of the legacy catalog above stays unchanged.
   const columns=10;
   const atlas={columns,rows:Math.ceil(tiles.length/columns),cell:152};
-  const newPieces=new Set(separates.map(([id,top])=>id+(top?'-top':'-bottom')));
-  return {newPieces,catalog,hairNames,sideFor,sideOf,racks,groups,poses,resolve,project,defaults,features,load,normalize,equal,tiles,atlas,splitTiles,splitAtlas,wornPieces};
+  const itemKey=([id,top])=>id+(top?'-top':'-bottom');
+  const latestPieces=new Set(latest.map(itemKey));
+  const newPieces=new Set(separates.map(itemKey));
+  return {latestPieces,newPieces,catalog,hairNames,sideFor,sideOf,racks,groups,poses,resolve,project,defaults,features,load,normalize,equal,tiles,atlas,splitTiles,splitAtlas,wornPieces};
 })();

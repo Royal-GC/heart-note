@@ -2679,7 +2679,8 @@
       const hair=wardrobeTab==='hair',equipped=selectedTile(wardrobeDraft);
       const choice=id=>hair?{wardrobeFeature:id.slice(5)}:{wardrobeItem:id};
       // Sort a copy. The catalog's original index order maps the legacy save.
-      const rank=id=>hair?Number(id.slice(5)>=6):wardrobe.newPieces.has(id)?3:tailored.has(id)?2:Number(featuredPieces.has(id));
+      const rank=id=>hair?Number(id.slice(5)>=6):wardrobe.latestPieces?.has(id)?4:
+        wardrobe.newPieces.has(id)?3:tailored.has(id)?2:Number(featuredPieces.has(id));
       const groups=[...wardrobe.groups[side][wardrobeTab]].sort((a,b)=>rank(b.id)-rank(a.id));
       for(const group of groups){
         const variant=group.variants.find(({id})=>id===equipped);
@@ -2792,7 +2793,7 @@
     }else if(data.command==='wardrobe-save'){
       if(!previewReady||comparing)return;
       const legacyAvatar=(draft.avatar%2===0)===(model.role===model.boyRole)?draft.avatar:model.avatars[model.role];
-      const payload={action:'outfit',collection:2,...draft,closet:side,avatar:legacyAvatar,bodyAvatar:draft.avatar,outfit:wardrobe.project(draft.garments)};
+      const payload={action:'outfit',collection:3,...draft,closet:side,avatar:legacyAvatar,bodyAvatar:draft.avatar,outfit:wardrobe.project(draft.garments)};
       if(await update(payload) && wardrobeDraft===draft){
         recordDraft(true);closePanel();render();draw();
       }else if(wardrobeDraft===draft){

@@ -51,13 +51,18 @@ LEGACY_WARDROBE = {slot: tuple(item for item in items if item not in RETIRED_PIE
                    for slot, items in WARDROBE.items()}
 # Separate assets have no legacy dress counterpart. Keep their IDs out of
 # the old six-slot protocol and preserve them when older clients echo defaults.
-NEW_PIECES = {
+COLLECTION_2 = {
     "top": tuple(f"{code}-top" for code in ("c05", "c08", "c09", "c10", "x02", "x04", "x05", "x06")),
     "bottom": tuple(f"{code}-bottom" for code in (
         "ck02", "ck03", "ck05", "ck08", "ck09", "xk01", "xk02", "xk04", "xk05",
         "xk06", "xk07", "xk08", "xk09", "xk10",
     )),
 }
+COLLECTION_3 = {
+    "top": ("c13-top", "c14-top", "x13-top", "x14-top",),
+    "bottom": ("ck13-bottom", "ck14-bottom", "xk13-bottom", "xk14-bottom",),
+}
+NEW_PIECES = {slot: items + COLLECTION_3[slot] for slot, items in COLLECTION_2.items()}
 SEPARATE_WARDROBE = {
     slot: tuple(item for item in (*items, *DRESS_PIECES.get(slot, ()), *NEW_PIECES.get(slot, ())) if item not in RETIRED_PIECES)
     for slot, items in WARDROBE.items() if slot != "dress"
@@ -939,10 +944,13 @@ class LittleHomes:
                         model.setdefault("features", {})[role] = body["features"]
                     if separates:
                         garments = {**body["garments"], "dress": "default"}
-                        # The first separates client normalizes unknown IDs to
-                        # default, even when saving just a hat or a hairstyle.
-                        if body.get("collection") != 2:
-                            for slot, pieces in NEW_PIECES.items():
+                        # Older clients replace unrecognized IDs with default
+                        # even on a hat-only save. Preserve only the slots they
+                        # could not display. An explicit None still takes off a piece.
+                        collection = body.get("collection")
+                        if collection != 3:
+                            unknown = COLLECTION_3 if collection == 2 else NEW_PIECES
+                            for slot, pieces in unknown.items():
                                 if garments[slot] == "default" and wearing[slot] in pieces:
                                     garments[slot] = wearing[slot]
                     elif "garments" in body:

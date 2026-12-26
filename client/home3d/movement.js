@@ -167,6 +167,9 @@ export function move(person,pose,phase,yaw,lean=0,now=0,opts={}){
 // either side of the hem/sleeve. No additional character meshes are emitted.
 export function attachGarment(person, slot) {
   const layer=person.layers[slot];
+  // The split pinafore bib ends below the waistband. Its outer corners
+  // belong to the torso and must not lift with the wearer's arm.
+  if(slot==='bib')return;
   const leg=slot==='pants', skirt=slot==='pinafore';
   const footwear=['sock','sneaker','mary-jane'].includes(slot);
   const studio=person.tailored[slot];
@@ -202,7 +205,7 @@ export function attachGarment(person, slot) {
     moved=mix(moved,hem,lift);
     suitN=mix(suitN,mix(mat3(R_Thigh)*normal,mat3(L_Thigh)*normal,smoothstep(-.082,.082,at.x)),lift);
     moved.z+=.028*ratio*facing*fold*fabricWeight.y;`:`
-    float knee=1.-smoothstep(.116,.175,at.y);
+    float knee=${studio.shorts?'1.-smoothstep(.119,.202,at.y)':'1.-smoothstep(.116,.175,at.y)'};
     vec4 leg=mix(mix(R_Thigh*rest,R_Calf*rest,knee),mix(L_Thigh*rest,L_Calf*rest,knee),smoothstep(-.012,.012,at.x));
     moved=mix(moved,leg,fabricWeight.y);
     vec3 legN=mix(mix(mat3(R_Thigh)*normal,mat3(R_Calf)*normal,knee),
@@ -240,7 +243,7 @@ export function attachGarment(person, slot) {
     // Each shoe/sock has a different origin, even when geometry is shared.
     mesh.material=mesh.material.clone();
     mesh.frustumCulled=false;
-    const key='home-motion-'+slot+(studio?.rows?'-split':'')+(studio?.skirt?'-skirt':'')+(person.outer&&slot==='knit'?'-outer':'');
+    const key='home-motion-'+slot+(studio?.rows?'-split':'')+(studio?.skirt?'-skirt':'')+(studio?.shorts?'-shorts':'')+(person.outer&&slot==='knit'?'-outer':'');
     mesh.material.customProgramCacheKey=()=>key;
     mesh.material.onBeforeCompile=shader=>{
       previous(shader);

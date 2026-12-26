@@ -73,6 +73,14 @@ home-look-xk07.glb
 home-look-xk08.glb
 home-look-xk09.glb
 home-look-xk10.glb
+home-look-c13.glb
+home-look-c14.glb
+home-look-ck13.glb
+home-look-ck14.glb
+home-look-x13.glb
+home-look-x14.glb
+home-look-xk13.glb
+home-look-xk14.glb
 home-mary-jane.glb
 home-pants.glb
 home-pinafore.glb

@@ -74,7 +74,7 @@
 | [3.3.0](docs/home-3.3.md) | 安卓 `versionCode=43`，iPhone 与小组件 `CFBundleVersion=45`。天空和草地的可拖动范围各减半。过门、上下楼途中可预览和更换落点。放慢猫咪闲逛，修复楼梯重影，改进十款帽子的试戴。移除纸条，电脑只保留两款游戏。 |
 | [3.4.0](docs/home-3.4.md) | 安卓 `versionCode=44`，iPhone 与小组件 `CFBundleVersion=46`。重绘满屏湖畔小家，保持房子比例。跨房间连续跟随人物。衣橱可直接旋转缩放，调整挥手与坐姿。观星镜可浏览八组影像和二十四处细节。 |
 | [3.5.0](docs/home-3.5.md) | 安卓 `versionCode=45`，iPhone 与小组件 `CFBundleVersion=47`。湖畔原画覆盖五处房间，电脑只保留游戏。 |
-| [3.6.0](docs/home-3.6.md) | 安卓源码 `versionCode=46`，iPhone 与小组件源码 `CFBundleVersion=48`。网页从所处房间近景进入，修复长期打卡后照片空间不足的问题。 |
+| [3.6.0](docs/home-3.6.md) | 安卓 `versionCode=46`，iPhone 与小组件 `CFBundleVersion=48`。进入小家先看当前房间，修复长期打卡后照片空间不足的问题，双人衣橱新增 8 件可混搭衣物。 |
 
 ## 主站项目更新日志
 

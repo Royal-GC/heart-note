@@ -40,6 +40,7 @@ export function prepareWardrobe(role) {
     material.onBeforeCompile = shader => {
       Object.assign(shader.uniforms, {
         studioCuff: { value:studioTop?.cuff||0 },
+        softShorts: { value:studioBottom?.shorts?1:0 },
         studioMask: { value:new THREE.Vector4(studioBottom?.leg||0,role.motionScale,
           studioTop? .299:0,studioBottom? .314:0) },
         outerLayer: { value: role.outer ? 1 : 0 }, toBody: { value: toBody }, toKnit: { value: inverse }, clothes: role.flags,
@@ -65,6 +66,7 @@ export function prepareWardrobe(role) {
       shader.fragmentShader = `
         uniform vec4 studioMask;
         uniform float studioCuff;
+        uniform float softShorts;
         uniform vec4 clothes, edges;
         uniform mat4 toShirt, toDress;
         uniform vec3 extra;
@@ -83,11 +85,17 @@ export function prepareWardrobe(role) {
             neck = mix(.507, .480 + .012*smoothstep(.0,.038,ax), smoothstep(.0,.021,p.z));
           }
           float edgeY = studioCuff + .008 + .29*(ax-.165) + .10*(p.z-.025);
-          bool sleeve = studioCuff > 0. && ax > .102 && p.y > edgeY && p.y < .39;
+          bool shortSleeve = studioCuff > .35;
+          bool sleeve = !shortSleeve && studioCuff > 0. && ax > .102 && p.y > edgeY && p.y < .39;
+          bool upper = shortSleeve ? (ax < .084 || arm < .069) : (ax < .102 || (p.y > .295 && arm < .156));
           bool top = studioMask.z > 0. && p.y > studioMask.z &&
-            (p.y < neck || ax > .038) && (ax < .102 || (p.y > .295 && arm < .156));
+            (p.y < neck || ax > .038) && upper;
           bool bottom = studioMask.x > 0. && p.y > studioMask.x && p.y < studioMask.w && ax < .102;
           if(top || bottom || sleeve) discard;
+          if(shortSleeve && ax > .082 && p.y > .332)
+            diffuseColor.rgb *= mix(.69,1.,smoothstep(.067,.098,arm));
+          if(softShorts > .5 && p.y < .205)
+            diffuseColor.rgb *= mix(1.,.79,smoothstep(.126,studioMask.x,p.y));
         }
         if (abs(bodyPoint.x) < 0.098) {
           float y = bodyPoint.y;
