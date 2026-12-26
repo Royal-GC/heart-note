@@ -53,8 +53,8 @@ const out=process.argv[3];
       assert.equal(gates.length,through,JSON.stringify(gates));
       assert.ok(walk.every(f=>f.follow&&!f.transition),'tracking interrupted by room change');
       assert.ok(frames.every(f=>f.edge<=0&&f.ax>10&&f.ax<380&&f.ay>105&&f.ay<753),'resident or background out of view');
-      assert.ok(walk.every(f=>f.s>1.45),'lost the close-up on a room change');
-      const spans={'balcony-kitchen':[177,260],'kitchen-living':[438,525],'bedroom-terrace':[302,407]};
+      assert.ok(walk.every(f=>f.s>.83&&f.s<=1),'unexpected change in walking distance');
+      const spans={'balcony-kitchen':[468,603],'kitchen-living':[1035,1170],'bedroom-terrace':[946,1115]};
       for(const f of walk.filter(f=>spans[f.gate]&&f.open>.38)){
         const [lo,hi]=spans[f.gate],reach=viewport.width*.5/f.s;
         assert.ok(lo>=f.cx-reach&&hi<=f.cx+reach,'gate cropped '+JSON.stringify(f));

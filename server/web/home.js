@@ -87,7 +87,7 @@
             <svg viewBox="0 0 32 32" aria-hidden="true"><path fill="#ffefc9" d="M5 15 L16 5 27 15V27H5Z"/><path fill="#da886e" d="M2 14 16 2 30 14 28 18 16 8 4 18Z"/><path fill="#8bb097" d="M12 27V20a4 4 0 0 1 8 0v7Z"/></svg>
           </button>
           <h2>小家</h2>
-          <button type="button" data-command="scale-house" title="切换全景，拖动查看两侧">全景</button>
+          <button type="button" data-command="scale-house" title="切换全景，左右拖动查看两侧">全景</button>
         </div>
         <div class="house-view-actions">
           <button type="button" class="house-peer" data-command="find" hidden></button>
@@ -374,7 +374,13 @@
     const x0=w/2-cx*scale,y0=h/2-cy*scale;
     const confine=(len,other,v)=>clamp(v,other-len+bleed,-bleed);
     const x=confine(scenes.width*scale,w,x0+dx);
-    const y=clamp(y0+dy,h+bleed-scenes.bottom*scale,-scenes.top*scale-bleed);
+    // Use the original illustration under the controls, but stop a drag
+    // within a short border of the ridge and the last floorboard.
+    const extra=Math.max(0,h-(scenes.foundation-scenes.roof)*scale);
+    const above=Math.max(extra*.36,Math.min(96,h*.096));
+    const below=Math.max(extra*.64,Math.min(166,h*.207));
+    const y=clamp(clamp(y0+dy,h-scenes.foundation*scale-below,above-scenes.roof*scale),
+      h+bleed-scenes.bottom*scale,-scenes.top*scale-bleed);
     return {...scene,w,h,x,y,scale,panX:x-x0,panY:y-y0};
   }
   // Reserve the visible area above a game or activity sheet for the actual
@@ -409,7 +415,7 @@
     return {scale:(h-above-below)/(scenes.foundation-scenes.roof),mid:(scenes.roof+scenes.foundation)/2,
       shift:(below-above)/2};
   }
-  // One floor occupies the space between the title and the action bar.
+  // Keep the surrounding rooms visible at the normal walking distance.
   // Use the measured height of the bar (it can wrap) and ignore the empty
   // part of the full-height fieldset on short phones.
   function roomLens(place,w,h){
@@ -419,7 +425,7 @@
     const tabsTop=roomBar.getBoundingClientRect().top-origin;
     const bottom=clamp((toolsTop>h*.55?toolsTop:tabsTop)-12,h*.58,h-18);
     const edge=rooms[place].bounds[3];
-    const scale=Math.min(w/238,Math.max(h/434,(bottom-top)/336));
+    const scale=Math.min(w/438,h/930);
     return {scale,top,bottom,edge};
   }
   function cameraTarget(w,h,scene=desiredScene()){
@@ -435,17 +441,15 @@
     // interactive room uses its own floor, even when both residents are home.
     const band=whole?houseBand(h):null,wide=whole&&overviewWide;
     const standard=!panel&&!swingFocus;
-    let base=wide?(w+4)/width:whole&&standard?Math.max(cover,band.scale):detailScale;
+    let base=wide?Math.max(cover,h/1090):whole&&standard?Math.max(cover,band.scale):detailScale;
     let cx=pair||!focusSpan?(roomFocusX??mx):(viewerX??mx);
     let cy=my;
     if(whole){
-      if(overviewWide)cx=width/2;
-      else if(scene.place==='living'||scene.place==='bedroom'){
+      if(!wide&&(scene.place==='living'||scene.place==='bedroom')){
         const reach=(w/2-35)/base;
-        cx=clamp(646,(viewerX??mx)-reach,(viewerX??mx)+reach);
+        cx=clamp(1516,(viewerX??mx)-reach,(viewerX??mx)+reach);
       }
-      cy=band.mid+(wide?0:band.shift/base);
-      if(zoom<=1&&wide)panX=0;
+      cy=band.mid+band.shift/base;
     }
     if(whole&&standard&&zoom<=1)panY=0;
     if(!whole&&standard){
@@ -453,8 +457,8 @@
       base=Math.max(cover,scale);
       // Use the very same padding for lens selection and framing. Otherwise
       // even a two-pixel mismatch pushes a barely fitting partner off screen.
-      const padding=46;
-      // When the pair is farther apart, keep full room size and let Find
+      const padding=43;
+      // When the pair is farther apart, keep normal room size and let Find
       // move to the other resident instead of shrinking an empty margin.
       if(focusSpan>0){
         const together=(w-2*padding)/focusSpan;
@@ -464,10 +468,22 @@
       const reach=Math.max(0,(w/2-padding)/lens);
       const subject=viewerX??mx;
       const middle=roomFocusX??mx;
-      cx=focusSpan>0&&focusSpan*lens<=w-2*padding+.01?middle:clamp(mx,subject-reach*.73,subject+reach*.73);
+      cx=focusSpan>0&&focusSpan*lens<=w-2*padding+.01?middle:clamp(mx,subject-reach*.64,subject+reach*.64);
+      // Avoid cutting through the other resident on the floor above or below.
+      if(!focusSpan&&model.paired&&zoom===1&&model.positions[peer()]!==scene.place){
+        const other=standingFor(peer())?.x??scenes.project(model.positions[peer()],...anchor(peer()))[0];
+        if(Math.abs(other-cx)*lens<w*.5+22 && Math.abs(other-subject)<=2*reach)
+          cx=clamp(cx,other-reach,other+reach);
+      }
       // Keep the walkable strip out from under the bottom buttons. A saved
       // stop can be halfway up a staircase, outside either room's bounds.
       cy=edge+(h*.5-bottom)/lens;
+      // Frame the ridge just inside the screen at normal zoom. The upper
+      // terrace shares this limit so the sky never displaces the floor.
+      if(zoom===1){
+        const ridge=edge===rooms.terrace.bounds[3]?h*.055:h*.042;
+        cy=scenes.roof+(h*.5-ridge)/lens;
+      }
       if(feetY!=null){
         const head=feetY-rooms[scene.place].size*1.14;
         cy=clamp(cy,feetY+(h*.5-bottom+9)/lens,head+(h*.5-top-18)/lens);
@@ -535,7 +551,11 @@
       cx+=(clamp(x,swing[1]-half,swing[0]+half)-x)*weight;
     }
     const lens=tracking.scale;
-    const cy=y-Math.min(104,h*.195/lens);
+    // Let small steps move freely within a floor. The stair climb shifts
+    // the frame continuously instead of panning up into the sky.
+    const floor=ease(clamp((y-rooms.bedroom.bounds[3])/270,0,1));
+    const cy=clamp(scenes.roof+(h*.445+h*.013*floor)/lens,
+      y-h*.31/lens,y-rooms[place].size*1.14+h*.38/lens);
     const target=frameScene({place:currentRoom,mode:'interior'},w,h,lens,cx,cy);
     if(!camera||transition?.returning)return target;
     const dx=(w/2-camera.x)/camera.scale-(w/2-target.x)/target.scale;
@@ -562,7 +582,7 @@
     hits.push({id,x,y,w,h,point,slot,place:currentRoom});
   }
   function roomAt({sx,sy}){
-    if(overview&&scenes.onStairs(sx,sy))return sy<815?'bedroom':'living';
+    if(overview&&scenes.onStairs(sx,sy))return sy<rooms.living.bounds[1]?'bedroom':'living';
     if(scenes.onStairs(sx,sy)&&travel?.crossing?.course.stairs)
       return sy<entryFor(model.role,performance.now()).y?'bedroom':'living';
     if(scenes.onStairs(sx,sy))return ['bedroom','terrace'].includes(currentRoom)?'living':'bedroom';
@@ -1073,7 +1093,7 @@
     shadow.addColorStop(0,'#4024347a');shadow.addColorStop(.62,'#46252a40');shadow.addColorStop(1,'#46252a00');
     ctx.save();ctx.scale(height*(.24+.24*lie),height*(.058+.062*lie));ctx.fillStyle=shadow;
     ctx.fillRect(-1,-1,2,2);ctx.restore();
-    const outside=py<815?clamp((365-px)/65,0,1):clamp((224-px)/58,0,1);
+    const outside=py<395?clamp((963-px)/136,0,1):clamp((530-px)/115,0,1);
     const typing=seat?.id==='workstation'&&model.devices?.[room]?.[seat.key]?.on;
     const shown=window.HomeResidents?.paint(ctx,role,0,0,height,{pose,yaw,phase,lean:.059*pace,now:time,
       typing,quiet:!animated,
@@ -1208,9 +1228,15 @@
         camera=end;
         if(!travel && !overview && !pointers.size && walking){
           const [x]=scenes.project(currentRoom,...sample(model.role,now).point);
-          const screenX=camera.x+x*end.scale,edge=w*.26;
+          // A quiet zone keeps short walks and repeated floor taps steady.
+          const screenX=camera.x+x*end.scale,edge=w*.21;
           const adjustment=clamp(screenX,edge,w-edge)-screenX;
-          if(Math.abs(adjustment)>1){panX+=adjustment*.34;camera=cameraTarget(w,h);}
+          const dt=clamp(now-(motion.lastFrame??now),0,64);
+          motion.lastFrame=now;
+          if(Math.abs(adjustment)>1){
+            panX+=adjustment*(1-Math.exp(-dt/86));
+            camera=cameraTarget(w,h);
+          }
         }
       }
     }

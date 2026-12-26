@@ -78,7 +78,7 @@ async function check(browser){
         const peak=fin.findIndex(f=>f.open>.95);
         assert(peak>0&&fin.slice(peak).some(f=>f.open<.45),'missing opening or closing '+gate);
         if(p===a){
-          const [x0,x1]=to==='kitchen'?[438,525]:[177,260];
+          const [x0,x1]=to==='kitchen'?[1035,1170]:[468,603];
           for(const frame of fin.filter(f=>f.open>.38)){
             assert(frame.left+x0*frame.scale>=0&&frame.left+x1*frame.scale<=1,'offscreen gate '+gate);
           }
@@ -111,7 +111,7 @@ async function check(browser){
         const peak=path.findIndex(f=>f.open>.95);
         assert(peak>0&&path.slice(peak).some(f=>f.open<.4),'incomplete balcony swing to '+to);
         if(p===a)for(const f of path.filter(f=>f.open>.38)){
-          assert(f.left+302*f.scale>=0&&f.left+407*f.scale<=1,'balcony swing cropped');
+          assert(f.left+946*f.scale>=0&&f.left+1115*f.scale<=1,'balcony swing cropped');
         }
         await p.evaluate(()=>{framesSeen.length=0;});
       }

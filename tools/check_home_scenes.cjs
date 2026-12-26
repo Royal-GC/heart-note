@@ -79,10 +79,10 @@ async function check(browser){
   assert.equal(state.stairType,'open');
   assert.equal(state.fixtures['bedroom-living'],'sage');
   await command(page,'close');
-  await enter('kitchen',[487,967]);await enter('balcony',[211,976]);
-  await enter('kitchen',[211,976]);await enter('living',[487,967]);
-  await enter('bedroom',[909,950]);await enter('terrace',[358,660]);
-  await enter('bedroom',[358,660]);await enter('living',[909,950]);
+  await enter('kitchen',[1140,546]);await enter('balcony',[502,544]);
+  await enter('kitchen',[502,544]);await enter('living',[1140,546]);
+  await enter('bedroom',[1940,530]);await enter('terrace',[1001,265]);
+  await enter('bedroom',[1001,265]);await enter('living',[1940,530]);
   assert.deepEqual(errors,[]);
   await ctx.close();
 }

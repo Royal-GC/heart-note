@@ -25,7 +25,7 @@ async function run(){
      if(data.positions&&data.actors){
        for(const id of ['1','2']){
          data.positions[id]=room;
-         data.actors[id]={...data.actors[id],x:id==='1'?0:14,y:15,seat:null,pose:'idle'};
+         data.actors[id]={...data.actors[id],x:id==='1'?0:room==='living'?9:14,y:15,seat:null,pose:'idle'};
        }
      }
      await req.fulfill({response,json:data});
@@ -62,7 +62,7 @@ async function run(){
    const pairView=await measure('both');
    for(const id of ['1','2']){
      const actor=pairView.actors[id];
-     assert.ok(actor&&actor.x>=44&&actor.x<=pairView.width-44&&actor.height>95,'both players fully in view');
+     assert.ok(actor&&actor.x>=40&&actor.x<=pairView.width-40&&actor.height>80,'both players fully in view');
    }
    const touch=await p.context().newCDPSession(p);
    async function pinch(from,to){
@@ -71,7 +71,7 @@ async function run(){
      await touch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
    }
    await pinch(136,29);
-   assert.ok((await measure('out')).lens<pairView.lens*.75);
+   assert.ok((await measure('out')).lens<pairView.lens*.8);
    await pinch(29,160);
    assert.ok((await measure('in')).lens>pairView.lens*1.6);
    await touch.detach();
@@ -80,7 +80,7 @@ async function run(){
    room='bedroom';
    await boot();
    const wide=await measure('distant');
-   assert.ok(wide.lens>1.55&&wide.actors[1].x>36&&wide.actors[1].x<350);
+   assert.ok(wide.lens>.88&&wide.lens<=1.05&&wide.actors[1].x>36&&wide.actors[1].x<350);
    await p.locator('[data-command=find]').tap();
    const found=await measure('partner');
    assert.ok(Math.abs(found.lens-wide.lens)<.01&&found.actors[2].x>36&&found.actors[2].x<350);

@@ -79,7 +79,7 @@ async function watch(page) {
         // A single, proportionally drawn painting must cover every pixel
         // of the viewport, even between a doorway and the next room.
         const {top,bottom,width}=HeartScenes;
-        if(args[3]!==bottom-top||top!==0||bottom!==1619||width!==971||
+        if(args[3]!==bottom-top||top!==-186||bottom!==1024||width!==2017||
            m.e>0||m.f+top*m.d>0||m.e+m.a*width<c.width||m.f+bottom*m.d<c.height){
           checks.gaps.push([m.e,m.f,m.a,m.d,c.width,c.height]);
         }
@@ -101,10 +101,9 @@ async function checkEdges(p,tag,save=false){
     };
     const drawer=document.querySelector('.house-drawer');
     const dock=c.closest('.is-decorating')&&drawer.getBoundingClientRect();
-    const wide=!!c.closest('.is-wide');
-    const covered=wide?b.top>0&&b.bottom<innerHeight:dock?dock.left<.1&&dock.right>=innerWidth-.1&&dock.top+17<b.bottom&&dock.bottom>=view.bottom-.2:b.bottom>=view.bottom-.2;
+    const covered=dock?dock.left<.1&&dock.right>=innerWidth-.1&&dock.top+17<b.bottom&&dock.bottom>=view.bottom-.2:b.bottom>=view.bottom-.2;
     return {edges:[reader(0,0,w,1),reader(0,h-1,w,1),reader(0,0,1,h),reader(w-1,0,1,h)],covered,
-      width:b.width,viewport:innerWidth,top:wide?0:b.top,gaps:checks.gaps.slice(-5),frames:checks.frames,scale:checks.matrix[0]};
+      width:b.width,viewport:innerWidth,top:b.top,gaps:checks.gaps.slice(-5),frames:checks.frames,scale:checks.matrix[0]};
   });
   assert.ok(info.frames>0 && info.edges.every(Boolean)&&info.top<=.25 && info.width>=info.viewport-.3 && info.covered,
             tag+': '+JSON.stringify(info));
@@ -112,8 +111,8 @@ async function checkEdges(p,tag,save=false){
   if(tag.startsWith('01-')||tag==='16-return'||tag.startsWith('03-')||tag==='02-wide'){
     const [s,x,y]=await p.evaluate(()=>checks.matrix);
     const [h,w]=await p.locator('.house-stage canvas').evaluate(c=>[c.clientHeight,c.clientWidth]);
-    assert.ok(y+360*s>=0&&y+1160*s<=h,tag+' roof or floor cropped');
-    if(tag==='02-wide'||tag.startsWith('03-'))assert.ok(x>=-3&&x+971*s<=w+3,tag+' sides cropped');
+    assert.ok(y-35*s>=0&&y+722*s<=h,tag+' roof or floor cropped');
+    assert.ok(x<=0&&x+2017*s>=w&&757*s>=h*.64,tag+' house too small or exposed edge');
   }
   if(save)await shot(p,tag);
   return info;
@@ -148,7 +147,7 @@ async function run(a,b) {
   const roomScale=await checkEdges(a,'00-room',true);
   await tap(a,'overview');await sleep(a);
   const bothFloors=await checkEdges(a,'01-entry',true);
-  assert.ok(roomScale.scale>bothFloors.scale*1.85,JSON.stringify({roomScale,bothFloors}));
+  assert.ok(roomScale.scale>bothFloors.scale&&roomScale.scale>=.81&&roomScale.scale<=1,JSON.stringify({roomScale,bothFloors}));
   for(const [width,height] of [[320,568],[375,812],[430,932],[390,844]]){
     await a.setViewportSize({width,height});await sleep(a,280);
     await checkEdges(a,'01-'+width+'x'+height,true);
@@ -230,7 +229,7 @@ async function run(a,b) {
     console.log('PASS',pre,'→',name,JSON.stringify(point));
     await checkEdges(a,tag+'-'+name,true);
     assert.ok(point.x>16&&point.x<375&&point.top>22&&point.y<733,JSON.stringify(point));
-    assert.ok(point.y-point.top>=95,'room too small '+JSON.stringify(point));
+    assert.ok(point.y-point.top>=78&&point.y-point.top<=116,'room too small '+JSON.stringify(point));
   };
   for(const [room,tag] of [['kitchen','05'],['balcony','06'],['kitchen','07'],['living','08']])await visit(room,tag);
   await visit('bedroom','09','up');

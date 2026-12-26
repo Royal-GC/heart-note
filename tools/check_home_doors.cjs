@@ -24,8 +24,8 @@ const base='http://127.0.0.1:'+Number(process.argv[2]||8318)+'/heart-note/';
       const draw=c.drawImage.bind(c);
       let calls=[],frames=0;
       c.drawImage=(img,...args)=>{calls.push(img);draw(img,...args);};
-      for(const [gate,center] of [['balcony-kitchen',211],['kitchen-living',487]]){
-        c.setTransform(2,0,0,2,150-center*2,-1690);
+      for(const [gate,center] of [['balcony-kitchen',502],['kitchen-living',1140]]){
+        c.setTransform(2,0,0,2,150-center*2,-858);
         const finishes=['oak','cream','sage'];
         for(const mode of ['morning','afternoon','sunset','night']){
           const house=art[s.artNames[s.baseLight(mode)]],closed=new Set();

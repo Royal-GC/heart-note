@@ -1444,15 +1444,6 @@ html[data-heart-home-standalone], .heart-home-host, [data-heart-home], .little-h
   border-radius:5px;background:#493621;border:1.5px solid white;}
 .bake-legend {display:grid;grid-template-columns:52.5fr 30fr 17.5fr;font-size:.72rem;text-align:center;color:#714626;}
 
-/* Full width view reserves the top and bottom for controls, so all five
-   rooms and the gable fit without stretching or extending the illustration. */
-.little-house.is-wide {
-  background:radial-gradient(#d5b68b55 1px,transparent 1.5px) 0 0/14px 14px,linear-gradient(#ffefd1,#f8e3bf 50%,#f3d9b2);
-}
-.is-wide .house-stage {
-  top:46%;bottom:auto;height:min(121vw,calc(100% - 190px));transform:translateY(-50%);
-  border-block:3px solid #fff4d8;box-shadow:0 2px 0 #c59c69,0 -2px 0 #c59c69,0 6px 16px #845f3928;
-}
 .is-wide .house-rail {top:max(9px,env(safe-area-inset-top));grid-auto-flow:column;}
 
 .pc-pad [data-arcade=hold],.pc-pad [data-arcade=flip] {--button-light:#fff0c8;--button-shade:#efc687;}
