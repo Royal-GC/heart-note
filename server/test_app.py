@@ -1092,7 +1092,59 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(history["meals"], [{**created[1]["meal"], "mine": False}])
             self.assertEqual(self.request("GET", "/meals/photos/" + breakfast["id"], token=second), (200, PNG))
 
-    def test_android_motion_meal_keeps_primary_photo_and_drops_appended_video(self):
+    def test_old_full_album_accepts_new_meals_and_preserves_history(self):
+        first, second, _ = self.create_pair()
+        # Match the old near-full album using only its byte counter. The
+        # upload itself goes through the HTTP handler with a real JPEG.
+        with patch("app.meal_now", return_value=datetime(2026, 12, 24, 6, tzinfo=timezone.utc)):
+            previous = self.make_photo(meal="breakfast")
+            self.assertEqual(self.request("POST", "/meals", body=previous, token=first)[0], 200)
+        with closing(self.store.connect()) as db, db:
+            db.execute("UPDATE meal_entries SET bytes=? WHERE id=?", (50 * 1024 * 1024 - 1024, previous["id"]))
+        jpeg = (Path(__file__).resolve().parents[1] / "ops/ios-ui/widget-pair.jpg").read_bytes()
+        with patch("app.meal_now", return_value=datetime(2026, 12, 25, 6, tzinfo=timezone.utc)):
+            for sender, reader in [(first, second), (second, first)]:
+                body = self.make_photo(jpeg, "image/jpeg", meal="breakfast", expectedDay="2026-12-25")
+                with patch("app.MEAL_ROOM_QUOTA", 50 * 1024 * 1024):
+                    self.assertEqual(self.request("POST", "/meals", body=body, token=sender),
+                                     (413, {"error": "meal_quota_exceeded"}))
+                saved = self.request("POST", "/meals", body=body, token=sender)
+                self.assertEqual(saved[0], 200)
+                self.assertEqual(self.request("POST", "/meals", body=body, token=sender), saved)
+                self.assertEqual(self.request("GET", "/meals/photos/" + body["id"], token=reader), (200, jpeg))
+        self.assertEqual(self.request("GET", "/meals/photos/" + previous["id"], token=second), (200, PNG))
+        self.assertEqual(len(self.request("GET", "/meals", token=second)[1]["meals"]), 3)
+
+    def test_new_photo_writes_reserve_disk_without_losing_old_meals_or_retries(self):
+        first, second, _ = self.create_pair()
+        original = self.make_photo(meal="lunch")
+        saved = self.request("POST", "/meals", body=original, token=first)
+        self.assertEqual(saved[0], 200)
+        with patch("app.shutil.disk_usage") as usage:
+            usage.return_value.free = 1024
+            denied = (507, {"error": "photo_storage_low"})
+            self.assertEqual(self.request("POST", "/photos", body=self.make_photo(), token=second), denied)
+            replacement = self.make_photo(meal="lunch", replaceId=original["id"])
+            self.assertEqual(self.request("POST", "/meals", body=replacement, token=first), denied)
+            self.assertEqual(self.request("POST", "/meals", body=original, token=first), saved)
+            self.assertEqual(self.request("GET", "/meals/photos/" + original["id"], token=second), (200, PNG))
+            self.assertEqual(self.request("GET", "/messages", token=first)[1]["messages"], [])
+
+    def test_slash_escaped_photo_keeps_same_decoded_limit(self):
+        from app import PHOTO_LIMIT
+        first, second, _ = self.create_pair()
+        jpeg = b"\xff\xd8" + b"\xff" * (PHOTO_LIMIT - 4) + b"\xff\xd9"
+        def encoded(data):
+            return json.dumps(self.make_photo(data, "image/jpeg", meal="dinner")).replace("/", "\\/").encode()
+        wire = encoded(jpeg)
+        self.assertGreater(len(wire), 5 * 1024 * 1024)
+        status, result = self.request("POST", "/meals", body=wire, token=first)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["meal"]["photo"]["bytes"], PHOTO_LIMIT)
+        self.assertEqual(self.request("POST", "/meals", body=encoded(jpeg + b"x"), token=second),
+                         (413, {"error": "photo_too_large"}))
+
+    def test_android_motion_photo_keeps_primary_photo_and_drops_appended_video(self):
         primary = base64.b64decode(
             "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIx"
             "wcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIy"
@@ -1108,6 +1160,16 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(result["meal"]["photo"]["bytes"], len(primary))
         self.assertEqual(self.request("GET", "/meals/photos/" + body["id"], token=first), (200, primary))
         self.assertEqual(self.request("POST", "/meals", token=second, body=body), (200, result))
+        from heart_vault import PrivateVault
+        from test_heart_vault import Storage
+        self.store.vault = PrivateVault(self.store.connect, Storage(), bytes(32))
+        for endpoint in ("/photos", "/vault"):
+            photo = self.make_photo(primary + b"\x00\x00\x00\x18ftypmp42video", "image/jpeg")
+            result = self.request("POST", endpoint, token=first, body=photo)
+            self.assertEqual(result[0], 200)
+            self.assertEqual(self.request("POST", endpoint, token=first, body=photo), result)
+            path = ("/vault" if endpoint == "/vault" else "") + "/photos/" + photo["id"]
+            self.assertEqual(self.request("GET", path, token=second), (200, primary))
 
     def test_meal_replace_is_explicit_concurrent_safe_and_retryable(self):
         first, second, _ = self.create_pair()

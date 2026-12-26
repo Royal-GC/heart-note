@@ -24,6 +24,7 @@ const errorLabels = {
   voice_quota_exceeded: '信箱的语音空间已用完。',
   photo_too_large: '这张照片太大，请选一张较小的。',
   photo_quota_exceeded: '信箱的照片空间已用完。',
+  photo_storage_low: '服务器存储空间不足，照片未保存，请稍后再试。',
   message_not_found: '找不到这条消息。',
   not_message_author: '只能撤回自己发的消息。',
   invalid_meal: '这条吃饭打卡无效，请重新选择。',
@@ -186,7 +187,9 @@ async function api(path, { data, signal, session = token, timeout = 12000 } = {}
       signal: controller.signal
     });
     const result = await response.json().catch(() => null);
-    if (path === '/widget/cover' && response.status === 413) throw new Error('photo_too_large');
+    if (response.status === 413 && !result?.error && ['/widget/cover', '/photos', '/meals', '/vault'].includes(path)) {
+      throw new Error('photo_too_large');
+    }
     if (!response.ok || !result) throw new Error(result?.error || (response.status === 429 ? 'rate_limited' : 'internal_error'));
     return result;
   } finally {

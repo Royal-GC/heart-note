@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sqlite3
 import time
 import uuid
@@ -26,9 +27,15 @@ MESSAGE_PAGE_MAX_BYTES = 235 * 1024
 MESSAGE_PAGE_ENVELOPE_BYTES = 256
 BODY_LIMIT = 16 * 1024
 PHOTO_LIMIT = 3 * 1024 * 1024
-PHOTO_BODY_LIMIT = (4 * ((PHOTO_LIMIT + 2) // 3)) + 2048
-PHOTO_ROOM_QUOTA = 50 * 1024 * 1024
-MEAL_ROOM_QUOTA = 50 * 1024 * 1024
+# JSON encoders may escape '/' as '\/'. Bound the wire representation
+# separately from the decoded 3 MiB limit, as for the widget cover.
+PHOTO_BODY_LIMIT = (8 * ((PHOTO_LIMIT + 2) // 3)) + 2048
+# Separate room budgets. Six daily check-ins can exhaust 50 MiB in weeks,
+# and archived meals are deliberately read-only. Keep space for the service
+# and SQLite's WAL even if several pairs grow at the same time.
+PHOTO_ROOM_QUOTA = 256 * 1024 * 1024
+MEAL_ROOM_QUOTA = 2 * 1024 * 1024 * 1024
+PHOTO_DISK_RESERVE = 1024 * 1024 * 1024
 MEAL_DAY_LIMIT = 30
 MEAL_SLOTS = {"breakfast", "lunch", "dinner"}
 VOICE_LIMIT = 2 * 1024 * 1024
@@ -356,10 +363,17 @@ def attachment_fields(body, kind, allowed_types, size_limit):
     return client_id, mime, data
 
 
-def photo_fields(body):
+def photo_upload(body):
     client_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
+    if mime == "image/jpeg":
+        data = jpeg_still(data)
     if not matches_photo_type(mime, data):
         raise ApiError(400, "invalid_photo")
+    return client_id, mime, data
+
+
+def photo_fields(body):
+    client_id, mime, data = photo_upload(body)
     return client_id, Attachment(mime, data), reply_target(body)
 
 
@@ -406,7 +420,7 @@ def valid_widget_cover(data):
     return False
 
 
-def meal_jpeg_still(data):
+def jpeg_still(data):
     """Extract the primary JPEG from an Android motion photo with an appended video."""
     if not data.startswith(b"\xff\xd8\xff") or data.endswith(b"\xff\xd9"):
         return data
@@ -448,13 +462,9 @@ def meal_fields(body):
         replaced_id = attachment_id(replaced_id)
         if replaced_id is None:
             raise ApiError(400, "invalid_meal")
-    client_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
+    client_id, mime, data = photo_upload(body)
     if replaced_id == client_id:
         raise ApiError(400, "invalid_meal")
-    if mime == "image/jpeg":
-        data = meal_jpeg_still(data)
-    if not matches_photo_type(mime, data):
-        raise ApiError(400, "invalid_photo")
     return client_id, slot, mime, data, replaced_id
 
 
@@ -529,6 +539,9 @@ class Store:
                 "CREATE INDEX IF NOT EXISTS active_meal_days "
                 "ON meal_entries(room_id, meal_day DESC) WHERE removed = 0"
             )
+            # Sum quota usage from small indexes instead of visiting photo blobs.
+            db.execute("CREATE INDEX IF NOT EXISTS meal_usage ON meal_entries(room_id, bytes) WHERE removed = 0")
+            db.execute("CREATE INDEX IF NOT EXISTS photo_usage ON photos(room_id, bytes)")
             db.execute("CREATE INDEX IF NOT EXISTS recent_miss ON messages (sender_id, seq DESC) "
                        "WHERE kind='miss' OR (kind='note' AND text='想你了')")
             db.execute("CREATE INDEX IF NOT EXISTS room_retractions ON messages (room_id, retract_version) WHERE retract_version > 0")
@@ -763,6 +776,10 @@ class Store:
         ).fetchone()
         return stored is not None and stored[0] == attachment.data
 
+    def check_photo_space(self, size):
+        if shutil.disk_usage(Path(self.path).parent).free < PHOTO_DISK_RESERVE + 2 * size:
+            raise ApiError(507, "photo_storage_low")
+
     def save_attachment(self, db, room_id, seq, client_id, kind, attachment):
         table = ATTACHMENT_TABLES[kind]
         if db.execute(f"SELECT 1 FROM {table} WHERE room_id = ? AND id = ?", (room_id, client_id)).fetchone() or db.execute(
@@ -773,6 +790,8 @@ class Store:
         quota = VOICE_ROOM_QUOTA if kind == "voice" else PHOTO_ROOM_QUOTA
         if used + len(attachment.data) > quota:
             raise ApiError(413, f"{kind}_quota_exceeded")
+        if kind == "photo":
+            self.check_photo_space(len(attachment.data))
         values = (room_id, seq, client_id, attachment.mime, len(attachment.data), attachment.data)
         if kind == "voice":
             db.execute(
@@ -1027,6 +1046,7 @@ class Store:
             occupied = current["bytes"] if current is not None else 0
             if used - occupied + len(data) > MEAL_ROOM_QUOTA:
                 raise ApiError(413, "meal_quota_exceeded")
+            self.check_photo_space(len(data))
             if current is not None:
                 self.discard_meal(db, room_id, current["id"])
             at = instant.isoformat(timespec="milliseconds").replace("+00:00", "Z")
@@ -1579,9 +1599,7 @@ class Handler(BaseHTTPRequestHandler):
                     return vault.list(owner, self.query_integer(query, "before", SQLITE_MAX_INTEGER, SQLITE_MAX_INTEGER))
                 if self.command == "POST":
                     body = self.read_json(PHOTO_BODY_LIMIT, "photo_too_large")
-                    photo_id, mime, data = attachment_fields(body, "photo", PHOTO_MIME_TYPES, PHOTO_LIMIT)
-                    if not matches_photo_type(mime, data):
-                        raise ApiError(400, "invalid_photo")
+                    photo_id, mime, data = photo_upload(body)
                     return vault.put(owner, photo_id, mime, data)
             if path == "/vault/remove" and self.command == "POST":
                 photo_id = attachment_id(self.read_json().get("id"))
