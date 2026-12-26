@@ -35,6 +35,9 @@ const errorLabels = {
   meal_quota_exceeded: '打卡相册的空间已满。',
   vault_quota_exceeded: '私密相册的云空间已满。',
   vault_unavailable: '暂时连不上私密相册的云备份。',
+  vault_storage_unavailable: '私密相册暂时无法连接，稍后可再同步。',
+  vault_photo_removed: '这张照片的云端副本已删除，本机照片仍在。',
+  vault_photo_conflict: '云端已有不同的照片，本机版本已保留。',
   vault_conflict: '云端已有不同的照片，本机版本已保留。',
   body_too_large: '内容有点长，请缩短后再试。',
   rate_limited: '操作有点快，稍等一下再试。',
@@ -190,11 +193,24 @@ async function api(path, { data, signal, session = token, timeout = 12000 } = {}
     if (response.status === 413 && !result?.error && ['/widget/cover', '/photos', '/meals', '/vault'].includes(path)) {
       throw new Error('photo_too_large');
     }
+    if (response.status === 507 && !result?.error) throw new Error('photo_storage_low');
     if (!response.ok || !result) throw new Error(result?.error || (response.status === 429 ? 'rate_limited' : 'internal_error'));
     return result;
   } finally {
     clearTimeout(clock);
     signal?.removeEventListener('abort', cancel);
+  }
+}
+
+// Only the two photo writes with server-side duplicate detection use this
+// retry. An interrupted response must keep the original ID, day and bytes.
+async function postPhoto(path, data, session) {
+  const send = () => api(path, { data, session, timeout: 45000 });
+  if (session !== token) return {};
+  try { return await send(); }
+  catch (error) {
+    if (session !== token || !navigator.onLine || (error.name !== 'AbortError' && !(error instanceof TypeError))) throw error;
+    return send();
   }
 }
 
@@ -1357,7 +1373,7 @@ async function saveMealPhoto(file) {
     const blob = await preparePhoto(file);
     const data = { id: messageId(), meal: target.slot, expectedDay: target.date, mime: blob.type, data: await toBase64(blob) };
     if (target.replaceId) data.replaceId = target.replaceId;
-    const { meal } = await api('/meals', { data, session, timeout: 45000 });
+    const { meal } = await postPhoto('/meals', data, session);
     if (session !== token) return;
     if (target.replaceId && meals.has(target.replaceId)) {
       discardPhoto(meals.get(target.replaceId).photo.url);
@@ -1419,7 +1435,7 @@ async function sendPhoto(file) {
     const payload = { id, mime: blob.type, data: await toBase64(blob) };
     if (target) payload.replyTo = target.seq;
     if (session !== token) return;
-    const { message } = await api('/photos', { data: payload, session, timeout: 45000 });
+    const { message } = await postPhoto('/photos', payload, session);
     if (session !== token) return;
     if (target === reply) setReply(null);
     writeDraft({ text: note.value, reply });

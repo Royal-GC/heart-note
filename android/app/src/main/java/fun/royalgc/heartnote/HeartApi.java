@@ -32,11 +32,13 @@ final class HeartApi {
     static JSONObject request(String path, String token, JSONObject payload) throws IOException, JSONException {
         HttpURLConnection connection = (HttpURLConnection) new URL(SITE + "api" + path).openConnection();
         try {
-            // Widget broadcasts have a short running window. Chat long polling
-            // and uploads keep their existing timeouts.
+            // Widget broadcasts have a short running window. A vault write can
+            // take longer than a text request even on a healthy connection.
             boolean summary = path.startsWith("/widget/cards");
+            boolean photo = payload != null && (path.equals("/meals") || path.equals("/photos")
+                    || path.equals("/vault") || path.equals("/widget/cover"));
             connection.setConnectTimeout(summary ? 3000 : 8000);
-            connection.setReadTimeout(summary ? 4200 : path.contains("wait=") ? 32000 : 10000);
+            connection.setReadTimeout(summary ? 4200 : photo ? 34000 : path.contains("wait=") ? 32000 : 10000);
             connection.setInstanceFollowRedirects(false);
             connection.setRequestProperty("Accept", "application/json");
             if (!token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
@@ -102,12 +104,13 @@ final class HeartApi {
                 case "photo_too_large": return "图片太大，请选一张较小的图片。";
                 case "invalid_photo": return "这张图片无法发送，请换一张试试。";
                 case "photo_quota_exceeded": return "双人信箱的照片空间已用完。";
+                case "photo_storage_low": return "服务器照片空间不足，请稍后重试。";
                 case "vault_quota_exceeded": return "私密相册的云端空间已用完。";
                 case "vault_unavailable": case "vault_storage_unavailable": return "云端相册暂时不可用。可以稍后再同步。";
                 case "vault_photo_removed": return "这张照片的云端副本已删除。本机照片仍在。";
                 case "vault_photo_conflict": return "照片与原云端版本不同。本机照片仍在。";
                 case "meal_quota_exceeded": return "吃饭打卡的照片空间已用完。";
-                case "meal_slot_taken": case "meal_not_current": return "这餐的照片已经变更，请查看后再试。";
+                case "meal_slot_taken": case "meal_not_current": case "meal_conflict": return "这餐的照片已经变更，请查看后再试。";
                 case "meal_day_closed": return "这一天的打卡已归档，可以查看或保存照片。";
                 case "invalid_voice": return "这段录音无法发送，请重录一段。";
                 case "voice_too_large": return "录音文件太大，请录短一些。";
@@ -115,6 +118,8 @@ final class HeartApi {
                 case "message_not_found": return "这条消息已经找不到了。";
                 case "not_message_author": return "只能撤回自己发出的消息。";
             }
+            if (api.status == 413) return "文件太大，请换一个较小的文件。";
+            if (api.status == 507) return "服务器空间不足，请稍后重试。";
             if (api.status == 429 || api.status == 503) return "稍等一下再试。";
         }
         return fallback;

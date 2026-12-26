@@ -2094,7 +2094,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                 boolean conflict = error instanceof HeartApi.ApiException && ((HeartApi.ApiException) error).status == 409;
                 if (conflict) refreshMeals();
                 albums.mealFeedback(HeartApi.explain(error, "打卡保存未确认，请稍后重试。"));
-                boolean uncertain = !(error instanceof HeartApi.ApiException) || ((HeartApi.ApiException) error).status >= 500;
+                int status = error instanceof HeartApi.ApiException ? ((HeartApi.ApiException) error).status : 0;
+                boolean uncertain = status == 0 || (status >= 500 && status != 507);
                 if (retry && uncertain && resumed && selectedTab == TAB_PHOTOS) {
                     new AlertDialog.Builder(this).setTitle("重试保存打卡？").setNegativeButton("取消", null)
                             .setPositiveButton("重试", (dialog, button) -> {
@@ -2175,8 +2176,8 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
                     expireSession();
                     return;
                 }
-                if (error instanceof HeartApi.ApiException && ((HeartApi.ApiException) error).status < 500
-                        && ((HeartApi.ApiException) error).status != 429) {
+                int status = error instanceof HeartApi.ApiException ? ((HeartApi.ApiException) error).status : 0;
+                if (status == 507 || (status > 0 && status < 500 && status != 429)) {
                     chat.showFeedback(HeartApi.explain(error, "这张照片无法发送"));
                     return;
                 }

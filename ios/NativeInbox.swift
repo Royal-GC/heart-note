@@ -104,10 +104,20 @@ struct NativeError: LocalizedError {
         switch code {
         case "unauthorized": return "信箱会话已失效。"
         case "invalid_invite", "invite_expired", "room_full": return "请核对配对码或索取一个新的配对码。"
-        case "meal_slot_taken", "meal_not_current": return "这餐的照片刚刚有变化，请刷新后再试。"
+        case "meal_slot_taken", "meal_not_current", "meal_conflict": return "这餐的照片刚刚有变化，请查看最新打卡后再试。"
         case "meal_day_closed": return "这一天的打卡已归档，可以查看和保存照片。"
-        case "vault_quota_exceeded", "photo_quota_exceeded", "voice_quota_exceeded": return "这类文件的空间已满。"
-        default: return status == 429 ? "操作太快，请稍等一下。" : "暂时没能完成，请稍后再试。"
+        case "meal_quota_exceeded": return "吃饭打卡的照片空间已满，已有照片会保留。"
+        case "photo_quota_exceeded": return "聊天照片空间已满。"
+        case "vault_quota_exceeded": return "私密相册的云端空间已满。"
+        case "vault_unavailable", "vault_storage_unavailable": return "私密相册暂时无法连接，稍后可再同步。"
+        case "voice_quota_exceeded": return "语音空间已满。"
+        case "invalid_photo": return "无法读取这张照片，请换一张试试。"
+        case "photo_too_large": return "这张照片太大，请换一张较小的照片。"
+        case "photo_storage_low": return "服务器照片空间不足，请稍后重试。"
+        default:
+            if status == 413 { return "文件太大，请换一个较小的文件。" }
+            if status == 507 { return "服务器空间不足，请稍后重试。" }
+            return status == 429 ? "操作太快，请稍等一下。" : "暂时没能完成，请稍后再试。"
         }
     }
 }
@@ -141,6 +151,17 @@ struct NativeAPI: Sendable {
         return try await data(Self.base + path.dropFirst("/heart-note/api".count), nil)
     }
 
+    // A dropped acknowledgement can arrive after the write was committed.
+    // Only replay ID-backed uploads, using the exact same request body once.
+    private static func perform(_ request: URLRequest, retryPhoto: Bool) async throws -> (Data, URLResponse) {
+        do {
+            return try await session.data(for: request)
+        } catch let error as URLError where retryPhoto && (error.code == .networkConnectionLost || error.code == .timedOut) {
+            try Task.checkCancellation()
+            return try await session.data(for: request)
+        }
+    }
+
     private func data(_ address: String, _ payload: [String: Any]?) async throws -> Data {
         guard let url = URL(string: address) else { throw URLError(.badURL) }
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -150,7 +171,8 @@ struct NativeAPI: Sendable {
             req.httpBody = try JSONSerialization.data(withJSONObject: payload, options: .withoutEscapingSlashes)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (body, response) = try await Self.session.data(for: req)
+        let photo = (payload?["id"] is String) && (address == Self.base + "/meals" || address == Self.base + "/photos")
+        let (body, response) = try await Self.perform(req, retryPhoto: photo)
         let code = (response as? HTTPURLResponse)?.statusCode ?? 500
         guard 200..<300 ~= code else {
             let details = (try? JSONSerialization.jsonObject(with: body)) as? [String: String]
@@ -465,6 +487,7 @@ private struct ChatRowFrames: PreferenceKey {
             guard connection.token == token else { return false }
             if let data = data, let photo = result.message.photo {
                 await NativePhotoCache.shared.store(data, token: connection.token, path: photo.url)
+                guard connection.token == token else { return false }
             }
             if quick { quickRetries[text] = nil }
             else { retry = nil }
@@ -682,6 +705,7 @@ struct HeartNativeRoot: View {
     @State private var editingAnniversary = false
     @State private var savingAnniversary = false
     @State private var photoRefresh = 0
+    @State private var uploadingMeal: String?
     @StateObject private var vaultBatch = NativeVaultBatch()
     @State private var mealPresentation = 0
 
@@ -735,6 +759,7 @@ struct HeartNativeRoot: View {
         .onChange(of: tab) { _ in updateMessageAlerts() }
         .onChange(of: model.token) { _ in
             selected = nil
+            uploadingMeal = nil
             vaultBatch.cancel()
         }
         .onChange(of: model.paired) { paired in
@@ -767,13 +792,12 @@ struct HeartNativeRoot: View {
                     selected = nil
                     vaultBatch.start(api: model.api, selection: providers)
                 }.ignoresSafeArea()
-            } else if pick.camera { NativeCamera { finishPick($0, destination: pick.destination) }.ignoresSafeArea() }
-            else {
-                NativeAlbumPicker(cover: pick.isCover, failed: {
-                    selected = nil
-                    if pick.isCover { coverNotice = "没能读取这张照片。请确认原图已下载，或换一张试试。" }
-                    else { model.status = "没能读取这张照片，请换一张试试。" }
-                }) { finishPick($0, destination: pick.destination) }.ignoresSafeArea()
+            } else if pick.camera {
+                NativeCamera(failed: { pickFailed(pick) }) { finishPick($0, pick: pick) }.ignoresSafeArea()
+            } else {
+                NativeAlbumPicker(cover: pick.isCover, failed: { pickFailed(pick) }) {
+                    finishPick($0, pick: pick)
+                }.ignoresSafeArea()
             }
         }
         .sheet(item: $preview) { item in
@@ -1357,7 +1381,7 @@ struct HeartNativeRoot: View {
                 photoSection("私密相册", .vault)
             }.padding(.horizontal, 12)
             if photoTab == .meals {
-                NativeMealScreen(api: model.api, refresh: photoRefresh, choose: { slot, prior, day, camera in
+                NativeMealScreen(api: model.api, refresh: photoRefresh, uploading: uploadingMeal, choose: { slot, prior, day, camera in
                     openPicker(.meal(slot, prior, day), camera: camera)
                 }, open: { preview = NativeImage(image: $0) }, didWrite: { model.refreshWidgets(force: true) })
                     .id(mealPresentation)
@@ -1552,16 +1576,40 @@ struct HeartNativeRoot: View {
         composing = false
         if !camera { selected = PickRequest(destination: destination, camera: false); return }
         guard UIImagePickerController.isSourceTypeAvailable(.camera) else { model.status = "此设备没有可用相机，可以从相册选。"; return }
+        let token = model.token
         Task {
-            if await cameraPermission() { selected = PickRequest(destination: destination, camera: true) }
+            let allowed = await cameraPermission()
+            guard model.token == token, selected == nil else { return }
+            if allowed { selected = PickRequest(destination: destination, camera: true) }
             else { model.status = "请在系统设置中允许相机。"}
         }
     }
 
-    private func finishPick(_ bytes: Data?, destination: Destination) {
+    private func pickFailed(_ pick: PickRequest) {
+        guard selected?.id == pick.id else { return }
+        selected = nil
+        if pick.isCover { coverNotice = "没能读取这张照片。请确认原图已下载，或换一张试试。" }
+        else { model.status = "没能读取这张照片，请重拍或从相册重新选择。" }
+    }
+
+    private func finishPick(_ bytes: Data?, pick: PickRequest) {
+        guard selected?.id == pick.id else { return }
         selected = nil
         guard let bytes = bytes else { return }
+        let destination = pick.destination
+        let connection = model.api
+        if case let .meal(slot, _, _) = destination {
+            guard uploadingMeal == nil else { return }
+            uploadingMeal = slot
+        }
         Task {
+            guard connection.token == model.token else { return }
+            defer {
+                if case .meal = destination, connection.token == model.token {
+                    uploadingMeal = nil
+                    photoRefresh += 1
+                }
+            }
             do {
                 switch destination {
                 case .chat: if await model.send(reply: quoted?.seq, data: bytes) { quoted = nil }
@@ -1575,17 +1623,23 @@ struct HeartNativeRoot: View {
                         model.status = "已跨天，请回到今天重新选择打卡照片。"
                         return
                     }
-                    let connection = model.api
                     var payload = ["id": UUID().uuidString.lowercased(), "meal": slot, "expectedDay": chosenDay,
                                    "mime": "image/jpeg", "data": bytes.base64EncodedString()]
                     if let replace = replace { payload["replaceId"] = replace }
                     let uploaded: NativeMealWrite = try await connection.json("/meals", payload)
+                    guard model.token == connection.token else { return }
+                    guard uploaded.meal.id == payload["id"], uploaded.meal.mine, uploaded.meal.date == chosenDay,
+                          uploaded.meal.meal == slot else { throw URLError(.badServerResponse) }
                     if let replace = replace { forgetNativePhoto("/heart-note/api/meals/photos/\(replace)", token: connection.token) }
                     await NativePhotoCache.shared.store(bytes, token: connection.token, path: uploaded.meal.photo.url)
-                    photoRefresh += 1
-                    model.refreshWidgets(force: true)
+                    if model.token == connection.token { model.refreshWidgets(force: true) }
                 }
-            } catch { model.status = error.localizedDescription }
+            } catch {
+                guard model.token == connection.token else { return }
+                if case .meal = destination, error is URLError {
+                    model.status = "网络连接中断，打卡结果暂时无法确认。请联网后查看这一餐再重试。"
+                } else { model.status = error.localizedDescription }
+            }
         }
     }
 
@@ -1636,6 +1690,7 @@ private func normalizedJPEG(_ image: UIImage) -> Data? {
     guard maximum > 0 else { return nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1; format.opaque = true
+    format.preferredRange = .standard
     for dimension in [CGFloat(2300), 1600, 1000] {
         let ratio = min(1, dimension/maximum)
         let size = CGSize(width: max(1, image.size.width*ratio), height: max(1, image.size.height*ratio))
@@ -1673,33 +1728,34 @@ private struct NativeVaultPicker: UIViewControllerRepresentable {
 
 // Decode a single bounded image while the Photos temporary URL is still valid.
 // Never hold a whole selection of camera originals in memory.
-private func vaultJPEG(_ provider: NSItemProvider) async -> Data? {
+private func pickedJPEG(_ provider: NSItemProvider, cover: Bool = false) async -> Data? {
+    let encode: (UIImage) -> Data? = cover ? coverJPEG : normalizedJPEG
     let data: Data? = await withCheckedContinuation { continuation in
         provider.loadFileRepresentation(forTypeIdentifier: "public.image") { url, _ in
             let options: [CFString: Any] = [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
                 kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 2300
+                kCGImageSourceThumbnailMaxPixelSize: cover ? 896 : 2300
             ]
             guard let url = url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
                 continuation.resume(returning: nil)
                 return
             }
-            continuation.resume(returning: autoreleasepool { normalizedJPEG(UIImage(cgImage: thumb)) })
+            continuation.resume(returning: autoreleasepool { encode(UIImage(cgImage: thumb)) })
         }
     }
     if let data = data { return data }
     guard !Task.isCancelled, provider.canLoadObject(ofClass: UIImage.self) else { return nil }
     return await withCheckedContinuation { continuation in
         provider.loadObject(ofClass: UIImage.self) { object, _ in
-            continuation.resume(returning: autoreleasepool { (object as? UIImage).flatMap(normalizedJPEG) })
+            continuation.resume(returning: autoreleasepool { (object as? UIImage).flatMap(encode) })
         }
     }
 }
 
 private func saveVaultSelection(_ provider: NSItemProvider, folder: URL) async -> URL? {
-    guard let bytes = await vaultJPEG(provider), !Task.isCancelled else { return nil }
+    guard let bytes = await pickedJPEG(provider), !Task.isCancelled else { return nil }
     let file = folder.appendingPathComponent(UUID().uuidString.lowercased()).appendingPathExtension("jpg")
     do {
         try bytes.write(to: file, options: [.atomic, .completeFileProtection])
@@ -1794,40 +1850,18 @@ private struct NativeAlbumPicker: UIViewControllerRepresentable {
         }
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             guard let provider = results.first?.itemProvider else { result(nil); return }
-            guard cover else { loadImage(provider); return }
-            // Decode a bounded thumbnail while the temporary Photos URL is
-            // valid. No full-resolution camera image or intermediate chat JPEG.
-            provider.loadFileRepresentation(forTypeIdentifier: "public.image") { [self] url, _ in
-                let options: [CFString: Any] = [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 896
-                ]
-                guard let url = url, let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                      let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                    DispatchQueue.main.async { self.loadImage(provider) }
-                    return
-                }
-                DispatchQueue.main.async { self.finish(UIImage(cgImage: thumb)) }
+            Task { @MainActor [self] in
+                guard let data = await pickedJPEG(provider, cover: cover) else { failed(); return }
+                result(data)
             }
-        }
-        private func loadImage(_ provider: NSItemProvider) {
-            guard provider.canLoadObject(ofClass: UIImage.self) else { failed(); return }
-            provider.loadObject(ofClass: UIImage.self) { [self] object, _ in
-                DispatchQueue.main.async { self.finish(object as? UIImage) }
-            }
-        }
-        private func finish(_ image: UIImage?) {
-            guard let image = image,
-                  let data = (cover ? coverJPEG(image) : normalizedJPEG(image)) else { failed(); return }
-            result(data)
         }
     }
 }
 
 private struct NativeCamera: UIViewControllerRepresentable {
+    let failed: () -> Void
     let result: (Data?) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(result) }
+    func makeCoordinator() -> Coordinator { Coordinator(failed, result) }
     func makeUIViewController(context: Context) -> UIImagePickerController {
         let picker = UIImagePickerController()
         picker.sourceType = .camera
@@ -1837,11 +1871,15 @@ private struct NativeCamera: UIViewControllerRepresentable {
     }
     func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
     final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let failed: () -> Void
         let result: (Data?) -> Void
-        init(_ result: @escaping (Data?) -> Void) { self.result = result }
+        init(_ failed: @escaping () -> Void, _ result: @escaping (Data?) -> Void) {
+            self.failed = failed; self.result = result
+        }
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { result(nil) }
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-            result((info[.originalImage] as? UIImage).flatMap(normalizedJPEG))
+            guard let bytes = (info[.originalImage] as? UIImage).flatMap(normalizedJPEG) else { failed(); return }
+            result(bytes)
         }
     }
 }
@@ -2149,6 +2187,7 @@ private struct ChatShatterLayer: View {
 private struct NativeMealScreen: View {
     let api: NativeAPI
     let refresh: Int
+    let uploading: String?
     let choose: (String, String?, String, Bool) -> Void
     let open: (UIImage) -> Void
     let didWrite: () -> Void
@@ -2261,7 +2300,7 @@ private struct NativeMealScreen: View {
     private func memberCard(mine: Bool, for pageDay: Date) -> some View {
         let name = NativeMember.name(mine: mine)
         let entries = records[pageDay]
-        let canEdit = mine && pageDay == today && entries != nil
+        let canEdit = mine && pageDay == today && entries != nil && uploading == nil
         let day = ShanghaiDay.encode(pageDay)
         return VStack(alignment: .leading, spacing: 5) {
             Text(name).font(.subheadline.weight(.semibold)).foregroundColor(mine ? berry : ink)
@@ -2271,9 +2310,14 @@ private struct NativeMealScreen: View {
                 VStack(alignment: .leading, spacing: 2) {
                     let entry = entries?.first { $0.meal == slot.0 && $0.mine == mine }
                     Text(slot.1).font(.caption.weight(.semibold)).frame(height: 20)
-                    mealCell(entry, slot: slot.0, label: name + " · " + slot.1, day: day,
-                             loaded: entries != nil, canEdit: canEdit)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if mine && today == pageDay && uploading == slot.0 {
+                        ProgressView("正在保存…").font(.caption)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    } else {
+                        mealCell(entry, slot: slot.0, label: name + " · " + slot.1, day: day,
+                                 loaded: entries != nil, canEdit: canEdit)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
             }
         }
