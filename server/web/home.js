@@ -1751,6 +1751,11 @@
           trails[role]=makeTrail(nav.route(visible,resting,pieces(confirmed)),performance.now(),1,confirmed);
         }
         if(!overview && currentRoom!==confirmed)showRoom(confirmed);
+        // Reduced motion skips the tracking loop and its final recenter.
+        // The last walk can end hundreds of pixels from the doorway.
+        if(reduced.matches&&!overview&&trip.arrived){
+          focusResidents(confirmed);panX=panY=0;
+        }
         render();
         if(trip.arrived&&trip.aim&&active&&!panel&&currentRoom===place)finishTap(trip.aim);
         else draw();

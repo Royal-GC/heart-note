@@ -47,7 +47,14 @@ async function check(browser){
   console.log('PASS retry loads the missing painting and 3D parts, without old characters');
   const arrived=async place=>{
     await page.locator('.is-room:not(.is-travelling) [data-room='+place+'][aria-pressed="true"]').waitFor({timeout:11000});
-    assert.equal((await read()).positions['1'],place,'partner sees '+place);
+    const saved=await read(),actor=saved.actors['1']??{x:11,y:13};
+    assert.equal(saved.positions['1'],place,'partner sees '+place);
+    const inside=await page.evaluate(([place,actor])=>{
+      const [x,y]=HeartScenes.project(place,(actor.x+.5)/4,(actor.y+.5)/4);
+      const [s,dx,dy]=houseFrame,px=x*s+dx,py=y*s+dy;
+      return px>25&&px<innerWidth-25&&py>105&&py<innerHeight-65;
+    },[place,actor]);
+    assert.ok(inside,'reduced motion left the resident outside '+place);
   };
   const locate=async([wx,wy])=>page.evaluate(([wx,wy])=>{
     const [s,dx,dy]=houseFrame,x=wx*s+dx,y=wy*s+dy;
