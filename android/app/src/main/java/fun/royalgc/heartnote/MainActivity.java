@@ -2033,7 +2033,7 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             if (cameraFile != null) cameraFile.delete();
             return;
         }
-        if (captureDate != null && !captureDate.equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE))) {
+        if (captureDate == null || !captureDate.equals(LocalDate.now(ChatView.ANNIVERSARY_ZONE))) {
             if (cameraFile != null) cameraFile.delete();
             albums.mealFeedback("打卡日期已变更，请在今天重新选一张照片。");
             return;
@@ -2091,6 +2091,10 @@ public final class MainActivity extends Activity implements ChatView.Actions, Al
             main.post(() -> {
                 mealSaving = false;
                 if (!activeSession(credential)) return;
+                if (unauthorized(error)) {
+                    expireSession();
+                    return;
+                }
                 boolean conflict = error instanceof HeartApi.ApiException && ((HeartApi.ApiException) error).status == 409;
                 if (conflict) refreshMeals();
                 albums.mealFeedback(HeartApi.explain(error, "打卡保存未确认，请稍后重试。"));

@@ -87,16 +87,19 @@ final class HeartPhotos {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         try (InputStream input = resolver.openInputStream(uri)) {
+            if (input == null) throw new IOException("Cannot open image");
             BitmapFactory.decodeStream(input, null, bounds);
         }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw new IOException("Cannot read image dimensions");
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = sample(bounds, maximumSide);
         Bitmap bitmap;
         try (InputStream input = resolver.openInputStream(uri)) {
             bitmap = BitmapFactory.decodeStream(input, null, options);
         }
-        if (bitmap == null) throw new IOException("Cannot decode image");
+        bitmap = fitBitmap(bitmap, maximumSide);
         try (InputStream input = resolver.openInputStream(uri)) {
+            if (input == null) return bitmap;
             Bitmap upright = orient(bitmap, new ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1));
             if (upright != bitmap) bitmap.recycle();
             return upright;
@@ -138,7 +141,7 @@ final class HeartPhotos {
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = sample(bounds, maximumSide);
         Bitmap bitmap = BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.length, options);
-        if (bitmap == null) throw new IOException("Cannot decode photo");
+        bitmap = fitBitmap(bitmap, maximumSide);
         try (InputStream input = new java.io.ByteArrayInputStream(image.bytes)) {
             Bitmap upright = orient(bitmap, new ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1));
             if (upright != bitmap) bitmap.recycle();
@@ -208,10 +211,25 @@ final class HeartPhotos {
     }
 
     private static int sample(BitmapFactory.Options bounds, int size) {
+        if (size <= 0) throw new IllegalArgumentException("Invalid target size");
         int longest = Math.max(bounds.outWidth, bounds.outHeight);
         int value = 1;
-        while (longest / value > size * 2) value *= 2;
+        while (longest / value >= size * 2L) value *= 2;
         return value;
+    }
+
+    // BitmapFactory samples by powers of two. Bound the remaining pixels before
+    // rotating so the EXIF copy and JPEG encoder never need the full image.
+    private static Bitmap fitBitmap(Bitmap bitmap, int maximumSide) throws IOException {
+        if (bitmap == null) throw new IOException("Cannot decode image");
+        int width = bitmap.getWidth(), height = bitmap.getHeight();
+        int longest = Math.max(width, height);
+        if (longest <= maximumSide) return bitmap;
+        float factor = (float) maximumSide / longest;
+        Bitmap scaled = Bitmap.createScaledBitmap(bitmap, Math.max(1, Math.round(width * factor)),
+                Math.max(1, Math.round(height * factor)), true);
+        if (scaled != bitmap) bitmap.recycle();
+        return scaled;
     }
 
     private static Bitmap orient(Bitmap bitmap, int orientation) {
